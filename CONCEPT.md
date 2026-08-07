@@ -239,6 +239,37 @@ what closes the seams between pieces, so driving `m` down hurts coverage.
 Distance-to-edge is small at *every* boundary, so it shrinks the rim pieces that
 define the silhouette.
 
+**Profiling the tops of the stones.** A stone's top is flat, so the outer edge
+of its shadow is a single arc while the picture's boundary curves across its
+angular span. Shaping the top — `h(θ) = Lz·(1 − r_outer/r₁(θ))` — would make that
+edge follow the boundary exactly. Sound, and measured to be worth only 2–3
+points: a fine angular decomposition is the limiting case of a profiled top, and
+it does not help (82 % against 80 % once its extra gaps are discounted).
+
+The measurement that settles it locates the loss by depth into the picture:
+
+| depth from the edge | target area | unshadowed |
+|---|---|---|
+| 0–5 mm | 1184 px | **45 %** |
+| 5–10 mm | 1534 px | 30 % |
+| 10–20 mm | 2248 px | 21 % |
+| 20–40 mm | 3318 px | 5 % |
+| 40 mm+ | 4144 px | 6 % |
+
+Almost all of it is a soft band around the rim, and that band is the penumbra.
+
+**Overshooting the boundary to centre the penumbra.** Following from the above:
+put the *soft* edge on the picture's boundary rather than the hard one, by
+aiming each stone half a penumbra past it. It backfires badly — cat 79 % → 69 %,
+heart 82 % → 74 % — because reach and blur are the same parameter. A stone
+cannot be sent further without being made taller, and a taller stone blurs
+everything it casts, opening the seams between neighbours faster than the rim is
+recovered.
+
+Which means the soft rim is close to irreducible at this bulb size. It is the
+constraint from §2 arriving in its final form: with a 25 mm bulb the picture's
+edge is soft, and no arrangement of material changes that.
+
 **Greedy scattered pebbles instead of polar sectors** (twice, on
 `experiment/scattered-pebbles`). Produces a genuinely scatter-like object with no
 radial structure — and a wall showing a field of dots rather than a silhouette.
