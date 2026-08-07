@@ -1,6 +1,9 @@
 /**
- * Mulberry32 — a tiny, seeded pseudo-random generator. Deterministic for a given
- * seed: handy for reproducible sparse-mode layouts.
+ * Mulberry32 — a tiny, seeded pseudo-random generator.
+ *
+ * Deterministic for a given seed, so re-solving the same scene always produces
+ * the same tile layout. That matters once a layout has been printed: the user
+ * must be able to regenerate the exact build kit later.
  */
 export function mulberry32(seed: number): () => number {
   let state = seed >>> 0;

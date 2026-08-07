@@ -1,0 +1,313 @@
+/**
+ * Pure polygon maths on closed rings.
+ *
+ * A {@link Ring} never repeats its first vertex; the closing edge is implicit.
+ * Positive signed area means counter-clockwise, which is the winding used for
+ * outer boundaries.
+ */
+
+import { type Ring, type Vec2 } from './types';
+
+export interface Bounds {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+/** Twice the signed area — the shoelace sum, without the final halving. */
+function shoelace(ring: Ring): number {
+  const n = ring.length;
+  if (n < 3) return 0;
+  let sum = 0;
+  let prev = ring[n - 1];
+  if (!prev) return 0;
+  for (let i = 0; i < n; i++) {
+    const cur = ring[i];
+    if (!cur) continue;
+    sum += prev.x * cur.y - cur.x * prev.y;
+    prev = cur;
+  }
+  return sum;
+}
+
+/** Signed area. Positive for counter-clockwise rings. */
+export function signedArea(ring: Ring): number {
+  return shoelace(ring) / 2;
+}
+
+export function area(ring: Ring): number {
+  return Math.abs(signedArea(ring));
+}
+
+/** Reverse winding. */
+export function reverse(ring: Ring): Ring {
+  return [...ring].reverse();
+}
+
+/** Force counter-clockwise winding. */
+export function toCounterClockwise(ring: Ring): Ring {
+  return signedArea(ring) < 0 ? reverse(ring) : ring;
+}
+
+/**
+ * Area centroid. Falls back to the vertex mean for degenerate (zero-area)
+ * rings so callers always get a usable point.
+ */
+export function centroid(ring: Ring): Vec2 {
+  const n = ring.length;
+  if (n === 0) return { x: 0, y: 0 };
+  const a2 = shoelace(ring);
+  if (Math.abs(a2) < 1e-12) {
+    let sx = 0;
+    let sy = 0;
+    for (const p of ring) {
+      sx += p.x;
+      sy += p.y;
+    }
+    return { x: sx / n, y: sy / n };
+  }
+  let cx = 0;
+  let cy = 0;
+  let prev = ring[n - 1];
+  if (!prev) return { x: 0, y: 0 };
+  for (let i = 0; i < n; i++) {
+    const cur = ring[i];
+    if (!cur) continue;
+    const cross = prev.x * cur.y - cur.x * prev.y;
+    cx += (prev.x + cur.x) * cross;
+    cy += (prev.y + cur.y) * cross;
+    prev = cur;
+  }
+  return { x: cx / (3 * a2), y: cy / (3 * a2) };
+}
+
+export function bounds(ring: Ring): Bounds {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const p of ring) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+export function perimeter(ring: Ring): number {
+  const n = ring.length;
+  if (n < 2) return 0;
+  let total = 0;
+  let prev = ring[n - 1];
+  if (!prev) return 0;
+  for (let i = 0; i < n; i++) {
+    const cur = ring[i];
+    if (!cur) continue;
+    total += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    prev = cur;
+  }
+  return total;
+}
+
+export function translate(ring: Ring, dx: number, dy: number): Ring {
+  return ring.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+}
+
+/** Uniformly scale a ring about `origin`. This is exactly what casting a shadow does. */
+export function scaleAbout(ring: Ring, origin: Vec2, factor: number): Ring {
+  return ring.map((p) => ({
+    x: origin.x + factor * (p.x - origin.x),
+    y: origin.y + factor * (p.y - origin.y),
+  }));
+}
+
+/** Even-odd crossing test. Points exactly on an edge may return either result. */
+export function pointInRing(ring: Ring, p: Vec2): boolean {
+  const n = ring.length;
+  if (n < 3) return false;
+  let inside = false;
+  let prev = ring[n - 1];
+  if (!prev) return false;
+  for (let i = 0; i < n; i++) {
+    const cur = ring[i];
+    if (!cur) continue;
+    if (cur.y > p.y !== prev.y > p.y) {
+      const t = (p.y - cur.y) / (prev.y - cur.y);
+      if (p.x < cur.x + t * (prev.x - cur.x)) inside = !inside;
+    }
+    prev = cur;
+  }
+  return inside;
+}
+
+/** Perpendicular distance from `p` to the segment `a`–`b`. */
+function distanceToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-18) return Math.hypot(p.x - a.x, p.y - a.y);
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** Douglas-Peucker on an open chain, inclusive of both endpoints. */
+function simplifyChain(points: readonly Vec2[], tolerance: number): Vec2[] {
+  const n = points.length;
+  if (n < 3) return [...points];
+  const first = points[0];
+  const last = points[n - 1];
+  if (!first || !last) return [...points];
+  let maxDist = -1;
+  let index = 0;
+  for (let i = 1; i < n - 1; i++) {
+    const p = points[i];
+    if (!p) continue;
+    const d = distanceToSegment(p, first, last);
+    if (d > maxDist) {
+      maxDist = d;
+      index = i;
+    }
+  }
+  if (maxDist <= tolerance) return [first, last];
+  const left = simplifyChain(points.slice(0, index + 1), tolerance);
+  const right = simplifyChain(points.slice(index), tolerance);
+  left.pop();
+  return [...left, ...right];
+}
+
+/**
+ * Douglas-Peucker simplification of a closed ring.
+ *
+ * The ring is split at its two most distant vertices so the result does not
+ * depend on where the vertex list happens to start.
+ */
+export function simplify(ring: Ring, tolerance: number): Ring {
+  const n = ring.length;
+  if (n < 4 || tolerance <= 0) return ring;
+  // Anchor on the vertex pair that is farthest apart along the ring's longest
+  // axis; any stable, winding-independent choice works.
+  const b = bounds(ring);
+  const horizontal = b.maxX - b.minX >= b.maxY - b.minY;
+  let loIdx = 0;
+  let hiIdx = 0;
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < n; i++) {
+    const p = ring[i];
+    if (!p) continue;
+    const key = horizontal ? p.x : p.y;
+    if (key < lo) {
+      lo = key;
+      loIdx = i;
+    }
+    if (key > hi) {
+      hi = key;
+      hiIdx = i;
+    }
+  }
+  if (loIdx === hiIdx) return ring;
+  const start = Math.min(loIdx, hiIdx);
+  const end = Math.max(loIdx, hiIdx);
+  const chainA = ring.slice(start, end + 1);
+  const chainB = [...ring.slice(end), ...ring.slice(0, start + 1)];
+  const a = simplifyChain(chainA, tolerance);
+  const c = simplifyChain(chainB, tolerance);
+  // Both chains include the shared endpoints; drop the duplicates.
+  a.pop();
+  c.pop();
+  const out = [...a, ...c];
+  return out.length >= 3 ? out : ring;
+}
+
+/**
+ * One round of Chaikin corner cutting on a closed ring.
+ *
+ * Each edge contributes two points at 1/4 and 3/4 along it, which converges to
+ * a quadratic B-spline. This is what turns pixel-traced outlines into the
+ * pebble shapes the tiles are supposed to be.
+ */
+export function chaikinOnce(ring: Ring): Ring {
+  const n = ring.length;
+  if (n < 3) return ring;
+  const out: Vec2[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % n];
+    if (!a || !b) continue;
+    out.push({ x: a.x + 0.25 * (b.x - a.x), y: a.y + 0.25 * (b.y - a.y) });
+    out.push({ x: a.x + 0.75 * (b.x - a.x), y: a.y + 0.75 * (b.y - a.y) });
+  }
+  return out;
+}
+
+/** Repeated Chaikin smoothing. Two or three rounds is usually enough. */
+export function smooth(ring: Ring, rounds: number): Ring {
+  let out = ring;
+  for (let i = 0; i < rounds; i++) out = chaikinOnce(out);
+  return out;
+}
+
+/**
+ * Drop vertices closer together than `minSpacing`, keeping the ring closed.
+ *
+ * Chaikin doubles the vertex count each round, so this runs afterwards to keep
+ * meshes and STL exports a sane size.
+ */
+export function decimate(ring: Ring, minSpacing: number): Ring {
+  const n = ring.length;
+  if (n < 4 || minSpacing <= 0) return ring;
+  const out: Vec2[] = [];
+  const firstPoint = ring[0];
+  if (!firstPoint) return ring;
+  let anchor = firstPoint;
+  out.push(anchor);
+  for (let i = 1; i < n; i++) {
+    const p = ring[i];
+    if (!p) continue;
+    if (Math.hypot(p.x - anchor.x, p.y - anchor.y) >= minSpacing) {
+      out.push(p);
+      anchor = p;
+    }
+  }
+  // The closing edge may now be too short; drop the last vertex if so.
+  const last = out[out.length - 1];
+  if (out.length > 3 && last && Math.hypot(last.x - firstPoint.x, last.y - firstPoint.y) < minSpacing) {
+    out.pop();
+  }
+  return out.length >= 3 ? out : ring;
+}
+
+/**
+ * Largest inscribed-circle radius, approximated by sampling the ring's own
+ * vertices and centroid. Used as a cheap "is this tile thick enough to print"
+ * test, so it errs on the low side rather than the high side.
+ */
+export function approximateMinFeature(ring: Ring): number {
+  const n = ring.length;
+  if (n < 3) return 0;
+  const c = centroid(ring);
+  let minDist = Number.POSITIVE_INFINITY;
+  let prev = ring[n - 1];
+  if (!prev) return 0;
+  for (let i = 0; i < n; i++) {
+    const cur = ring[i];
+    if (!cur) continue;
+    const d = distanceToSegment(c, prev, cur);
+    if (d < minDist) minDist = d;
+    prev = cur;
+  }
+  return Number.isFinite(minDist) ? minDist * 2 : 0;
+}
+
+/** Do the axis-aligned bounding boxes of two rings overlap? A cheap pre-filter. */
+export function boundsOverlap(a: Bounds, b: Bounds, margin = 0): boolean {
+  return (
+    a.minX - margin <= b.maxX &&
+    b.minX - margin <= a.maxX &&
+    a.minY - margin <= b.maxY &&
+    b.minY - margin <= a.maxY
+  );
+}
