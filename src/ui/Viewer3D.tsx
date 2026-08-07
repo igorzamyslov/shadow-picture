@@ -153,16 +153,18 @@ function createViewer(container: HTMLDivElement): ViewerState {
   key.position.set(150, 260, 400);
   world.add(key);
 
-  // One canvas for the life of the viewer, redrawn in place. Swapping
-  // `texture.image` for a fresh canvas does not reliably re-upload, and the
-  // board silently keeps showing the blank it was built with.
-  const wallCanvas = blankCanvas();
-  const wallTexture = new THREE.CanvasTexture(wallCanvas);
+  // A DataTexture, uploaded straight from the solver's RGBA. Two canvas-based
+  // attempts at this silently failed to re-upload and the board kept showing
+  // the blank it was built with; there is no reason for a canvas to be in this
+  // path at all.
+  let wallTexture = new THREE.DataTexture(new Uint8Array([242, 236, 226, 255]), 1, 1);
   wallTexture.colorSpace = THREE.SRGBColorSpace;
-  const wall = new THREE.Mesh(
-    new THREE.PlaneGeometry(100, 100),
-    new THREE.MeshBasicMaterial({ map: wallTexture, side: THREE.DoubleSide }),
-  );
+  wallTexture.needsUpdate = true;
+  const wallMaterial = new THREE.MeshBasicMaterial({
+    map: wallTexture,
+    side: THREE.DoubleSide,
+  });
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), wallMaterial);
   world.add(wall);
 
   const bulb = new THREE.Mesh(
@@ -255,22 +257,22 @@ function createViewer(container: HTMLDivElement): ViewerState {
   function setWallImage(
     image: { width: number; height: number; data: Uint8ClampedArray } | null,
   ): void {
-    const ctx = wallCanvas.getContext('2d');
-    if (!ctx) return;
-    if (!image) {
-      ctx.fillStyle = '#f2ece2';
-      ctx.fillRect(0, 0, wallCanvas.width, wallCanvas.height);
-      wallTexture.needsUpdate = true;
-      return;
+    if (!image) return;
+    // The render is top-down like an image; texture rows run bottom-up. Flip on
+    // upload rather than relying on `flipY`, which DataTexture ignores.
+    const { width, height } = image;
+    const flipped = new Uint8Array(width * height * 4);
+    const rowBytes = width * 4;
+    for (let y = 0; y < height; y++) {
+      const from = (height - 1 - y) * rowBytes;
+      flipped.set(image.data.subarray(from, from + rowBytes), y * rowBytes);
     }
-    if (wallCanvas.width !== image.width || wallCanvas.height !== image.height) {
-      wallCanvas.width = image.width;
-      wallCanvas.height = image.height;
-    }
-    const bitmap = ctx.createImageData(image.width, image.height);
-    bitmap.data.set(image.data);
-    ctx.putImageData(bitmap, 0, 0);
+    wallTexture.dispose();
+    wallTexture = new THREE.DataTexture(flipped, width, height);
+    wallTexture.colorSpace = THREE.SRGBColorSpace;
     wallTexture.needsUpdate = true;
+    wallMaterial.map = wallTexture;
+    wallMaterial.needsUpdate = true;
   }
 
   function resize(): void {
@@ -304,7 +306,7 @@ function createViewer(container: HTMLDivElement): ViewerState {
       clear(solidMesh);
       clear(decorativeMesh);
       wall.geometry.dispose();
-      wall.material.dispose();
+      wallMaterial.dispose();
       wallTexture.dispose();
       bulb.geometry.dispose();
       bulb.material.dispose();
@@ -323,14 +325,3 @@ function toGeometry(mesh: { positions: Float32Array; normals: Float32Array }): T
   return geometry;
 }
 
-function blankCanvas(): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = 8;
-  canvas.height = 8;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#f2ece2';
-    ctx.fillRect(0, 0, 8, 8);
-  }
-  return canvas;
-}

@@ -83,10 +83,17 @@ export const DEFAULT_MIN_FEATURE_MM = 2.5;
  * reads as a set of concentric rings.
  */
 const HEIGHT_JITTER = 0.35;
-/** Lean, as a fraction of a piece's height. */
-const MAX_LEAN = 0.14;
-/** Smallest top cross-section relative to the base. */
-const MIN_TAPER = 0.78;
+/**
+ * Lean, in millimetres of sideways drift at the top.
+ *
+ * Bounded by the gap rather than by the stone's height. Expressed as a
+ * fraction of height it looked good in isolation and made tall neighbours
+ * cross at the top: the gap is opened at the base, and a lean spends all of it
+ * again further up.
+ */
+const MAX_LEAN_FRACTION_OF_GAP = 0.35;
+/** Smallest top cross-section relative to the base. Taper never causes a clash. */
+const MIN_TAPER = 0.7;
 /** How far abstraction may thin a stone from the chunk size toward a blade. */
 const MAX_SLENDERNESS = 0.55;
 /** Radial noise when rounding a stone, as a fraction of its own thickness. */
@@ -157,7 +164,9 @@ function pebbleise(ring: Ring, axis: Vec2, amplitudeMm: number, rng: () => numbe
           const dy = p.y - axis.y;
           const r = Math.hypot(dx, dy);
           if (r < 1e-6) return p;
-          const offset = (rng() * 2 - 1) * amplitudeMm;
+          // Inward only. An outward bulge exceeds the radius the neighbouring
+          // stone's clearance was computed from, and the two intersect.
+          const offset = -rng() * amplitudeMm;
           return { x: axis.x + (dx / r) * (r + offset), y: axis.y + (dy / r) * (r + offset) };
         });
   return decimate(smooth(noisy, 2), 0.35);
@@ -245,7 +254,7 @@ function piecesForSector(
       );
       if (ringArea(base) < minFeatureMm * minFeatureMm) continue;
       const mid = (a0 + a1) / 2;
-      const leanAmount = (rng() * 2 - 1) * MAX_LEAN * top;
+      const leanAmount = (rng() * 2 - 1) * MAX_LEAN_FRACTION_OF_GAP * gapMm;
       out.push({
         id: nextId + out.length,
         base,

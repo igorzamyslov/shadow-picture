@@ -7,7 +7,8 @@ import {
   silhouetteFillFraction,
   solve,
 } from './solve';
-import { area } from './polygon';
+import { area, ringsOverlap } from './polygon';
+import { crossSectionAt } from './shadow';
 import { type GridSpec, type Mask, countTrue, createMask, gridForWall } from './raster';
 import { defaultScene, magnificationAt, maxHeightAtRadius, penumbraWidth, radiusFromAxis } from './scene';
 import { type SceneConfig } from './types';
@@ -97,6 +98,30 @@ describe('solve', () => {
       for (const p of piece.base) {
         // Pieces stand at the inner edge of their run, never inside the hole.
         expect(radiusFromAxis(scene.bulb, p)).toBeGreaterThan(55);
+      }
+    }
+  });
+});
+
+describe('buildability', () => {
+  it('never returns two solids that occupy the same space', () => {
+    // The invariant that makes the thing printable at all. It was broken by the
+    // lean: expressed as a fraction of height it spent, at the top, the whole
+    // gap that had been opened at the base, so tall neighbours crossed.
+    for (const seed of [3, 4, 5]) {
+      const { assembly } = solve({ scene, grid, target: disc(150), seed });
+      const pieces = assembly.pieces;
+      for (let i = 0; i < pieces.length; i++) {
+        for (let j = i + 1; j < pieces.length; j++) {
+          const a = pieces[i];
+          const b = pieces[j];
+          if (!a || !b) continue;
+          const shared = Math.min(a.top, b.top);
+          for (let k = 0; k <= 4; k++) {
+            const z = (shared * k) / 4;
+            expect(ringsOverlap(crossSectionAt(a, z), crossSectionAt(b, z))).toBe(false);
+          }
+        }
       }
     }
   });
