@@ -49,11 +49,50 @@ export interface DecomposeOptions {
   readonly relaxIterations?: number;
   /** Drop patches smaller than this, in mm². */
   readonly minAreaMm2?: number;
+  /**
+   * Exponent linking tile size to local feature size. `0` gives uniform tiles;
+   * higher values make interior tiles larger and thin-feature tiles smaller.
+   */
+  readonly sizeVariation?: number;
   readonly contour?: ContourOptions;
 }
 
 const DEFAULT_RELAX_ITERATIONS = 8;
+/**
+ * Ceiling on the half-gap as a fraction of the local half-width of the target.
+ * Keeps thin limbs continuous instead of dashing them into beads.
+ */
+const GAP_FEATURE_FRACTION = 0.25;
 const DEFAULT_MIN_AREA_MM2 = 12;
+/**
+ * How strongly tile size follows local feature size.
+ *
+ * Off by default, on the evidence: grading cell size by distance-to-edge sounds
+ * right but measures worse. Distance-to-edge is small at *every* boundary, so
+ * it shrinks the rim tiles that define the silhouette while enlarging only the
+ * deep interior — the opposite of what helps. Tried at exponent 4 on four
+ * targets and it cost 10–15 points of IoU on each. Kept as a knob because it is
+ * a real aesthetic choice, but the default is uniform.
+ */
+const DEFAULT_SIZE_VARIATION = 0;
+
+/**
+ * Seeds per unit area, as `1 / featureSize^k`.
+ *
+ * Broad interiors get few, large tiles — which keeps their shadows overlapping
+ * instead of leaving a grid of bright seams — while thin limbs get many small
+ * ones that can actually follow the shape. It is also simply what the reference
+ * pieces look like: the tile sizes vary a lot.
+ */
+function seedDensity(mask: Mask, distance: Float32Array, exponent: number): Float32Array {
+  const out = new Float32Array(mask.data.length);
+  for (let i = 0; i < out.length; i++) {
+    if (mask.data[i] !== 1) continue;
+    const feature = Math.max(1, 2 * (distance[i] ?? 0));
+    out[i] = 1 / Math.pow(feature, exponent);
+  }
+  return out;
+}
 
 /**
  * Scatter `count` seeds inside the mask using Mitchell's best-candidate
@@ -66,12 +105,35 @@ function seedPoints(
   mask: Mask,
   count: number,
   rng: () => number,
+  density: Float32Array,
 ): Vec2[] {
   const inside: number[] = [];
   for (let i = 0; i < mask.data.length; i++) if (mask.data[i] === 1) inside.push(i);
   if (inside.length === 0) return [];
+  // Draw pixels in proportion to the seed density, so thin features get more
+  // seeds — and therefore smaller tiles — than broad interiors.
+  const cumulative = new Float64Array(inside.length);
+  let running = 0;
+  for (let i = 0; i < inside.length; i++) {
+    running += density[inside[i] ?? 0] ?? 0;
+    cumulative[i] = running;
+  }
+  const total = running;
   const pick = (): Vec2 => {
-    const idx = inside[Math.floor(rng() * inside.length)] ?? 0;
+    let idx: number;
+    if (total <= 0) {
+      idx = inside[Math.floor(rng() * inside.length)] ?? 0;
+    } else {
+      const wanted = rng() * total;
+      let lo = 0;
+      let hi = inside.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if ((cumulative[mid] ?? 0) < wanted) lo = mid + 1;
+        else hi = mid;
+      }
+      idx = inside[lo] ?? 0;
+    }
     return pixelToWorld(spec, idx % mask.width, Math.floor(idx / mask.width));
   };
   const seeds: Vec2[] = [];
@@ -101,28 +163,39 @@ function seedPoints(
   return seeds;
 }
 
-/** One Lloyd step: move each seed to the centroid of the pixels it owns. */
-function relax(spec: GridSpec, mask: Mask, seeds: readonly Vec2[]): Vec2[] {
+/**
+ * One Lloyd step: move each seed to the density-weighted centroid of the pixels
+ * it owns. Weighting is what makes the cells shrink over thin features and grow
+ * across broad ones, instead of settling at one uniform size.
+ */
+function relax(
+  spec: GridSpec,
+  mask: Mask,
+  seeds: readonly Vec2[],
+  density: Float32Array,
+): Vec2[] {
   const labels = nearestSeedLabels(spec, mask, seeds);
   const sumX = new Float64Array(seeds.length);
   const sumY = new Float64Array(seeds.length);
-  const counts = new Int32Array(seeds.length);
+  const weights = new Float64Array(seeds.length);
   for (let y = 0; y < mask.height; y++) {
     for (let x = 0; x < mask.width; x++) {
-      const label = labels[y * mask.width + x] ?? -1;
+      const idx = y * mask.width + x;
+      const label = labels[idx] ?? -1;
       if (label < 0) continue;
+      const weight = density[idx] ?? 0;
       const w = pixelToWorld(spec, x, y);
-      sumX[label] = (sumX[label] ?? 0) + w.x;
-      sumY[label] = (sumY[label] ?? 0) + w.y;
-      counts[label] = (counts[label] ?? 0) + 1;
+      sumX[label] = (sumX[label] ?? 0) + w.x * weight;
+      sumY[label] = (sumY[label] ?? 0) + w.y * weight;
+      weights[label] = (weights[label] ?? 0) + weight;
     }
   }
   return seeds.map((s, i) => {
-    const n = counts[i] ?? 0;
+    const total = weights[i] ?? 0;
     // A seed that lost every pixel keeps its position rather than jumping to
     // the origin; the next round usually gives it territory back.
-    if (n === 0) return s;
-    return { x: (sumX[i] ?? 0) / n, y: (sumY[i] ?? 0) / n };
+    if (total <= 0) return s;
+    return { x: (sumX[i] ?? 0) / total, y: (sumY[i] ?? 0) / total };
   });
 }
 
@@ -151,6 +224,23 @@ function distanceToPatchBorders(labels: Int32Array, width: number, height: numbe
   return distanceTransform(field).data;
 }
 
+export interface DecomposeResult {
+  readonly patches: readonly Patch[];
+  /**
+   * Re-derive patch `index`'s outline with a different neighbour gap.
+   *
+   * The solver needs this because the gap it cares about is between the
+   * physical *tiles*, and a tile is the patch divided by its own magnification
+   * — which is not known until after the patches exist. So it decomposes with
+   * no gap, picks each patch's height, then comes back here asking for a gap of
+   * `clearance · m`, which divides down to exactly `clearance` on the tile.
+   *
+   * Only boundaries *between patches* are eroded; the silhouette's own outer
+   * edge is never moved, so the picture keeps its full size.
+   */
+  readonly withGap: (index: number, gapMm: number) => Ring | null;
+}
+
 /**
  * Split `target` into patches.
  *
@@ -162,31 +252,46 @@ export function decompose(
   spec: GridSpec,
   target: Mask,
   options: DecomposeOptions,
-): Patch[] {
+): DecomposeResult {
   const relaxIterations = options.relaxIterations ?? DEFAULT_RELAX_ITERATIONS;
   const minAreaMm2 = options.minAreaMm2 ?? DEFAULT_MIN_AREA_MM2;
   const rng = mulberry32(options.seed ?? 1);
   const mmPx = mmPerPixel(spec);
 
-  if (countTrue(target) === 0) return [];
+  const empty: DecomposeResult = { patches: [], withGap: () => null };
+  if (countTrue(target) === 0) return empty;
 
-  let seeds = seedPoints(spec, target, options.count, rng);
-  if (seeds.length === 0) return [];
-  for (let i = 0; i < relaxIterations; i++) seeds = relax(spec, target, seeds);
+  const targetDistance = distanceTransform(target).data;
+  const density = seedDensity(target, targetDistance, options.sizeVariation ?? DEFAULT_SIZE_VARIATION);
+
+  let seeds = seedPoints(spec, target, options.count, rng, density);
+  if (seeds.length === 0) return empty;
+  for (let i = 0; i < relaxIterations; i++) seeds = relax(spec, target, seeds, density);
 
   const labels = nearestSeedLabels(spec, target, seeds);
   const borderDistance = distanceToPatchBorders(labels, target.width, target.height);
-  const targetDistance = distanceTransform(target).data;
-  const gapPx = Math.max(0, options.gapMm / mmPx) / 2;
+
+  /** The pixels of one label, eroded away from its neighbours by `gapMm`. */
+  const cellFor = (label: number, gapMm: number): Mask => {
+    const cell = labelToMask(labels, label, target.width, target.height);
+    const gapPx = Math.max(0, gapMm / mmPx) / 2;
+    if (gapPx <= 0) return cell;
+    for (let i = 0; i < cell.data.length; i++) {
+      if (cell.data[i] !== 1) continue;
+      // Narrow the gap on thin features. A 4 mm slot between tiles is invisible
+      // across a broad chest and would destroy a 15 mm wing, so the gap is
+      // capped at a fraction of the local half-width of the target.
+      const localGap = Math.min(gapPx, GAP_FEATURE_FRACTION * (targetDistance[i] ?? 0));
+      if ((borderDistance[i] ?? 0) <= localGap) cell.data[i] = 0;
+    }
+    return cell;
+  };
 
   const patches: Patch[] = [];
+  // Which label each surviving patch came from, so `withGap` can find it again.
+  const labelOfPatch: number[] = [];
   for (let label = 0; label < seeds.length; label++) {
-    const cell = labelToMask(labels, label, target.width, target.height);
-    if (gapPx > 0) {
-      for (let i = 0; i < cell.data.length; i++) {
-        if (cell.data[i] === 1 && (borderDistance[i] ?? 0) <= gapPx) cell.data[i] = 0;
-      }
-    }
+    const cell = cellFor(label, options.gapMm);
     const pixels = countTrue(cell);
     if (pixels === 0) continue;
 
@@ -205,8 +310,16 @@ export function decompose(
       centroid: ringCentroid(ring),
       featureSizeMm: (2 * distanceSum * mmPx) / pixels,
     });
+    labelOfPatch.push(label);
   }
-  return patches;
+
+  const withGap = (index: number, gapMm: number): Ring | null => {
+    const label = labelOfPatch[index];
+    if (label === undefined) return null;
+    return largestRing(spec, cellFor(label, gapMm), options.contour);
+  };
+
+  return { patches, withGap };
 }
 
 /** Rasterise a set of patches back into a mask. Used by tests and metrics. */

@@ -1,4 +1,4 @@
-import { type RasterImage } from './image';
+import { type RasterImage } from '../core/raster';
 
 const MAX_RASTER_SIZE = 512;
 

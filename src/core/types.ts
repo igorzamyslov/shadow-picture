@@ -85,18 +85,25 @@ export interface Tile {
 }
 
 /**
- * The rod holding a tile. It runs along the light ray through the tile's
- * anchor, so it projects to a single point and casts no shadow of its own.
+ * The peg holding a tile off the backboard.
+ *
+ * It runs perpendicular to the board, so it prints as part of the tile with no
+ * support and pushes straight into a drilled hole. A peg aimed at the bulb
+ * would project to a single point and cast no shadow at all, but it cannot be
+ * printed in one piece with its tile — so instead the peg's shadow is
+ * simulated honestly, and its anchor is placed where that shadow does least
+ * harm (see `chooseAnchor`). The resulting radial spokes are the same ones
+ * visible in the reference pieces.
  */
 export interface Standoff {
   readonly tileId: number;
-  /** Where the rod meets the backboard. Lies inside the tile's own shadow. */
+  /** Where the peg meets the board. Directly below the tile anchor. */
   readonly wallPoint: Vec2;
-  /** Where the rod meets the back of the tile, in world xy. */
-  readonly anchor: Vec2;
-  /** Rod length along the ray, in mm. */
+  /** Exposed length, from the board surface to the back of the tile, in mm. */
   readonly length: number;
   readonly diameter: number;
+  /** Extra length buried in the backboard hole, in mm. */
+  readonly insertDepth: number;
 }
 
 export interface AssemblyMetrics {

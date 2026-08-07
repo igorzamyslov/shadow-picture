@@ -1,4 +1,4 @@
-import { type TriangleMesh } from './mesh';
+import { type TriangleMesh } from '../core/mesh';
 
 /** Encode a mesh as an ASCII STL string. */
 export function meshToStlAscii(mesh: TriangleMesh, name = 'shadow-picture'): string {

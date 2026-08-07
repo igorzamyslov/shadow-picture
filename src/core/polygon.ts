@@ -311,3 +311,92 @@ export function boundsOverlap(a: Bounds, b: Bounds, margin = 0): boolean {
     b.minY - margin <= a.maxY
   );
 }
+
+/** Centre and enclosing radius — the cheapest useful proximity filter. */
+export function boundingCircle(ring: Ring): { center: Vec2; radius: number } {
+  const c = centroid(ring);
+  let radius = 0;
+  for (const p of ring) {
+    const d = Math.hypot(p.x - c.x, p.y - c.y);
+    if (d > radius) radius = d;
+  }
+  return { center: c, radius };
+}
+
+/**
+ * Convex hull by Andrew's monotone chain, counter-clockwise.
+ *
+ * Used to build the silhouette of a cylinder under a point light: the shadow
+ * of a peg is the hull of the two discs its ends project to.
+ */
+export function convexHull(points: readonly Vec2[]): Ring {
+  if (points.length < 3) return [...points];
+  const sorted = [...points].sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  const cross = (o: Vec2, a: Vec2, b: Vec2): number =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const half = (input: readonly Vec2[]): Vec2[] => {
+    const out: Vec2[] = [];
+    for (const p of input) {
+      while (out.length >= 2) {
+        const a = out[out.length - 2];
+        const b = out[out.length - 1];
+        if (!a || !b || cross(a, b, p) > 0) break;
+        out.pop();
+      }
+      out.push(p);
+    }
+    out.pop();
+    return out;
+  };
+  const lower = half(sorted);
+  const upper = half([...sorted].reverse());
+  const hull = [...lower, ...upper];
+  return hull.length >= 3 ? hull : [...points];
+}
+
+function orientation(a: Vec2, b: Vec2, c: Vec2): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+/** Proper segment intersection. Collinear touching does not count. */
+export function segmentsIntersect(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2): boolean {
+  const d1 = orientation(b1, b2, a1);
+  const d2 = orientation(b1, b2, a2);
+  const d3 = orientation(a1, a2, b1);
+  const d4 = orientation(a1, a2, b2);
+  return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+}
+
+/**
+ * Do two rings overlap in area?
+ *
+ * Bounding circle → bounding box → edge crossings → containment. Exact for
+ * every case except two rings that touch only at a vertex, which is not a
+ * collision worth flagging.
+ */
+export function ringsOverlap(a: Ring, b: Ring): boolean {
+  if (a.length < 3 || b.length < 3) return false;
+  const ca = boundingCircle(a);
+  const cb = boundingCircle(b);
+  if (Math.hypot(ca.center.x - cb.center.x, ca.center.y - cb.center.y) > ca.radius + cb.radius) {
+    return false;
+  }
+  if (!boundsOverlap(bounds(a), bounds(b))) return false;
+  for (let i = 0; i < a.length; i++) {
+    const a1 = a[i];
+    const a2 = a[(i + 1) % a.length];
+    if (!a1 || !a2) continue;
+    for (let j = 0; j < b.length; j++) {
+      const b1 = b[j];
+      const b2 = b[(j + 1) % b.length];
+      if (!b1 || !b2) continue;
+      if (segmentsIntersect(a1, a2, b1, b2)) return true;
+    }
+  }
+  // No crossings: either disjoint, or one is wholly inside the other.
+  const pa = a[0];
+  const pb = b[0];
+  if (pa && pointInRing(b, pa)) return true;
+  if (pb && pointInRing(a, pb)) return true;
+  return false;
+}

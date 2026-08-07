@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { meshToStlAscii, meshToStlBinary } from './stl';
-import { type TriangleMesh } from './mesh';
+import { type TriangleMesh } from '../core/mesh';
 
 const oneTriangle: TriangleMesh = {
   positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
