@@ -1,0 +1,339 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: #181818;
+  color: #e8e8e8;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: #2c2c2c;
+  border: 1px solid #444;
+  padding: 0.5rem 0.9rem;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+button:hover:not(:disabled) {
+  background: #3a3a3a;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.link-btn {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: #8bb6ff;
+  cursor: pointer;
+  font-size: 0.9em;
+  text-decoration: underline;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app__header {
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.app__header h1 {
+  font-size: 1.1rem;
+  margin-bottom: 0.25rem;
+}
+
+.app__header p {
+  margin: 0;
+  color: #aaa;
+  max-width: 70ch;
+}
+
+.app__grid {
+  flex: 1;
+  display: grid;
+  /* `minmax(0, 1fr)` — a bare `1fr` track defaults to `min-width: auto`, so the
+     WebGL canvas's intrinsic (device-pixel) width feeds back into the track
+     width and the ResizeObserver grows it without bound on HiDPI screens. */
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.panel {
+  padding: 1rem;
+  overflow-y: auto;
+  border-right: 1px solid #2a2a2a;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.image-drop {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.image-drop__label {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 500;
+}
+
+.image-drop__zone {
+  position: relative;
+  border: 1px dashed #555;
+  border-radius: 6px;
+  background: #1f1f1f;
+  min-height: 90px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.12s ease;
+  overflow: hidden;
+}
+
+.image-drop__zone:focus-visible,
+.image-drop__zone--active {
+  border-color: #b88a4a;
+}
+
+.image-drop__hint {
+  margin: 0;
+  color: #888;
+  text-align: center;
+  padding: 0 0.5rem;
+}
+
+.image-drop__preview {
+  max-width: 100%;
+  max-height: 120px;
+  image-rendering: pixelated;
+}
+
+.controls h3 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  color: #a8a8a8;
+  margin-top: 0.5rem;
+  margin-bottom: 0.25rem;
+  letter-spacing: 0.05em;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 4rem 1fr 4rem;
+  align-items: center;
+  gap: 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.auto-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: #c8c8c8;
+  font-size: 0.85rem;
+}
+
+.auto-toggle__value {
+  margin-left: auto;
+  color: #d8d8d8;
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+  color: #c8c8c8;
+}
+
+.overlay-toggles__item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.overlay-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.overlay-swatch--target {
+  background: rgba(40, 40, 40, 0.85);
+}
+
+.overlay-swatch--sim {
+  background: rgba(48, 112, 240, 0.85);
+}
+
+.overlay-swatch--boundary {
+  background: rgba(255, 205, 64, 0.85);
+}
+
+.slider__label {
+  color: #aaa;
+}
+
+.slider__value {
+  text-align: right;
+  color: #d8d8d8;
+  font-size: 0.85rem;
+}
+
+.slider__value-group {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.slider__value-input {
+  width: 3.2rem;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #d8d8d8;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: right;
+  padding: 0.05rem 0.2rem;
+  border-radius: 3px;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.slider__value-input:hover {
+  border-color: #444;
+}
+
+.slider__value-input:focus {
+  border-color: #b88a4a;
+  background: #1f1f1f;
+}
+
+.slider__suffix {
+  color: #999;
+  font-size: 0.78rem;
+}
+
+.actions {
+  margin-top: 0.5rem;
+}
+
+.stats {
+  background: #1f1f1f;
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.85rem;
+  color: #bbb;
+}
+
+.stats p {
+  margin: 0.15rem 0;
+}
+
+.stats__hint {
+  color: #888;
+  font-size: 0.78rem;
+}
+
+.stats__warn {
+  color: #f0b04a;
+  font-size: 0.78rem;
+}
+
+.error {
+  color: #ff8b8b;
+  background: rgba(255, 64, 64, 0.08);
+  padding: 0.5rem;
+  border-radius: 4px;
+}
+
+.viewer {
+  position: relative;
+  background: #101010;
+  min-height: 0;
+}
+
+.viewer3d {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.viewer3d canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.viewer__placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #777;
+}
+
+.shadow-comparison {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.preview {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.preview figcaption {
+  font-size: 0.8rem;
+  color: #999;
+}
+
+.preview canvas {
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  background: #1f1f1f;
+  border-radius: 4px;
+}
