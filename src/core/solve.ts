@@ -18,8 +18,14 @@
  * sector, which makes radial coverage seamless and the piece count minimal.
  */
 
-import { area as ringArea, centroid as ringCentroid, perimeter as ringPerimeter } from './polygon';
-import { type Sector, decomposePolar, sectorMidAngle, sectorRing, segmentsForArc } from './polar';
+import {
+  area as ringArea,
+  centroid as ringCentroid,
+  decimate,
+  perimeter as ringPerimeter,
+  smooth,
+} from './polygon';
+import { type Sector, decomposePolar, sectorRing, segmentsForArc } from './polar';
 import {
   type GridSpec,
   type Mask,
@@ -39,7 +45,7 @@ import {
   unshadeableRadius,
 } from './scene';
 import { footprintMask, renderSoftShadow, shadowMetrics, tellTaleScore } from './shadow';
-import { type Assembly, type Piece, type SceneConfig, type Vec2 } from './types';
+import { type Assembly, type Piece, type Ring, type SceneConfig, type Vec2 } from './types';
 
 export interface SolveOptions {
   readonly scene: SceneConfig;
@@ -76,10 +82,18 @@ export const DEFAULT_MIN_FEATURE_MM = 2.5;
  * reads as a set of concentric rings.
  */
 const HEIGHT_JITTER = 0.35;
-/** Lean, as a fraction of a piece's height, at full abstraction. */
-const MAX_LEAN = 0.18;
-/** Top cross-section relative to the base, at full abstraction. */
-const MIN_TAPER = 0.72;
+/** Lean, as a fraction of a piece's height. */
+const MAX_LEAN = 0.14;
+/** Smallest top cross-section relative to the base. */
+const MIN_TAPER = 0.78;
+/** How far abstraction may thin a stone from the chunk size toward a blade. */
+const MAX_SLENDERNESS = 0.55;
+/** Radial noise when rounding a stone, as a fraction of its own thickness. */
+const PEBBLE_ROUGHNESS = 0.12;
+/** Per-stone variation in size, as a fraction. Breaks up concentric rings. */
+const SIZE_JITTER = 0.4;
+/** Stone size at mid detail, in mm. The detail dial scales this. */
+const BASE_CHUNK_MM = 22;
 
 /** Extrusion wall thickness assumed when estimating filament, in mm. */
 const WALL_MM = 0.86;
@@ -120,90 +134,131 @@ function volumeFor(pieces: readonly Piece[]): number {
 }
 
 /**
- * Build the piece that covers one sector.
+ * Round a sector into a stone.
+ *
+ * Noise first, on the coarse ring, then Chaikin twice, then decimate. The order
+ * matters: perturbing after smoothing displaces vertices that are a fraction of
+ * a millimetre apart by a couple of millimetres each, which makes the outline
+ * self-intersect and the exported mesh unclosable. Perturbing the handful of
+ * coarse vertices first and letting the smoothing carry it through gives a
+ * gentle waviness instead.
+ *
+ * Left as raw arc sectors the pieces read as machined blades, and a field of
+ * them reads as a turbine. A few percent of area is lost to the rounding, which
+ * blur covers.
+ */
+function pebbleise(ring: Ring, axis: Vec2, amplitudeMm: number, rng: () => number): Ring {
+  const noisy =
+    amplitudeMm <= 0
+      ? ring
+      : ring.map((p) => {
+          const dx = p.x - axis.x;
+          const dy = p.y - axis.y;
+          const r = Math.hypot(dx, dy);
+          if (r < 1e-6) return p;
+          const offset = (rng() * 2 - 1) * amplitudeMm;
+          return { x: axis.x + (dx / r) * (r + offset), y: axis.y + (dy / r) * (r + offset) };
+        });
+  return decimate(smooth(noisy, 2), 0.35);
+}
+
+/**
+ * Build the stones that cover one sector.
  *
  * The base always starts at the sector's inner radius — at the board a piece
- * casts its own footprint, so that is where its shadow begins and there is no
- * choice about it. What *is* free is how thick the base is, and the
- * magnification follows: a base ending at `r0 + t` must rise to
- * `m = r1/(r0 + t)` to sweep out to `r1`.
+ * casts its own footprint, so that is where its shadow begins. What is free is
+ * how thick the base is, and the magnification follows: a base ending at
+ * `r0 + t` must rise to `m = r1/(r0 + t)` to sweep out to `r1`.
  *
- * Thickness is therefore the real dial, not magnification. Parameterising it
- * the other way round does not work: for a run `[r0, r1]` the reachable
- * magnification is capped at `r1/r0`, so asking for a fixed `m` leaves most
- * sectors demanding a negative thickness.
+ * Thickness is the real dial, not magnification. Parameterising it the other
+ * way round does not work: for a run `[r0, r1]` the reachable magnification is
+ * capped at `r1/r0`, so asking for a fixed `m` leaves most sectors demanding a
+ * negative thickness.
  *
- *   thickness = r1 - r0   a flat plate covering the whole run, m = 1
- *   thickness → minimum   a thin tall fin near the run's inner edge
+ * Crucially the thickness is also bounded *below*, near the chunk size. Letting
+ * the optimiser have its way produces a base a few millimetres thick and fifty
+ * tall — maximum reach for minimum material, and a blade. One arc per sector
+ * then arranges every blade around the bulb and the object reads as a turbine
+ * rather than a scatter of stones. So a long run is covered by several chunky
+ * stones stepping outward instead of one thin fin spanning it, which is both
+ * better looking and closer to what the reference pieces actually are.
  */
-function pieceForSector(
+function piecesForSector(
   scene: SceneConfig,
   sector: Sector,
-  id: number,
+  nextId: number,
   abstraction: number,
   band: { min: number; max: number },
   gapMm: number,
   minFeatureMm: number,
+  chunkMm: number,
   rng: () => number,
-): Piece | null {
+): Piece[] {
   const axis = { x: scene.bulb.center.x, y: scene.bulb.center.y };
-  const r0 = Math.max(0, sector.innerRadius);
-  const r1 = sector.outerRadius;
-  const runLength = r1 - r0;
-  if (runLength < minFeatureMm) return null;
-
-  // Blur budget, frame depth, and the bulb overhead near the axis all cap how
-  // high this piece may rise.
-  const ceiling = Math.max(
-    1,
-    Math.min(band.max, magnificationAt(scene.bulb.center.z, maxHeightAtRadius(scene, r0))),
-  );
-  // What the dial asks for, as a base thickness.
-  const wantedThickness = runLength * (1 - abstraction) + minFeatureMm * abstraction;
-  let m = Math.min(ceiling, r1 / (r0 + Math.max(minFeatureMm, wantedThickness)));
-  // Jitter downward only. Applying it to the thickness instead would be undone
-  // by the ceiling clamp whenever the ceiling binds — which it does for every
-  // sector of a target that surrounds the bulb, leaving all pieces one height.
-  m = 1 + (m - 1) * (1 - HEIGHT_JITTER * abstraction * rng());
-  m = Math.max(1, m);
-  const thickness = Math.max(minFeatureMm, Math.min(runLength, r1 / m - r0));
-  const top = Math.max(scene.minPieceHeight, heightForMagnification(scene.bulb.center.z, m));
-
-  // Open the angular gap in millimetres rather than radians, so wide arcs and
-  // narrow ones are separated by the same visible amount. Measured at the
-  // base's *outer* edge: the gap projects outward along with everything else,
-  // so measuring it further in multiplies it into a wide bright spoke on the
-  // wall. Capped at a third of the sector so a narrow one is not erased.
   const span = sector.thetaEnd - sector.thetaStart;
-  const gapRadians = Math.min(gapMm / Math.max(minFeatureMm, r0 + thickness), span / 3);
-  const thetaStart = sector.thetaStart + gapRadians / 2;
-  const thetaEnd = sector.thetaEnd - gapRadians / 2;
-  if (thetaEnd - thetaStart <= 1e-4) return null;
+  const out: Piece[] = [];
+  let inner = Math.max(0, sector.innerRadius);
+  let guard = 0;
 
-  const outer = r0 + thickness;
-  const base = sectorRing(
-    axis,
-    r0,
-    outer,
-    thetaStart,
-    thetaEnd,
-    segmentsForArc(outer, thetaEnd - thetaStart),
-  );
-  if (ringArea(base) < minFeatureMm * minFeatureMm) return null;
+  while (sector.outerRadius - inner >= minFeatureMm && guard++ < 12) {
+    const remaining = sector.outerRadius - inner;
+    // At the faithful end a single stone covers the whole run and lies almost
+    // flat; abstraction shrinks it toward the chunk size, so the run gets
+    // covered by several taller stones stepping outward. Never thinner than
+    // that, or they become blades again.
+    const target = chunkMm * (1 - MAX_SLENDERNESS * abstraction);
+    const wanted =
+      (remaining * (1 - abstraction) + target * abstraction) *
+      (1 + (rng() * 2 - 1) * SIZE_JITTER * abstraction);
+    const thickness = Math.max(minFeatureMm, Math.min(remaining, wanted));
+    const outer = inner + thickness;
 
-  // Lean and taper are cosmetic, and deliberately tangential: leaning along the
-  // radius would move where the shadow lands, leaning across it does not.
-  const mid = sectorMidAngle(sector);
-  const leanAmount = (rng() * 2 - 1) * MAX_LEAN * abstraction * top;
-  return {
-    id,
-    base,
-    top,
-    taper: 1 - (1 - MIN_TAPER) * abstraction * rng(),
-    lean: { x: -Math.sin(mid) * leanAmount, y: Math.cos(mid) * leanAmount },
-    topMagnification: magnificationAt(scene.bulb.center.z, top),
-    decorative: false,
-  };
+    const ceiling = Math.max(
+      1,
+      Math.min(band.max, magnificationAt(scene.bulb.center.z, maxHeightAtRadius(scene, inner))),
+    );
+    let m = Math.min(ceiling, sector.outerRadius / outer);
+    m = Math.max(1, 1 + (m - 1) * (1 - HEIGHT_JITTER * rng()));
+    const reach = Math.min(sector.outerRadius, m * outer);
+    const top = Math.max(scene.minPieceHeight, heightForMagnification(scene.bulb.center.z, m));
+
+    // Split the arc into stones of about the chunk size, so a wide sector far
+    // from the axis becomes several rather than one long curved wall.
+    const midRadius = Math.max(minFeatureMm, inner + thickness / 2);
+    const arc = midRadius * span;
+    const count = Math.max(1, Math.round(arc / chunkMm));
+    const step = span / count;
+    const gapRadians = Math.min(gapMm / Math.max(minFeatureMm, outer), step / 3);
+    for (let k = 0; k < count; k++) {
+      const a0 = sector.thetaStart + k * step + gapRadians / 2;
+      const a1 = sector.thetaStart + (k + 1) * step - gapRadians / 2;
+      if (a1 - a0 <= 1e-4) continue;
+      // Amplitude follows the stone's own thickness, not its radius: a fixed
+      // fraction of radius is larger than a thin stone is thick, and pushes the
+      // inner arc through the outer one.
+      const base = pebbleise(
+        sectorRing(axis, inner, outer, a0, a1, segmentsForArc(outer, a1 - a0, 4)),
+        axis,
+        Math.min(PEBBLE_ROUGHNESS * thickness, 1.5),
+        rng,
+      );
+      if (ringArea(base) < minFeatureMm * minFeatureMm) continue;
+      const mid = (a0 + a1) / 2;
+      const leanAmount = (rng() * 2 - 1) * MAX_LEAN * top;
+      out.push({
+        id: nextId + out.length,
+        base,
+        top,
+        taper: 1 - (1 - MIN_TAPER) * rng(),
+        lean: { x: -Math.sin(mid) * leanAmount, y: Math.cos(mid) * leanAmount },
+        topMagnification: magnificationAt(scene.bulb.center.z, top),
+        decorative: false,
+      });
+    }
+    if (reach <= inner + 1e-6) break;
+    inner = reach;
+  }
+  return out;
 }
 
 export interface SolveResult {
@@ -239,12 +294,16 @@ export function solve(options: SolveOptions): SolveResult {
   });
 
   const a = Math.min(1, Math.max(0, abstraction));
+  // Detail sets the stone size directly: bigger stones, fewer of them.
+  const chunkMm = BASE_CHUNK_MM * (3 - 2.4 * d);
   const pieces: Piece[] = [];
   let droppedSectors = 0;
   for (const sector of sectors) {
-    const piece = pieceForSector(scene, sector, pieces.length, a, band, gapMm, minFeatureMm, rng);
-    if (piece) pieces.push(piece);
-    else droppedSectors++;
+    const made = piecesForSector(
+      scene, sector, pieces.length, a, band, gapMm, minFeatureMm, chunkMm, rng,
+    );
+    if (made.length === 0) droppedSectors++;
+    for (const piece of made) pieces.push(piece);
   }
 
   const shadow = renderSoftShadow(grid, scene, pieces);
