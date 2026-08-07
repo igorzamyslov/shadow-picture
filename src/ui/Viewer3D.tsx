@@ -66,6 +66,12 @@ function createViewer(container: HTMLDivElement): ViewerState {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setClearColor(0x141414);
+  // Real-time shadows so the bulb, sitting among the pieces, throws them onto
+  // each other. That inter-piece shading is most of what makes the render read
+  // as a physical object. The wall is deliberately excluded below — it carries
+  // the accurate soft-shadow render instead, which a shadow map cannot match.
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
 
   const world = new THREE.Scene();
@@ -75,8 +81,9 @@ function createViewer(container: HTMLDivElement): ViewerState {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
 
-  world.add(new THREE.AmbientLight(0xffffff, 0.55));
-  const key = new THREE.DirectionalLight(0xffffff, 1.0);
+  // Kept low: the bulb should dominate, the way it does in the real thing.
+  world.add(new THREE.AmbientLight(0xffffff, 0.22));
+  const key = new THREE.DirectionalLight(0xffffff, 0.35);
   key.position.set(150, 260, 400);
   world.add(key);
 
@@ -93,7 +100,11 @@ function createViewer(container: HTMLDivElement): ViewerState {
     new THREE.MeshBasicMaterial({ color: 0xfff0c0 }),
   );
   world.add(bulb);
-  const bulbGlow = new THREE.PointLight(0xffe8b0, 120, 0, 2);
+  const bulbGlow = new THREE.PointLight(0xffe8b0, 1, 0, 2);
+  bulbGlow.castShadow = true;
+  bulbGlow.shadow.mapSize.set(1024, 1024);
+  bulbGlow.shadow.bias = -0.002;
+  bulbGlow.shadow.camera.near = 1;
   world.add(bulbGlow);
 
   const tileMaterial = new THREE.MeshStandardMaterial({
@@ -128,7 +139,12 @@ function createViewer(container: HTMLDivElement): ViewerState {
     bulb.geometry = new THREE.SphereGeometry(config.bulb.radius, 32, 24);
     bulb.position.set(config.bulb.center.x, config.bulb.center.y, config.bulb.center.z);
     bulbGlow.position.copy(bulb.position);
-    bulbGlow.distance = Math.max(config.wall.width, config.wall.height) * 1.5;
+    const reach = Math.max(config.wall.width, config.wall.height) * 1.5;
+    bulbGlow.distance = reach;
+    // Point-light falloff is inverse-square, so intensity has to scale with the
+    // square of the scene size or a 900 mm wall renders almost black.
+    bulbGlow.intensity = reach * reach * 0.06;
+    bulbGlow.shadow.camera.far = reach;
     controls.target.set(0, 0, config.bulb.center.z / 2);
   }
 
@@ -147,10 +163,14 @@ function createViewer(container: HTMLDivElement): ViewerState {
 
     if (structural.length > 0) {
       tileMesh = new THREE.Mesh(toGeometry(mergeMeshes(structural)), tileMaterial);
+      tileMesh.castShadow = true;
+      tileMesh.receiveShadow = true;
       world.add(tileMesh);
     }
     if (decorative.length > 0) {
       decorativeMesh = new THREE.Mesh(toGeometry(mergeMeshes(decorative)), decorativeMaterial);
+      decorativeMesh.castShadow = true;
+      decorativeMesh.receiveShadow = true;
       world.add(decorativeMesh);
     }
     if (showPegs && assembly.standoffs.length > 0) {
@@ -158,6 +178,8 @@ function createViewer(container: HTMLDivElement): ViewerState {
         cylinder(peg.wallPoint, 0, Math.max(0.1, peg.length), peg.diameter / 2, 12),
       );
       pegMesh = new THREE.Mesh(toGeometry(mergeMeshes(pegs)), pegMaterial);
+      pegMesh.castShadow = true;
+      pegMesh.receiveShadow = true;
       world.add(pegMesh);
     }
 
