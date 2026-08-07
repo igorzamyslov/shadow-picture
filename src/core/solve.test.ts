@@ -186,16 +186,27 @@ describe('silhouette measures', () => {
     expect(assembly.metrics.silhouetteContainment).toBe(1);
   });
 
-  it('measure fill and containment against a supplied shape', () => {
+  it('measure against the fitted placement, not the raw image', () => {
+    // The silhouette has no inherent size or position — the user drew a shape.
+    // `fitSilhouette` chooses where it goes, and the metrics score that, so
+    // comparing them against the untransformed image is meaningless.
     const target = disc(140);
-    const silhouette = disc(90);
-    const { assembly } = solve({ scene, grid, target, silhouette, seed: 2 });
-    const fill = silhouetteFillFraction(grid, assembly.pieces, silhouette);
-    const containment = silhouetteContainment(grid, assembly.pieces, silhouette);
-    expect(assembly.metrics.silhouetteFill).toBeCloseTo(fill, 9);
-    expect(assembly.metrics.silhouetteContainment).toBeCloseTo(containment, 9);
-    expect(fill).toBeGreaterThanOrEqual(0);
-    expect(containment).toBeGreaterThanOrEqual(0);
+    const { assembly } = solve({ scene, grid, target, silhouette: disc(90), seed: 2 });
+    expect(assembly.metrics.silhouetteFill).toBeGreaterThan(0);
+    expect(assembly.metrics.silhouetteFill).toBeLessThanOrEqual(1);
+    // Containment is high but never 1, and cannot be: structural stones are
+    // pinned by the picture and some always fall outside whatever shape is
+    // asked for. That limit is the point of CONCEPT.md §6.
+    expect(assembly.metrics.silhouetteContainment).toBeGreaterThan(0.7);
+    expect(assembly.metrics.silhouetteContainment).toBeLessThan(1);
+    expect(assembly.metrics.decorativeCount).toBeGreaterThan(0);
+  });
+
+  it('are computable directly for any placement', () => {
+    const { assembly } = solve({ scene, grid, target: disc(140), seed: 2 });
+    const shape = disc(90);
+    expect(silhouetteFillFraction(grid, assembly.pieces, shape)).toBeGreaterThanOrEqual(0);
+    expect(silhouetteContainment(grid, assembly.pieces, shape)).toBeGreaterThanOrEqual(0);
   });
 
   it('containment is 1 when the shape swallows every footprint', () => {

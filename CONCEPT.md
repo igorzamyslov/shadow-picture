@@ -1,16 +1,12 @@
 # Shadow-Picture — Concept
 
 A browser tool that turns a picture into a physically buildable wall piece: a
-scatter of small 3D-printed tiles, each held off a backboard on a thin
-standoff, lit by a single bulb. Unlit the tiles read as an abstract cluster
-(optionally filling a silhouette you choose). Lit, their collective shadow
-forms the picture.
+cluster of small 3D-printed solids standing on a backboard, lit by one bulb,
+whose collective shadow forms the picture. Unlit the cluster reads as an
+abstract scatter of stones; lit, the picture appears on the board around them.
 
-Everything runs client-side. The tool outputs both a preview you can trust and
-a build kit you can actually make.
-
-> The previous implementation (voxel loft-carving over wall-anchored pillars)
-> is preserved in git history at the `Baseline` commit. [Why it was replaced](#why-the-voxel-model-was-replaced).
+Everything runs client-side. The tool outputs a preview you can trust and a
+build kit you can actually make.
 
 ---
 
@@ -18,100 +14,79 @@ a build kit you can actually make.
 
 ```
                         ●  bulb, centre L = (Lx, Ly, Lz), RADIUS R_b
-                       ( )    ← a real bulb is 25–60 mm across; this matters more
-                        ●       than anything else in this document
+                       ( )    a real bulb is 25–60 mm across; this matters
+                        ●     more than anything else in this document
 
-              ▄▄▄        tile: a flat polygon at height z_t, thickness t,
-             ╱          parallel to the wall, on a standoff rod aimed at the bulb
-            ╱
-  ══════════▪════════════════════════════  backboard / wall, z = 0
-             ░░░░░░░░              the tile's shadow: a scaled copy of the tile,
-                                   softened by the bulb's size
+        ▟▙   ▄▟█▙        stones standing on the board, z ∈ [0, top]
+  ══════██═══███═══════════════  backboard, z = 0
+          ░░░░░░░░░░░░░░        each stone's shadow sweeps outward
 ```
 
-- **Wall** at `z = 0`, spanning `x ∈ [-W/2, W/2]`, `y ∈ [-H/2, H/2]`.
-- **Bulb** a sphere of radius `R_b` centred at `L`. Not a point. See §2.
-- **Tile** a planar polygon `P` at height `z_t`, extruded to thickness `t`.
-- **Standoff** a thin rod from the tile down to the backboard, *collinear with
-  the light ray through the tile* (§5) so it casts no shadow of its own.
+- **Board** at `z = 0`, spanning `x ∈ [-W/2, W/2]`, `y ∈ [-H/2, H/2]`.
+- **Bulb** a sphere of radius `R_b` centred at `L`. Never a point. See §2.
+- **Stone** a solid standing on the board, occupying `z ∈ [0, top]`, with an
+  irregular cross-section that may taper and lean with height.
+
+No pegs, no standoffs, no drilled holes. Stones are glued to outlines on a
+printed 1:1 template.
 
 ### Magnification is the one number that matters
 
-A tile at height `z_t` projects onto the wall scaled about the bulb axis by
+A cross-section at height `z` projects onto the board scaled about the bulb axis
+by
 
 ```
         Lz
-m  =  ────────                    z_t = Lz · (1 − 1/m)
-      Lz − z_t
+m  =  ────────                    z = Lz · (1 − 1/m)
+      Lz − z
 ```
 
-Everything else follows from `m`:
+### A solid sweeps; a plate does not
 
-| quantity | relation | meaning |
-|---|---|---|
-| shadow polygon | `m·(P − L_xy) + L_xy` | an exact scaled copy — sharp, analytic |
-| tile area | `patch area / m²` | material falls off **quadratically** with `m` |
-| tile radius from axis | `shadow radius / m` | high `m` ⇒ tiles cluster near the bulb |
-| **penumbra width** | **`2·R_b·(m − 1)`** | blur grows **linearly** with `m` |
-| unshadeable disc | radius `m·R_b` | a bright hole around the bulb, always |
+This is the heart of the design. A stone occupies a *range* of heights, so its
+shadow is the union of its cross-section scaled from `m = 1` at the board up to
+`m_top` — a radial sweep outward from its own footprint, not a single scaled
+copy.
 
-The whole design lives on the tension in the last two rows: **you want `m`
-large to save material, and small to keep the picture sharp.**
+That matters three times over. The sweep fills the seams that would otherwise
+show between neighbouring pieces; one stone covers a whole radial band, so the
+piece count stays low; and because a stone at the board casts its own footprint,
+even the spot directly under the bulb can be darkened.
+
+| quantity | relation |
+|---|---|
+| shadow of a slice at height `z` | its cross-section scaled by `m(z)` about the bulb axis |
+| shadow of the whole stone | the union of those slices — an outward sweep |
+| footprint area | `shadow area / m²` at the top |
+| **penumbra width** | **`2·R_b·(m − 1)`** |
 
 ---
 
 ## 2. The bulb has a size, and that is the binding constraint
 
-This is what the previous implementation got wrong, and it is why the project
-never produced anything buildable. A point-light simulator reports a crisp
-image while rewarding exactly the geometry (all material crammed next to the
-bulb, `m ≈ 8`) that a real bulb turns into a smudge.
-
-Measured on the old engine's own default output, same model, four sources:
+A point-light simulator reports a crisp image while rewarding exactly the
+geometry a real bulb turns into a smudge. Measured on one model, four sources:
 
 | source | `R_b` | crisp wall pixels | blur at `m = 7.7` |
 |---|---|---|---|
-| point (what the old tool simulated) | 0 | 100 % | 0 mm |
+| point | 0 | 100 % | 0 mm |
 | 5 mm LED chip | 2.5 mm | 86 % | 34 mm |
 | 25 mm LED bulb | 12.5 mm | 28 % | 168 mm |
 | 60 mm E27 globe | 30 mm | 8 % | 402 mm |
 
 ### The exact soft shadow
 
-For a flat tile the soft shadow is not an approximation to be sampled — it has
-a closed form. A source point `s` in the bulb's plane projects tile point `p`
-to `m·p + (1 − m)·s`. As `s` sweeps the bulb's disc of radius `R_b`, the
-hard-shadow polygon translates over a disc of radius `(m − 1)·R_b`. Therefore
+For a flat occluder the soft shadow has a closed form. A source point `s`
+projects occluder point `p` to `m·p + (1 − m)·s`; as `s` sweeps the bulb's disc
+of radius `R_b`, the hard shadow translates over a disc of radius `(m − 1)·R_b`.
+Therefore
 
-> **soft shadow of a tile  =  its hard shadow ⋆ disc of radius `(m − 1)·R_b`**
+> **soft shadow of a slice = its hard shadow ⋆ disc of radius `(m − 1)·R_b`**
 
-exactly, for a uniform disc source. Two consequences: the fast path in the
-solver is a convolution, not a ray-march; and every tile carries *its own*
-blur radius, set by its own height.
-
-For overlapping tiles the union is not a product of coverages, so the
-validation path samples the source properly (§6) and the fast path is checked
-against it.
-
-### Designing for a real bulb
-
-With `R_b = 12.5 mm` and a blur budget `β`, the feasible band is
-`m ≤ 1 + β/(2·R_b)`. A 30 mm blur budget gives `m ≤ 2.2`. So tiles sit around
-40–55 % of the way to the bulb and the cluster is roughly half the linear size
-of the shadow.
-
-That is not a compromise forced on us — it is what the reference pieces
-actually do. In the gallery photos the heart-shaped cluster sits *on* the heart
-outline (`m ≈ 1.3`), and the bird piece, which sits much closer in (`m ≈ 3–4`),
-is correspondingly much softer. **Blur is the medium, not the enemy.**
-
-### The bright hole is unavoidable
-
-To shadow a wall point at radius `ρ` you need material at radius `ρ/m`. If
-`ρ/m < R_b` the material would have to be inside the bulb. So a disc of radius
-`m·R_b` around the bulb axis can never be shadowed. The tool reports it and
-places the bulb to make it least harmful — ideally over a light region of the
-target. The reference pieces embrace it: the glowing centre *is* the design.
+exactly, for a uniform disc source. Every slice carries its own blur, set by its
+own height. The solver's fast path buckets slices by blur radius and convolves
+each bucket once; a sampled path over the bulb's disc provides ground truth, and
+the two are held to agreement by test.
 
 ---
 
@@ -119,163 +94,174 @@ target. The reference pieces embrace it: the glowing centre *is* the design.
 
 | input | required | meaning |
 |---|---|---|
-| **Target image** `A` | yes | the picture the shadow should form. Dark = shadow. |
-| **Silhouette image** `B` | no | what the tile cluster should look like face-on, unlit. Dark = tiles wanted here. |
-
-`B` is a real objective, not just a mask (§5.4). It is reachable because a
-tile's placement along its own radial is a free variable.
+| **Target picture** `A` | yes | the shadow to form. Dark = shadow. |
+| **Face-on silhouette** `B` | no | a shape the unlit cluster should fill. See §6. |
 
 ---
 
-## 4. Why the voxel model was replaced
+## 4. Algorithm
 
-| the old model | the consequence |
-|---|---|
-| vertical columns anchored at `z = 0`, carved only from the top | the result is a **heightmap**; the solver can lower a column but never raise one |
-| every column's base lies inside its own shadow | material always covers the shadow footprint — it can only ever be a shrunken copy of the target, never an independent cluster |
-| a column smears radially from `ρ` to `m·ρ` | radial streaks cannot be removed; the thin-stripes target scored 28.5 % error, its worst case |
-| point light | see §2 |
-| voxel surface mesh | stair-steps; "I don't like blocks, it creates a checkerboard result" |
-| one STL of everything | at 10 % error: 57 loose slivers, 48 with a ≤4 mm side, 32 tip-over-prone. At 2 % error: a single solid 228 cm³ pyramid. No middle setting exists. |
+### 4.1 Polar decomposition
 
-Flat tiles fix all six at once: the forward model becomes analytic, the tile is
-free to sit anywhere along its radial, shadows are scaled copies rather than
-smears, geometry is smooth extruded polygon, and every part is a real,
-separately-manufacturable object with a known position.
+Scaling about the bulb axis preserves angles, so a stone whose base is an arc
+sector `[r0, r0+t] × [θ1, θ2]` sweeps *exactly* the annular sector
+`[r0, m·(r0+t)] × [θ1, θ2]`. Radial coverage therefore comes out seamless by
+construction — gaps can only appear between angular neighbours, and blur closes
+those.
 
----
+So the target is cut in polar coordinates: sample dark radial runs along rays
+from the bulb axis, then merge consecutive angular bins wanting the same run
+into sectors. One sector, however long radially, needs one stone.
 
-## 5. Algorithm
+### 4.2 Thickness is the dial, not magnification
 
-### 5.1 Contour
+For a run `[r0, r1]`, a base ending at `r0 + t` must rise to `m = r1/(r0 + t)`
+to sweep out to `r1`. Parameterising by `m` instead does not work: the reachable
+magnification is capped at `r1/r0`, so a fixed `m` leaves most sectors demanding
+a negative thickness.
 
-`A` → binary mask → closed polygon outlines (marching squares) → Douglas-Peucker
-simplify → Chaikin smoothing. Holes are kept as reversed-winding rings. No
-raster survives past this step, which is where the blockiness went.
+Thickness is also bounded *below*, near the stone size. Left free, the optimiser
+picks a base a few millimetres thick and fifty tall — maximum reach for minimum
+material, and a blade. A long run is instead covered by several chunky stones
+stepping outward.
 
-### 5.2 Organic decomposition
-
-Split the silhouette into `N` patches:
-
-1. Poisson-disc seeds inside the silhouette, Lloyd-relaxed for even spacing.
-2. Voronoi cells, clipped to the silhouette outline.
-3. Chaikin-smooth each cell boundary → pebble shapes, like the wooden chips in
-   the reference photos.
-4. Inset by `gap/2`. `gap = 0` gives a seamless shadow; a small gap gives the
-   visible separation the reference pieces have.
-
-`N` is the user's main aesthetic dial: few large tiles (bold, cheap, coarse) vs
-many small ones (detailed, more parts to mount).
-
-### 5.3 Height assignment — detail-aware
-
-Each patch `j` gets its own `m_j`, and therefore its own height and its own
-blur. The budget is set by how much detail is locally at stake:
+### 4.3 Magnification is the faithful↔abstract axis
 
 ```
-β_j  =  k · localFeatureSize_j          (distance transform of A at the patch)
-m_j  =  clamp(1 + β_j / (2·R_b),  m_min,  m_max)
+m → 1     a flat plate cut to the picture's own shape. Cheap, perfectly
+          sharp, and it gives the entire game away — the object *is* the
+          picture.
+m high    a small footprint near the bulb throwing a large shadow. The
+          object tells you nothing; you pay in material and in blur.
 ```
 
-A patch deep inside a solid region tolerates a lot of blur → high `m` → small
-tile close to the bulb. A patch on a thin limb or a sharp corner needs a low
-`m` → bigger tile further out. This is physically motivated *and* it is what
-makes the heights vary organically, which is what the reference pieces look
-like.
+One dial drives abstraction, material and sharpness together, capped by the blur
+budget. The `tellTale` metric measures where you landed: ~91 % at the faithful
+end, ~42 % at the abstract end.
 
-Subject to:
+### 4.4 Constraints
 
-- `m_j ∈ [m_min, m_max]` from the blur budget
-- tile radius `ρ_j/m_j ≥ R_b + clearance` — must clear the bulb
-- min feature size after scaling ≥ FDM minimum (nozzle-derived, ~2 mm)
-- `z_t + t` within the frame depth
-- no tile–tile collision: two tiles collide only if their *z-ranges overlap
-  and* their footprints overlap. Different heights may overlap freely — the
-  shadow is a union, so an occluded tile wastes material but breaks nothing.
-
-A repair pass nudges `m_j` for any colliding pair.
-
-### 5.4 Silhouette fill
-
-Any tile whose shadow lands entirely inside already-shadowed area adds no
-error. Those are free, and they are how `B` gets filled: greedily place extra
-tiles over unfilled parts of `B`, choosing each one's `m` so that `m·F ⊆ A`.
-
-### 5.5 Standoffs that cast no shadow
-
-A rod aimed at the bulb projects to a single point — every point along it
-shares one light ray. So each standoff runs from its tile down to the wall
-**along the ray from the bulb through the tile**, meeting the backboard at
-`m·c_t`, inside that tile's own shadow.
-
-The rods therefore contribute nothing to the picture, are hidden behind their
-tiles as seen from the bulb, and read as an attractive radial fan face-on. The
-angle is free for FDM — the rod prints as part of the tile.
+- blur budget → `m ≤ 1 + β/(2R_b)`
+- frame depth
+- bulb keep-out, which tightens toward the axis: a stone directly under the bulb
+  must stay short
+- minimum printable feature
 
 ---
 
-## 6. Simulation and metrics
+## 5. Simulation and metrics
 
-Two paths, and they must agree:
+Metrics are computed against the **soft** shadow. Reporting point-light accuracy
+is what made an earlier version's numbers meaningless.
 
-- **Fast** (solver inner loop): rasterise each tile's hard shadow polygon,
-  convolve with its own disc of radius `(m − 1)R_b`, composite. Exact where
-  penumbrae don't overlap.
-- **Ground truth** (validation, final preview): sample the bulb's disc,
-  rasterise every tile per sample with correct inter-tile occlusion, average.
+- **contrast** — mean illumination outside the target minus inside. The number
+  that decides whether the picture reads at all: a result blurred to uniform
+  grey scores a respectable IoU and a contrast near zero.
+- **softIou**, **coverage**, **precision** — the usual, continuous so partial
+  shadow counts partially.
+- **tellTale** — how much of the shadow the footprints sit on top of. Low means
+  you cannot read the picture off the unlit object.
+- **filament** — walls plus sparse infill, not enclosed volume, which overstates
+  a hollow print by three to five times.
 
-Metrics are computed against the **soft** shadow. Reporting point-light
-accuracy is what made the old numbers meaningless.
+---
 
-- soft IoU against the target
-- coverage and precision at a 50 % illumination threshold
-- **contrast** — mean illumination inside the target vs outside. A blurred
-  picture can score well on IoU while being invisible; contrast catches that.
-- material volume, part count, and the size of the unshadeable disc
+## 6. The face-on silhouette, and its limit
+
+`B` is only partly reachable, and the reason is worth stating.
+
+A stone standing on the board casts its own footprint at `m = 1`, so its shadow
+*begins* at its own position. The base must therefore start at its run's inner
+radius — there is no choice about where it sits. The only freedom left is its
+thickness.
+
+So structural stones cannot be moved into an arbitrary silhouette. What `B` can
+do is be *filled*: any stone whose sweep lands inside already-dark area costs the
+picture nothing, so extra stones can be added wherever `B` wants them. The tool
+reports both `silhouetteFill` and `silhouetteContainment` honestly rather than
+implying more.
+
+This is a direct trade against §1. Floating tiles on pegs could slide anywhere
+along their radial and so could satisfy `B` much better; they were dropped
+because they looked wrong and covered the picture worse.
 
 ---
 
 ## 7. Outputs
 
-**Preview** — a 3D view (tiles, rods, bulb at true radius, wall carrying the
-soft-shadow render) and a photoreal 2D shadow render.
+**Preview** — a 3D view (stones lit by the bulb with real inter-piece shadows,
+bulb at true diameter, board carrying the soft-shadow render) and a flat
+photoreal shadow render.
 
 **Build kit** —
 
 | file | what it is |
 |---|---|
-| `tiles.stl` | every tile nested flat on a print plate, ID embossed, rod socket in the back |
-| `rods.stl` / BOM | printed pegs, or a table of standoff lengths to buy |
-| `template.svg` | **1:1 drilling template** for the backboard — hole positions and IDs |
-| `frame.stl` | optional shadow box with the bulb mount at the exact `(Lx, Ly, Lz)` |
+| `plate-N.stl` | stones nested on print plates, each sitting flat on the bed |
+| `template.svg` | **1:1 placement template** — glue each stone onto its own outline |
 | `assembly.json` | the full parametric description |
-| `assembly.md` | ordered build steps |
+| `assembly.md` | bill of materials and ordered build steps |
 
-The template is the piece that makes the whole thing buildable: without exact
-hole positions, a scatter of 60 tiles cannot be assembled at all.
+The template is what makes the whole thing buildable: without exact positions, a
+scatter of forty stones cannot be assembled at all.
 
 ---
 
 ## 8. UI
 
-Single page, three columns: inputs and controls / 3D view / soft-shadow
-preview. Solving runs in a web worker so the UI never blocks.
+Five controls: black threshold, wall size, bulb diameter, Pieces (few↔many),
+Look (faithful↔abstract). Plus Shuffle. Gap, blur budget, bulb height and the
+accurate-preview toggle sit behind Advanced.
 
-Controls, and nothing else:
-
-- target image, optional silhouette image, black threshold
-- wall size, frame depth
-- **bulb diameter** and height — the two knobs that set the whole trade-off
-- tile count and gap
-- blur budget
-
-Plus an honest readout: achievable blur, feasible `m` band, material volume,
-part count, unshadeable disc radius.
+Solving runs in a web worker; requests are numbered so a superseded result
+cannot land on top of a newer one.
 
 ---
 
-## 9. Stack
+## 9. What was tried and rejected
+
+Kept because each was measured, and because the reasons are not obvious.
+
+**Voxel loft-carving over wall-anchored pillars** (the original implementation,
+preserved at the `Baseline` commit). Point-light only; carving from the top made
+the result a heightmap that could lower a column but never raise one; no middle
+setting existed between 57 loose slivers and one solid 228 cm³ pyramid.
+
+**Flat tiles floating on perpendicular pegs.** Analytic and smooth, but the
+shadow was seamed where tiles met, and the pegs looked spindly. Solids beat it
+by 12–16 points of IoU with half the pieces.
+
+**Predicting the gap's shadow cost from patch geometry.** Pinned every tile to
+minimum height, cost 6–12 points of IoU. It revealed something useful: blur is
+what closes the seams between pieces, so driving `m` down hurts coverage.
+
+**Grading tile size by distance-to-edge.** Cost 10–15 points on four targets.
+Distance-to-edge is small at *every* boundary, so it shrinks the rim pieces that
+define the silhouette.
+
+**Greedy scattered pebbles instead of polar sectors** (twice, on
+`experiment/scattered-pebbles`). Produces a genuinely scatter-like object with no
+radial structure — and a wall showing a field of dots rather than a silhouette.
+Sizing stones from the picture's local width fixed the spill (precision 80 % →
+95 %) but not the core problem: cat 72 % IoU vs 82 %, tellTale 80 % vs 42 %,
+1100 ms vs 60 ms.
+
+The reason looks structural. Covering a solid region with radial sweeps is a
+polar tiling problem; an equiaxed stone's sweep is a wedge that widens as it
+travels, so it either spills sideways or stays flat. Wedges are what the geometry
+wants, and a field of wedges facing a bulb is a rosette. **The radial look is the
+target's own polar structure showing through, not an artefact of the
+decomposition.**
+
+---
+
+## 10. Stack
 
 Vite + React + TypeScript (strict), Three.js, Vitest. ESLint
 `strict-type-checked` + `stylistic-type-checked`, Prettier.
 `npm run check` → `typecheck && lint && test && build`.
+`npm run render` writes diagnostic PNGs to `tools/out/`.
+
+> Note: run `npm run check` with the dev server stopped. Its WebGL render loop
+> starves the test workers badly enough to turn a 5-second suite into a
+> 143-second one and trip timeouts.

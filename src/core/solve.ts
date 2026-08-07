@@ -18,6 +18,7 @@
  * sector, which makes radial coverage seamless and the piece count minimal.
  */
 
+import { fillSilhouette, fitSilhouette } from './fill';
 import {
   area as ringArea,
   centroid as ringCentroid,
@@ -306,6 +307,30 @@ export function solve(options: SolveOptions): SolveResult {
     for (const piece of made) pieces.push(piece);
   }
 
+  // Spend the slack: stones whose sweep lands inside already-dark area cost the
+  // picture nothing, so they can go wherever the silhouette wants them. The
+  // structural stones cannot move — see fill.ts — so this is the whole of what
+  // `B` can be given.
+  let projectedSilhouette: Mask | null = null;
+  if (silhouette && pieces.length > 0) {
+    projectedSilhouette = fitSilhouette(grid, silhouette, pieces);
+    const decorative = fillSilhouette(
+      {
+        scene,
+        grid,
+        target,
+        silhouette: projectedSilhouette,
+        existing: pieces,
+        stoneMm: chunkMm,
+        gapMm,
+        minFeatureMm,
+        maxMagnification: band.max,
+      },
+      rng,
+    );
+    for (const piece of decorative) pieces.push(piece);
+  }
+
   const shadow = renderSoftShadow(grid, scene, pieces);
   const metrics = shadowMetrics(shadow, target);
   const maxBlur = pieces.reduce(
@@ -326,8 +351,12 @@ export function solve(options: SolveOptions): SolveResult {
         unshadeableRadius: unshadeableRadius(scene),
         maxBlur,
         tellTale: tellTaleScore(grid, pieces, shadow),
-        silhouetteFill: silhouette ? silhouetteFillFraction(grid, pieces, silhouette) : 1,
-        silhouetteContainment: silhouette ? silhouetteContainment(grid, pieces, silhouette) : 1,
+        silhouetteFill: projectedSilhouette
+          ? silhouetteFillFraction(grid, pieces, projectedSilhouette)
+          : 1,
+        silhouetteContainment: projectedSilhouette
+          ? silhouetteContainment(grid, pieces, projectedSilhouette)
+          : 1,
       },
     },
     droppedSectors,
