@@ -1,29 +1,95 @@
 /**
- * The piece in 3D: tiles on their pegs, the bulb at its true size, and the
- * backboard carrying the rendered soft shadow.
+ * The object in 3D: solids standing on the board, the bulb at its true size,
+ * and the board carrying the rendered soft shadow.
  *
  * Showing the bulb at its real diameter is not decoration — its size is what
  * sets the whole design, and seeing a 60 mm globe fill the space between the
- * tiles explains the blur figures better than any readout.
+ * pieces explains the blur figures better than any readout.
  */
 
 import { type JSX, useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { cylinder, extrudeRing, mergeMeshes } from '../core/mesh';
+import { MeshBuilder, type TriangleMesh, mergeMeshes, triangulate } from '../core/mesh';
+import { crossSectionAt } from '../core/shadow';
 import { clusterExtent } from '../core/solve';
-import { type Assembly, type SceneConfig } from '../core/types';
+import { type Assembly, type Piece, type SceneConfig } from '../core/types';
 
 export interface Viewer3DProps {
   readonly assembly: Assembly | null;
   readonly scene: SceneConfig;
   readonly preview: { width: number; height: number; data: Uint8ClampedArray } | null;
-  readonly showPegs: boolean;
 }
 
-const TILE_CHAMFER_MM = 0.6;
+/** Loft layers per piece. Enough to make the taper and lean read as smooth. */
+const LOFT_LAYERS = 10;
 
-export function Viewer3D({ assembly, scene, preview, showPegs }: Viewer3DProps): JSX.Element {
+/**
+ * A piece as a lofted solid.
+ *
+ * The cross-section changes with height — scaled by the taper, shifted by the
+ * lean — so this cannot be a straight extrusion. Layers come from
+ * `crossSectionAt`, the same function the shadow simulator samples, so what is
+ * drawn and what is simulated cannot drift apart.
+ */
+function pieceMesh(piece: Piece): TriangleMesh {
+  const builder = new MeshBuilder();
+  const layers: { ring: readonly { x: number; y: number }[]; z: number }[] = [];
+  for (let i = 0; i <= LOFT_LAYERS; i++) {
+    const z = (piece.top * i) / LOFT_LAYERS;
+    layers.push({ ring: crossSectionAt(piece, z), z });
+  }
+  for (let l = 0; l + 1 < layers.length; l++) {
+    const lower = layers[l];
+    const upper = layers[l + 1];
+    if (!lower || !upper) continue;
+    const n = lower.ring.length;
+    for (let i = 0; i < n; i++) {
+      const a = lower.ring[i];
+      const b = lower.ring[(i + 1) % n];
+      const c = upper.ring[(i + 1) % n];
+      const d = upper.ring[i];
+      if (!a || !b || !c || !d) continue;
+      builder.addQuad(
+        { x: a.x, y: a.y, z: lower.z },
+        { x: b.x, y: b.y, z: lower.z },
+        { x: c.x, y: c.y, z: upper.z },
+        { x: d.x, y: d.y, z: upper.z },
+      );
+    }
+  }
+  const bottom = layers[0];
+  const top = layers[layers.length - 1];
+  if (bottom && top) {
+    for (const [ia, ib, ic] of triangulate(bottom.ring)) {
+      const a = bottom.ring[ia];
+      const b = bottom.ring[ib];
+      const c = bottom.ring[ic];
+      if (a && b && c) {
+        builder.addTriangle(
+          { x: a.x, y: a.y, z: bottom.z },
+          { x: c.x, y: c.y, z: bottom.z },
+          { x: b.x, y: b.y, z: bottom.z },
+        );
+      }
+    }
+    for (const [ia, ib, ic] of triangulate(top.ring)) {
+      const a = top.ring[ia];
+      const b = top.ring[ib];
+      const c = top.ring[ic];
+      if (a && b && c) {
+        builder.addTriangle(
+          { x: a.x, y: a.y, z: top.z },
+          { x: b.x, y: b.y, z: top.z },
+          { x: c.x, y: c.y, z: top.z },
+        );
+      }
+    }
+  }
+  return builder.build();
+}
+
+export function Viewer3D({ assembly, scene, preview }: Viewer3DProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef<ViewerState | null>(null);
 
@@ -43,8 +109,8 @@ export function Viewer3D({ assembly, scene, preview, showPegs }: Viewer3DProps):
   }, [scene]);
 
   useEffect(() => {
-    stateRef.current?.setAssembly(assembly, showPegs);
-  }, [assembly, showPegs]);
+    stateRef.current?.setAssembly(assembly);
+  }, [assembly]);
 
   useEffect(() => {
     stateRef.current?.setWallImage(preview);
@@ -55,7 +121,7 @@ export function Viewer3D({ assembly, scene, preview, showPegs }: Viewer3DProps):
 
 interface ViewerState {
   readonly setScene: (scene: SceneConfig) => void;
-  readonly setAssembly: (assembly: Assembly | null, showPegs: boolean) => void;
+  readonly setAssembly: (assembly: Assembly | null) => void;
   readonly setWallImage: (
     image: { width: number; height: number; data: Uint8ClampedArray } | null,
   ) => void;
@@ -87,7 +153,11 @@ function createViewer(container: HTMLDivElement): ViewerState {
   key.position.set(150, 260, 400);
   world.add(key);
 
-  const wallTexture = new THREE.CanvasTexture(blankCanvas());
+  // One canvas for the life of the viewer, redrawn in place. Swapping
+  // `texture.image` for a fresh canvas does not reliably re-upload, and the
+  // board silently keeps showing the blank it was built with.
+  const wallCanvas = blankCanvas();
+  const wallTexture = new THREE.CanvasTexture(wallCanvas);
   wallTexture.colorSpace = THREE.SRGBColorSpace;
   const wall = new THREE.Mesh(
     new THREE.PlaneGeometry(100, 100),
@@ -117,11 +187,8 @@ function createViewer(container: HTMLDivElement): ViewerState {
     roughness: 0.62,
     metalness: 0.04,
   });
-  const pegMaterial = new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.8 });
-
-  let tileMesh: THREE.Mesh | null = null;
+  let solidMesh: THREE.Mesh | null = null;
   let decorativeMesh: THREE.Mesh | null = null;
-  let pegMesh: THREE.Mesh | null = null;
   let framed = false;
 
   const clear = (mesh: THREE.Mesh | null): null => {
@@ -148,24 +215,19 @@ function createViewer(container: HTMLDivElement): ViewerState {
     controls.target.set(0, 0, config.bulb.center.z / 2);
   }
 
-  function setAssembly(assembly: Assembly | null, showPegs: boolean): void {
-    tileMesh = clear(tileMesh);
+  function setAssembly(assembly: Assembly | null): void {
+    solidMesh = clear(solidMesh);
     decorativeMesh = clear(decorativeMesh);
-    pegMesh = clear(pegMesh);
-    if (!assembly || assembly.tiles.length === 0) return;
+    if (!assembly || assembly.pieces.length === 0) return;
 
-    const structural = assembly.tiles
-      .filter((t) => !t.decorative)
-      .map((t) => extrudeRing(t.outline, t.z - t.thickness / 2, t.z + t.thickness / 2, { chamferMm: TILE_CHAMFER_MM }));
-    const decorative = assembly.tiles
-      .filter((t) => t.decorative)
-      .map((t) => extrudeRing(t.outline, t.z - t.thickness / 2, t.z + t.thickness / 2, { chamferMm: TILE_CHAMFER_MM }));
+    const structural = assembly.pieces.filter((p) => !p.decorative).map(pieceMesh);
+    const decorative = assembly.pieces.filter((p) => p.decorative).map(pieceMesh);
 
     if (structural.length > 0) {
-      tileMesh = new THREE.Mesh(toGeometry(mergeMeshes(structural)), tileMaterial);
-      tileMesh.castShadow = true;
-      tileMesh.receiveShadow = true;
-      world.add(tileMesh);
+      solidMesh = new THREE.Mesh(toGeometry(mergeMeshes(structural)), tileMaterial);
+      solidMesh.castShadow = true;
+      solidMesh.receiveShadow = true;
+      world.add(solidMesh);
     }
     if (decorative.length > 0) {
       decorativeMesh = new THREE.Mesh(toGeometry(mergeMeshes(decorative)), decorativeMaterial);
@@ -173,22 +235,19 @@ function createViewer(container: HTMLDivElement): ViewerState {
       decorativeMesh.receiveShadow = true;
       world.add(decorativeMesh);
     }
-    if (showPegs && assembly.standoffs.length > 0) {
-      const pegs = assembly.standoffs.map((peg) =>
-        cylinder(peg.wallPoint, 0, Math.max(0.1, peg.length), peg.diameter / 2, 12),
-      );
-      pegMesh = new THREE.Mesh(toGeometry(mergeMeshes(pegs)), pegMaterial);
-      pegMesh.castShadow = true;
-      pegMesh.receiveShadow = true;
-      world.add(pegMesh);
-    }
 
-    // Frame the piece the first time something appears, then leave the camera
-    // alone so re-solving does not yank the user's view around.
+    // Frame the board, not the cluster: the shadow is the point, and it spreads
+    // far wider than the pieces that cast it.
     if (!framed) {
-      const extent = clusterExtent(assembly.tiles);
-      const distance = Math.max(extent.radius * 4, 260);
-      camera.position.set(distance * 0.55, distance * 0.42, distance);
+      const span = Math.max(
+        assembly.scene.wall.width,
+        assembly.scene.wall.height,
+        clusterExtent(assembly.pieces).radius * 2,
+      );
+      // Back off far enough that `span` actually fits the vertical field of
+      // view, with margin — eyeballing a multiple of the span crops the board.
+      const distance = (span / 2 / Math.tan((camera.fov * Math.PI) / 360)) * 1.25;
+      camera.position.set(distance * 0.35, distance * 0.25, distance);
       framed = true;
     }
   }
@@ -196,20 +255,21 @@ function createViewer(container: HTMLDivElement): ViewerState {
   function setWallImage(
     image: { width: number; height: number; data: Uint8ClampedArray } | null,
   ): void {
+    const ctx = wallCanvas.getContext('2d');
+    if (!ctx) return;
     if (!image) {
-      wallTexture.image = blankCanvas();
+      ctx.fillStyle = '#f2ece2';
+      ctx.fillRect(0, 0, wallCanvas.width, wallCanvas.height);
       wallTexture.needsUpdate = true;
       return;
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (wallCanvas.width !== image.width || wallCanvas.height !== image.height) {
+      wallCanvas.width = image.width;
+      wallCanvas.height = image.height;
+    }
     const bitmap = ctx.createImageData(image.width, image.height);
     bitmap.data.set(image.data);
     ctx.putImageData(bitmap, 0, 0);
-    wallTexture.image = canvas;
     wallTexture.needsUpdate = true;
   }
 
@@ -241,9 +301,8 @@ function createViewer(container: HTMLDivElement): ViewerState {
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls.dispose();
-      clear(tileMesh);
+      clear(solidMesh);
       clear(decorativeMesh);
-      clear(pegMesh);
       wall.geometry.dispose();
       wall.material.dispose();
       wallTexture.dispose();
@@ -251,7 +310,6 @@ function createViewer(container: HTMLDivElement): ViewerState {
       bulb.material.dispose();
       tileMaterial.dispose();
       decorativeMaterial.dispose();
-      pegMaterial.dispose();
       renderer.dispose();
       container.removeChild(renderer.domElement);
     },

@@ -15,10 +15,10 @@ import {
 } from './core/raster';
 import {
   DEFAULT_BULB_CLEARANCE_MM,
-  DEFAULT_MIN_STANDOFF_MM,
+  DEFAULT_MIN_PIECE_HEIGHT_MM,
   defaultScene,
 } from './core/scene';
-import { DEFAULT_GAP_MM, DEFAULT_THICKNESS_MM, DEFAULT_TILE_COUNT } from './core/solve';
+import { DEFAULT_ABSTRACTION, DEFAULT_DETAIL, DEFAULT_GAP_MM } from './core/solve';
 import { type SceneConfig } from './core/types';
 import { downloadBlob, loadImageFromFile, maskToDataUrl, rasterise } from './io/imageLoader';
 
@@ -29,17 +29,16 @@ const PREVIEW_LONG_SIDE = 420;
 const DEBOUNCE_MS = 120;
 
 const INITIAL_SETTINGS: Settings = {
+  threshold: 128,
   wallSizeMm: 400,
   bulbDiameterMm: 25,
-  bulbHeightMm: 88,
-  autoBulbHeight: true,
-  tileCount: DEFAULT_TILE_COUNT,
+  detail: DEFAULT_DETAIL,
+  abstraction: DEFAULT_ABSTRACTION,
   gapMm: DEFAULT_GAP_MM,
   blurBudgetMm: 30,
-  thicknessMm: DEFAULT_THICKNESS_MM,
-  threshold: 128,
+  bulbHeightMm: 90,
+  autoBulbHeight: true,
   seed: 12,
-  showPegs: true,
   accuratePreview: false,
 };
 
@@ -57,12 +56,13 @@ export function App(): JSX.Element {
     if (settings.autoBulbHeight) return base;
     // Manual height still has to leave room for the glass and a standoff below
     // it, or there is no band of tile heights at all.
-    const floor = settings.bulbDiameterMm / 2 + DEFAULT_BULB_CLEARANCE_MM + DEFAULT_MIN_STANDOFF_MM + 2;
+    const floor =
+      settings.bulbDiameterMm / 2 + DEFAULT_BULB_CLEARANCE_MM + DEFAULT_MIN_PIECE_HEIGHT_MM + 2;
     const z = Math.max(floor, settings.bulbHeightMm);
     return {
       ...base,
       bulb: { ...base.bulb, center: { ...base.bulb.center, z } },
-      frameDepth: z,
+      frameDepth: z - settings.bulbDiameterMm / 2 - DEFAULT_BULB_CLEARANCE_MM,
     };
   }, [targetRaster, settings.wallSizeMm, settings.bulbDiameterMm, settings.autoBulbHeight, settings.bulbHeightMm]);
 
@@ -101,10 +101,10 @@ export function App(): JSX.Element {
         silhouette,
         gridLongSide: SOLVE_LONG_SIDE,
         previewLongSide: PREVIEW_LONG_SIDE,
-        tileCount: settings.tileCount,
+        detail: settings.detail,
+        abstraction: settings.abstraction,
         gapMm: settings.gapMm,
         blurBudgetMm: settings.blurBudgetMm,
-        thicknessMm: settings.thicknessMm,
         seed: settings.seed,
         accuratePreview: settings.accuratePreview,
       });
@@ -114,10 +114,10 @@ export function App(): JSX.Element {
     scene,
     target,
     silhouette,
-    settings.tileCount,
+    settings.detail,
+    settings.abstraction,
     settings.gapMm,
     settings.blurBudgetMm,
-    settings.thicknessMm,
     settings.seed,
     settings.accuratePreview,
   ]);
@@ -168,9 +168,9 @@ export function App(): JSX.Element {
       <header className="app__header">
         <h1>Shadow Picture</h1>
         <p>
-          A scatter of 3D-printed tiles on a board, lit by one bulb, whose shadow forms your
-          picture. The preview is the real soft shadow for the bulb size you set — not a point
-          light.
+          3D-printed solids standing on a board, lit by one bulb, whose collective shadow forms
+          your picture. The preview is the real soft shadow for the bulb size you set — not a
+          point light.
         </p>
       </header>
 
@@ -194,9 +194,12 @@ export function App(): JSX.Element {
             settings={settings}
             onChange={setSettings}
             effectiveBulbHeightMm={scene.bulb.center.z}
+            onShuffle={(): void => {
+              setSettings((s) => ({ ...s, seed: (s.seed % 997) + 1 }));
+            }}
           />
           <div className="actions">
-            <button type="button" disabled={!assembly || assembly.tiles.length === 0} onClick={handleExport}>
+            <button type="button" disabled={!assembly || assembly.pieces.length === 0} onClick={handleExport}>
               Download build kit
             </button>
           </div>
@@ -207,7 +210,7 @@ export function App(): JSX.Element {
               assembly={assembly}
               scene={scene}
               blurBudgetMm={settings.blurBudgetMm}
-              unreachablePatches={solver.result.unreachablePatches}
+              droppedSectors={solver.result.droppedSectors}
               elapsedMs={solver.result.elapsedMs}
             />
           )}
@@ -218,14 +221,13 @@ export function App(): JSX.Element {
             <>
               <section className="stage__pane">
                 <div className="stage__title">
-                  The piece
+                  The object
                   {solver.busy && <span className="stage__busy">solving…</span>}
                 </div>
                 <Viewer3D
                   assembly={assembly}
                   scene={scene}
                   preview={solver.result?.preview ?? null}
-                  showPegs={settings.showPegs}
                 />
               </section>
               <section className="stage__pane">

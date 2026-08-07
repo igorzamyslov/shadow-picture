@@ -5,13 +5,13 @@
  * a browser-side library), so this just returns the flat list.
  */
 
-import { meshToStlBinary } from '../io/stl';
 import { type TriangleMesh } from '../core/mesh';
 import { type Assembly } from '../core/types';
+import { meshToStlBinary } from '../io/stl';
 import { buildInstructions, buildManifest } from './manifest';
+import { piecePartFootprint, piecePartMesh, type PartOptions } from './parts';
 import { nestParts, plateMesh, type NestOptions, type PartToNest } from './plate';
-import { tilePartFootprint, tilePartMesh, type TilePartOptions } from './parts';
-import { drillingTemplateSvg, type TemplateOptions } from './template';
+import { placementTemplateSvg, type TemplateOptions } from './template';
 
 export interface ExportedFile {
   readonly name: string;
@@ -22,22 +22,15 @@ export interface ExportedFile {
 export interface BuildKitOptions {
   readonly nest?: NestOptions;
   readonly template?: TemplateOptions;
-  readonly part?: TilePartOptions;
+  readonly part?: PartOptions;
 }
 
 export function buildKit(assembly: Assembly, options: BuildKitOptions = {}): ExportedFile[] {
-  const standoffByTileId = new Map(assembly.standoffs.map((s) => [s.tileId, s]));
-
   const partMeshes = new Map<number, TriangleMesh>();
   const partsToNest: PartToNest[] = [];
-  for (const tile of assembly.tiles) {
-    // Every tile the solver produces gets exactly one standoff; this guard is
-    // defensive rather than expected, so a partial or hand-built `Assembly`
-    // fails by omission instead of throwing.
-    const standoff = standoffByTileId.get(tile.id);
-    if (!standoff) continue;
-    partMeshes.set(tile.id, tilePartMesh(tile, standoff, options.part));
-    partsToNest.push({ tileId: tile.id, footprint: tilePartFootprint(tile) });
+  for (const piece of assembly.pieces) {
+    partMeshes.set(piece.id, piecePartMesh(piece, options.part));
+    partsToNest.push({ id: piece.id, footprint: piecePartFootprint(piece) });
   }
 
   const { plates } = nestParts(partsToNest, options.nest);
@@ -50,7 +43,7 @@ export function buildKit(assembly: Assembly, options: BuildKitOptions = {}): Exp
 
   files.push({
     name: 'template.svg',
-    content: drillingTemplateSvg(assembly, options.template),
+    content: placementTemplateSvg(assembly, options.template),
     mime: 'image/svg+xml',
   });
 

@@ -18,10 +18,10 @@ export interface SolveInput {
   readonly silhouette: Mask | null;
   readonly gridLongSide: number;
   readonly previewLongSide: number;
-  readonly tileCount: number;
+  readonly detail: number;
+  readonly abstraction: number;
   readonly gapMm: number;
   readonly blurBudgetMm: number;
-  readonly thicknessMm: number;
   readonly seed: number;
   readonly accuratePreview: boolean;
 }
@@ -29,9 +29,7 @@ export interface SolveInput {
 export interface SolveOutcome {
   readonly assembly: Assembly;
   readonly preview: { width: number; height: number; data: Uint8ClampedArray };
-  readonly unreachablePatches: number;
-  readonly collisionsResolved: number;
-  readonly occludedDropped: number;
+  readonly droppedSectors: number;
   readonly elapsedMs: number;
 }
 
@@ -67,9 +65,7 @@ export function useSolver(): SolverState {
       setResult({
         assembly: message.assembly,
         preview: message.preview,
-        unreachablePatches: message.unreachablePatches,
-        collisionsResolved: message.collisionsResolved,
-        occludedDropped: message.occludedDropped,
+        droppedSectors: message.droppedSectors,
         elapsedMs: message.elapsedMs,
       });
     };

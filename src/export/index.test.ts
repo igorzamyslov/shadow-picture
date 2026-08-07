@@ -1,66 +1,83 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildKit } from './index';
-import { defaultScene } from '../core/scene';
+import { buildManifest } from './manifest';
+import { piecePartFootprint } from './parts';
+import { nestParts } from './plate';
 import { createMask, gridForWall } from '../core/raster';
+import { defaultScene } from '../core/scene';
 import { solve } from '../core/solve';
 
-function solveDisc(seed: number, tileCount: number) {
+function buildTestAssembly() {
   const scene = defaultScene(1, 400, 25);
-  const grid = gridForWall(scene.wall, 100);
+  const grid = gridForWall(scene.wall, 120);
   const target = createMask(grid.width, grid.height);
-  const cx = grid.width / 2;
-  const cy = grid.height / 2;
-  const r = Math.min(grid.width, grid.height) * 0.35;
-  for (let y = 0; y < grid.height; y++) {
-    for (let x = 0; x < grid.width; x++) {
-      if (Math.hypot(x - cx, y - cy) <= r) target.data[y * grid.width + x] = 1;
+  for (let py = 0; py < grid.height; py++) {
+    for (let px = 0; px < grid.width; px++) {
+      const x = ((px + 0.5) / grid.width - 0.5) * scene.wall.width;
+      const y = (0.5 - (py + 0.5) / grid.height) * scene.wall.height;
+      if (Math.hypot(x, y) <= 140) target.data[py * grid.width + px] = 1;
     }
   }
-  return solve({ scene, grid, target, tileCount, seed });
+  return solve({ scene, grid, target, detail: 0.3, seed: 3 }).assembly;
 }
 
 describe('buildKit', () => {
-  it('produces one STL per plate, plus a template, manifest and instructions file', () => {
-    const { assembly } = solveDisc(1, 12);
-    expect(assembly.tiles.length).toBeGreaterThan(0);
+  it('emits one STL per plate plus the template, manifest, and instructions', () => {
+    const assembly = buildTestAssembly();
+    const files = buildKit(assembly);
 
-    // A small bed forces at least a couple of plates, which is the interesting
-    // case: the STL output has to track the nester's plate split exactly.
-    const files = buildKit(assembly, { nest: { bedWidthMm: 150, bedHeightMm: 150 } });
+    const expectedPlateCount = nestParts(
+      assembly.pieces.map((p) => ({ id: p.id, footprint: piecePartFootprint(p) })),
+    ).plates.length;
 
-    const plateFiles = files.filter((f) => f.name.startsWith('plate-'));
-    expect(plateFiles.length).toBeGreaterThan(0);
-    for (const file of plateFiles) {
+    const stlFiles = files.filter((f) => f.name.startsWith('plate-'));
+    expect(stlFiles).toHaveLength(expectedPlateCount);
+    for (const file of stlFiles) {
       expect(file.mime).toBe('model/stl');
       expect(file.content).toBeInstanceOf(ArrayBuffer);
-      expect((file.content as ArrayBuffer).byteLength).toBeGreaterThanOrEqual(84);
+      // Binary STL: 80-byte header + 4-byte count, non-empty for a real assembly.
+      expect((file.content as ArrayBuffer).byteLength).toBeGreaterThan(84);
     }
 
-    const template = files.find((f) => f.name === 'template.svg');
-    expect(template?.mime).toBe('image/svg+xml');
-    expect(typeof template?.content).toBe('string');
-    expect(template?.content as string).toContain('<svg');
-
-    const manifestFile = files.find((f) => f.name === 'assembly.json');
-    expect(manifestFile?.mime).toBe('application/json');
-    const manifest = JSON.parse(manifestFile?.content as string) as {
-      tiles: readonly unknown[];
-      pegs: readonly unknown[];
-    };
-    expect(manifest.tiles).toHaveLength(assembly.tiles.length);
-    expect(manifest.pegs).toHaveLength(assembly.standoffs.length);
-
-    const instructions = files.find((f) => f.name === 'assembly.md');
-    expect(instructions?.mime).toBe('text/markdown');
-    expect(instructions?.content as string).toContain('# Build guide');
+    expect(files.find((f) => f.name === 'template.svg')?.mime).toBe('image/svg+xml');
+    expect(files.find((f) => f.name === 'assembly.json')?.mime).toBe('application/json');
+    expect(files.find((f) => f.name === 'assembly.md')?.mime).toBe('text/markdown');
   });
 
-  it('never drops a tile: every tile id is nested onto exactly one plate', () => {
-    const { assembly } = solveDisc(2, 10);
-    const files = buildKit(assembly, { nest: { bedWidthMm: 90, bedHeightMm: 90 } });
-    const plateCount = files.filter((f) => f.name.startsWith('plate-')).length;
-    // With a bed this small relative to the tiles, one plate would only be
-    // enough by coincidence — assert there really was a split to exercise.
-    expect(plateCount).toBeGreaterThanOrEqual(1);
+  it('drops no piece across the plates it emits', () => {
+    const assembly = buildTestAssembly();
+    const files = buildKit(assembly, { nest: { bedWidthMm: 150, bedHeightMm: 150 } });
+    const stlCount = files.filter((f) => f.name.startsWith('plate-')).length;
+    const expected = nestParts(
+      assembly.pieces.map((p) => ({ id: p.id, footprint: piecePartFootprint(p) })),
+      { bedWidthMm: 150, bedHeightMm: 150 },
+    ).plates.length;
+    expect(stlCount).toBe(expected);
+  });
+
+  it('writes an assembly.json that matches buildManifest and parses cleanly', () => {
+    const assembly = buildTestAssembly();
+    const files = buildKit(assembly);
+    const jsonFile = files.find((f) => f.name === 'assembly.json');
+    expect(jsonFile).toBeDefined();
+    const parsed: unknown = JSON.parse(jsonFile?.content as string);
+    expect(parsed).toEqual(buildManifest(assembly));
+  });
+
+  it('writes an assembly.md containing the piece count and filament estimate', () => {
+    const assembly = buildTestAssembly();
+    const files = buildKit(assembly);
+    const md = files.find((f) => f.name === 'assembly.md')?.content as string;
+    expect(md).toContain(`${String(assembly.pieces.length)} pieces`);
+    expect(md).toContain('Bill of materials');
+  });
+
+  it('produces a valid SVG template referencing every piece id', () => {
+    const assembly = buildTestAssembly();
+    const files = buildKit(assembly);
+    const svg = files.find((f) => f.name === 'template.svg')?.content as string;
+    for (const piece of assembly.pieces) {
+      expect(svg).toContain(`>${String(piece.id)}<`);
+    }
   });
 });

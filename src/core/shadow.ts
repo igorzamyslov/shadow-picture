@@ -1,20 +1,22 @@
 /**
  * Soft-shadow simulation under a finite bulb.
  *
- * Two paths that must agree:
+ * A piece stands on the board and occupies `z ∈ [0, top]`, so it blocks light
+ * across a range of heights. Its shadow is the union of its cross-section
+ * scaled from `m = 1` at the board up to `m_top` — a radial sweep outward from
+ * its own footprint, not a single scaled copy. Sampling that sweep is what the
+ * two renderers below do; they differ only in how the bulb's size is handled.
  *
- * - {@link renderSoftShadow} — the solver's inner loop. Tiles are bucketed by
- *   blur radius, each bucket's hard shadows are unioned and then convolved once
- *   with its disc. Exact for abutting tiles that share a bucket, which is the
- *   common case since neighbouring patches get similar feature sizes.
+ * - {@link renderSoftShadow} — the solver's inner loop. Slices are bucketed by
+ *   their own penumbra radius and each bucket is convolved once with its disc.
+ *   The convolution is exact for a uniform disc source (CONCEPT.md §2).
  * - {@link renderSampledShadow} — ground truth. Samples the bulb's disc and
- *   unions every tile's hard shadow per sample, so inter-tile occlusion is
- *   handled exactly. Slower; used for validation and the final render.
+ *   unions every slice per sample, so inter-piece occlusion is handled exactly.
  *
  * Both return a field where `0` is fully lit and `1` is fully shadowed.
  */
 
-import { convexHull, scaleAbout } from './polygon';
+import { centroid, scaleAbout } from './polygon';
 import {
   type Field,
   type GridSpec,
@@ -27,171 +29,132 @@ import {
   rasterizeRing,
 } from './raster';
 import { magnificationAt, penumbraRadius } from './scene';
-import { type Ring, type SceneConfig, type Standoff, type Tile, type Vec2 } from './types';
+import { type Piece, type Ring, type SceneConfig, type Vec2 } from './types';
 
 /** How many distinct blur radii the fast path quantises to. */
-const DEFAULT_BLUR_BUCKETS = 6;
+const DEFAULT_BLUR_BUCKETS = 8;
+/** Height samples per piece. The slices overlap heavily, so this is plenty. */
+const DEFAULT_SLICES = 10;
 /** Source samples for the ground-truth path. 64 keeps banding below ~1.5 %. */
 const DEFAULT_SOURCE_SAMPLES = 64;
 
 /**
- * The two rings a tile's prism casts: its front face (nearer the bulb) and its
- * back face. Their union is the prism's silhouette from the bulb centre.
+ * A piece's cross-section at height `z`, in world coordinates.
+ *
+ * The section is the base scaled about its own centroid toward `taper` and
+ * shifted toward `lean`, both interpolated linearly with height.
  */
-export function tileShadowRings(scene: SceneConfig, tile: Tile, from?: Vec2): readonly Ring[] {
-  const bulbZ = scene.bulb.center.z;
-  const origin = from ?? { x: scene.bulb.center.x, y: scene.bulb.center.y };
-  const half = tile.thickness / 2;
-  const rings: Ring[] = [];
-  for (const z of [tile.z + half, tile.z - half]) {
-    const m = magnificationAt(bulbZ, z);
-    if (!Number.isFinite(m) || m <= 0) continue;
-    rings.push(scaleAbout(tile.outline, origin, m));
-  }
-  return rings;
-}
-
-/** Points on a circle, for building peg silhouettes. */
-function circlePoints(center: Vec2, radius: number, segments: number): Vec2[] {
-  const out: Vec2[] = [];
-  for (let i = 0; i < segments; i++) {
-    const t = (2 * Math.PI * i) / segments;
-    out.push({ x: center.x + radius * Math.cos(t), y: center.y + radius * Math.sin(t) });
-  }
-  return out;
+export function crossSectionAt(piece: Piece, z: number): Ring {
+  if (piece.top <= 0) return piece.base;
+  const t = Math.min(1, Math.max(0, z / piece.top));
+  const scale = 1 + (piece.taper - 1) * t;
+  const dx = piece.lean.x * t;
+  const dy = piece.lean.y * t;
+  const c = centroid(piece.base);
+  return piece.base.map((p) => ({
+    x: c.x + scale * (p.x - c.x) + dx,
+    y: c.y + scale * (p.y - c.y) + dy,
+  }));
 }
 
 /**
- * The silhouette a perpendicular peg casts: the convex hull of the discs its
- * two ends project to.
- *
- * A vertical cylinder's projected centre and radius both scale linearly in `m`
- * along its length, so the swept shadow is exactly the hull of the end discs —
- * a tapered radial streak running outward from the peg's own position to the
- * tile it holds.
+ * The shadow of one height slice, as seen from `from` (the bulb centre by
+ * default). Returns `null` above the source plane, where no shadow is cast.
  */
-export function standoffShadowRing(
+export function sliceShadow(
   scene: SceneConfig,
-  standoff: Standoff,
-  topZ: number,
+  piece: Piece,
+  z: number,
   from?: Vec2,
-): Ring | null {
-  const bulbZ = scene.bulb.center.z;
+): { ring: Ring; magnification: number } | null {
+  const m = magnificationAt(scene.bulb.center.z, z);
+  if (!Number.isFinite(m) || m <= 0) return null;
   const origin = from ?? { x: scene.bulb.center.x, y: scene.bulb.center.y };
-  const mTop = magnificationAt(bulbZ, topZ);
-  if (!Number.isFinite(mTop) || mTop <= 0) return null;
-  const radius = standoff.diameter / 2;
-  const base = circlePoints(standoff.wallPoint, radius, 12);
-  const tipCenter = {
-    x: origin.x + mTop * (standoff.wallPoint.x - origin.x),
-    y: origin.y + mTop * (standoff.wallPoint.y - origin.y),
-  };
-  const tip = circlePoints(tipCenter, radius * mTop, 12);
-  return convexHull([...base, ...tip]);
+  return { ring: scaleAbout(crossSectionAt(piece, z), origin, m), magnification: m };
 }
 
-/**
- * Everything that blocks light, flattened to rings plus the blur each one gets.
- *
- * Treating tiles and pegs uniformly means the bucketing and the ground-truth
- * path share one code path, so the peg shadows can never silently diverge
- * between the two.
- */
-interface Occluder {
-  readonly rings: readonly Ring[];
-  /** Penumbra radius on the wall, in mm. */
+/** Every slice of every piece, flattened, with the blur each one earns. */
+interface Slice {
+  readonly ring: Ring;
   readonly blurMm: number;
 }
 
-function occludersFor(
+function slicesFor(
   scene: SceneConfig,
-  tiles: readonly Tile[],
-  standoffs: readonly Standoff[],
+  pieces: readonly Piece[],
+  count: number,
   from?: Vec2,
-): Occluder[] {
-  const byId = new Map(tiles.map((t) => [t.id, t]));
-  const out: Occluder[] = tiles.map((tile) => ({
-    rings: tileShadowRings(scene, tile, from),
-    blurMm: penumbraRadius(scene.bulb.radius, tile.magnification),
-  }));
-  for (const standoff of standoffs) {
-    const tile = byId.get(standoff.tileId);
-    if (!tile) continue;
-    const topZ = tile.z - tile.thickness / 2;
-    const ring = standoffShadowRing(scene, standoff, topZ, from);
-    if (!ring) continue;
-    // A peg spans z from 0 to its tile, so its magnification — and therefore
-    // its blur — averages to roughly half the tile's along its length.
-    out.push({
-      rings: [ring],
-      blurMm: penumbraRadius(scene.bulb.radius, 1 + (tile.magnification - 1) / 2),
-    });
+): Slice[] {
+  const out: Slice[] = [];
+  for (const piece of pieces) {
+    // A flat piece still blocks light: one slice at the board.
+    const steps = piece.top <= 0 ? 0 : count;
+    for (let s = 0; s <= steps; s++) {
+      const z = steps === 0 ? 0 : (piece.top * s) / steps;
+      const slice = sliceShadow(scene, piece, z, from);
+      if (!slice) continue;
+      out.push({
+        ring: slice.ring,
+        blurMm: penumbraRadius(scene.bulb.radius, slice.magnification),
+      });
+    }
   }
   return out;
 }
 
-/** Hard shadow of every occluder, unioned, as seen from a single source point. */
-function hardShadowMask(spec: GridSpec, occluders: readonly Occluder[]): Mask {
+function rasterizeSlices(spec: GridSpec, slices: readonly Slice[]): Mask {
   const mask = createMask(spec.width, spec.height);
-  for (const occluder of occluders) {
-    for (const ring of occluder.rings) rasterizeRing(spec, ring, mask);
-  }
+  for (const slice of slices) rasterizeRing(spec, slice.ring, mask);
   return mask;
 }
 
 export interface SoftShadowOptions {
-  /** Distinct blur radii to quantise to. More buckets, more convolutions. */
   readonly buckets?: number;
+  readonly slices?: number;
 }
 
-/**
- * Fast soft shadow.
- *
- * Tiles are grouped by their own penumbra radius `(m - 1)·R_bulb`; each group's
- * unioned hard shadow is blurred once. Groups are combined probabilistically,
- * which is exact wherever only one group contributes and errs slightly dark
- * where two overlap.
- */
 export function renderSoftShadow(
   spec: GridSpec,
   scene: SceneConfig,
-  tiles: readonly Tile[],
-  standoffs: readonly Standoff[] = [],
+  pieces: readonly Piece[],
   options: SoftShadowOptions = {},
 ): Field {
   const out = createField(spec.width, spec.height);
-  const occluders = occludersFor(scene, tiles, standoffs);
-  if (occluders.length === 0) return out;
+  const slices = slicesFor(scene, pieces, options.slices ?? DEFAULT_SLICES);
+  if (slices.length === 0) return out;
 
   const bucketCount = Math.max(1, options.buckets ?? DEFAULT_BLUR_BUCKETS);
   const mmPx = mmPerPixel(spec);
-  const radii = occluders.map((o) => o.blurMm);
-  const minR = Math.min(...radii);
-  const span = Math.max(...radii) - minR;
+  let minR = Infinity;
+  let maxR = -Infinity;
+  for (const slice of slices) {
+    if (slice.blurMm < minR) minR = slice.blurMm;
+    if (slice.blurMm > maxR) maxR = slice.blurMm;
+  }
+  const span = maxR - minR;
 
-  const groups = new Map<number, Occluder[]>();
-  for (const occluder of occluders) {
+  const groups = new Map<number, Slice[]>();
+  for (const slice of slices) {
     const bucket =
       span < 1e-6
         ? 0
-        : Math.min(bucketCount - 1, Math.floor(((occluder.blurMm - minR) / span) * bucketCount));
+        : Math.min(bucketCount - 1, Math.floor(((slice.blurMm - minR) / span) * bucketCount));
     const list = groups.get(bucket);
-    if (list) list.push(occluder);
-    else groups.set(bucket, [occluder]);
+    if (list) list.push(slice);
+    else groups.set(bucket, [slice]);
   }
 
-  // Accumulate transmittance, so combining groups is a product rather than a
-  // clamped sum: lit = Π (1 - coverage_g).
+  // Accumulate transmittance so buckets combine as a product rather than a
+  // clamped sum: lit = Π (1 - coverage_b).
   const transmittance = new Float32Array(out.data.length).fill(1);
   for (const group of groups.values()) {
-    // Use the group's mean radius rather than the bucket edge, so a bucket
-    // holding a narrow range reproduces it almost exactly.
     let sum = 0;
-    for (const occluder of group) sum += occluder.blurMm;
+    for (const slice of group) sum += slice.blurMm;
     const radiusMm = sum / group.length;
-    const blurred = discBlur(maskToField(hardShadowMask(spec, group)), radiusMm / mmPx);
+    const blurred = discBlur(maskToField(rasterizeSlices(spec, group)), radiusMm / mmPx);
     for (let i = 0; i < transmittance.length; i++) {
-      transmittance[i] = (transmittance[i] ?? 1) * (1 - Math.min(1, Math.max(0, blurred.data[i] ?? 0)));
+      transmittance[i] =
+        (transmittance[i] ?? 1) * (1 - Math.min(1, Math.max(0, blurred.data[i] ?? 0)));
     }
   }
   for (let i = 0; i < out.data.length; i++) out.data[i] = 1 - (transmittance[i] ?? 1);
@@ -220,23 +183,18 @@ export function bulbSamples(scene: SceneConfig, count: number): Vec2[] {
   return out;
 }
 
-/**
- * Ground-truth soft shadow: average the hard shadow over samples of the bulb's
- * disc. Inter-tile occlusion is exact because each sample unions all tiles
- * before being accumulated.
- */
 export function renderSampledShadow(
   spec: GridSpec,
   scene: SceneConfig,
-  tiles: readonly Tile[],
-  standoffs: readonly Standoff[] = [],
+  pieces: readonly Piece[],
   samples: number = DEFAULT_SOURCE_SAMPLES,
+  slices: number = DEFAULT_SLICES,
 ): Field {
   const out = createField(spec.width, spec.height);
-  if (tiles.length === 0) return out;
+  if (pieces.length === 0) return out;
   const points = bulbSamples(scene, samples);
   for (const point of points) {
-    const mask = hardShadowMask(spec, occludersFor(scene, tiles, standoffs, point));
+    const mask = rasterizeSlices(spec, slicesFor(scene, pieces, slices, point));
     for (let i = 0; i < out.data.length; i++) {
       if (mask.data[i] === 1) out.data[i] = (out.data[i] ?? 0) + 1;
     }
@@ -244,6 +202,13 @@ export function renderSampledShadow(
   const inv = 1 / points.length;
   for (let i = 0; i < out.data.length; i++) out.data[i] = (out.data[i] ?? 0) * inv;
   return out;
+}
+
+/** Footprints of every piece where they meet the board. */
+export function footprintMask(spec: GridSpec, pieces: readonly Piece[]): Mask {
+  const mask = createMask(spec.width, spec.height);
+  for (const piece of pieces) rasterizeRing(spec, piece.base, mask);
+  return mask;
 }
 
 export interface ShadowMetrics {
@@ -259,11 +224,10 @@ const SHADOW_THRESHOLD = 0.5;
 /**
  * Score a rendered shadow against the target.
  *
- * `softIou` uses continuous min/max so partial shadow counts partially — a
- * hard threshold would hide exactly the blur this project has to manage.
- * `contrast` is the part that catches a technically-accurate but invisible
- * result: a picture blurred into uniform grey scores a fine IoU and a contrast
- * near zero.
+ * `softIou` uses continuous min/max so partial shadow counts partially — a hard
+ * threshold would hide exactly the blur this project has to manage. `contrast`
+ * is the part that catches a technically-accurate but invisible result: a
+ * picture blurred into uniform grey scores a fine IoU and a contrast near zero.
  */
 export function shadowMetrics(shadow: Field, target: Mask): ShadowMetrics {
   if (shadow.width !== target.width || shadow.height !== target.height) {
@@ -304,10 +268,30 @@ export function shadowMetrics(shadow: Field, target: Mask): ShadowMetrics {
 }
 
 /**
- * Render a shadow field as greyscale RGBA, warm-tinted like a real bulb.
- * Used by the preview and by the diagnostic renders in `tools/`.
+ * How much the unlit object gives away, in `[0, 1]`.
+ *
+ * The fraction of the shadow's area that the footprints sit on top of. A flat
+ * plate cut to the target's shape scores 1 — the object *is* the picture. A
+ * small cluster near the bulb throwing a large shadow scores near 0, which is
+ * the whole point of building it this way.
  */
-export function shadowToRgba(shadow: Field, wallTint: readonly [number, number, number] = [242, 236, 226]): Uint8ClampedArray {
+export function tellTaleScore(spec: GridSpec, pieces: readonly Piece[], shadow: Field): number {
+  const footprints = footprintMask(spec, pieces);
+  let shadowArea = 0;
+  let overlap = 0;
+  for (let i = 0; i < footprints.data.length; i++) {
+    const s = Math.min(1, Math.max(0, shadow.data[i] ?? 0));
+    shadowArea += s;
+    if (footprints.data[i] === 1) overlap += s;
+  }
+  return shadowArea === 0 ? 0 : overlap / shadowArea;
+}
+
+/** Render a shadow field as greyscale RGBA, warm-tinted like a real bulb. */
+export function shadowToRgba(
+  shadow: Field,
+  wallTint: readonly [number, number, number] = [242, 236, 226],
+): Uint8ClampedArray {
   const out = new Uint8ClampedArray(shadow.data.length * 4);
   const [r, g, b] = wallTint;
   for (let i = 0; i < shadow.data.length; i++) {

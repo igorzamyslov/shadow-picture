@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_BULB_CLEARANCE_MM,
   defaultScene,
+  maxHeightAtRadius,
   heightForMagnification,
   magnificationAt,
   magnificationBand,
@@ -21,8 +22,8 @@ import { type SceneConfig } from './types';
 const scene: SceneConfig = {
   wall: { width: 400, height: 400 },
   bulb: { center: { x: 0, y: 0, z: 60 }, radius: 12.5 },
-  frameDepth: 60,
-  minStandoff: 8,
+  frameDepth: 41,
+  minPieceHeight: 3,
   bulbClearance: DEFAULT_BULB_CLEARANCE_MM,
 };
 
@@ -64,16 +65,19 @@ describe('penumbra', () => {
 });
 
 describe('magnificationBand', () => {
-  it('is bounded above by the blur budget when the frame is deep', () => {
+  it('starts just above 1: the shortest piece is a plate casting its own footprint', () => {
     const band = magnificationBand(scene, 30);
-    expect(band.min).toBeCloseTo(magnificationAt(60, 8), 9);
-    expect(band.max).toBeCloseTo(2.2, 9);
+    expect(band.min).toBeCloseTo(magnificationAt(60, 3), 9);
+    expect(band.min).toBeGreaterThan(1);
+    expect(band.min).toBeLessThan(1.1);
   });
 
-  it('is bounded above by the bulb keep-out when the budget is generous', () => {
-    const band = magnificationBand(scene, 10_000);
-    // Highest usable tile plane is 60 - 12.5 - 6 = 41.5 mm.
-    expect(band.max).toBeCloseTo(magnificationAt(60, 41.5), 6);
+  it('is bounded above by the blur budget when the frame is deep', () => {
+    expect(magnificationBand(scene, 30).max).toBeCloseTo(2.2, 9);
+  });
+
+  it('is bounded above by the frame depth when the budget is generous', () => {
+    expect(magnificationBand(scene, 10_000).max).toBeCloseTo(magnificationAt(60, 41), 6);
   });
 
   it('never inverts, even with a nonsensical budget', () => {
@@ -118,9 +122,38 @@ describe('projection', () => {
 });
 
 describe('unshadeableRadius', () => {
-  it('grows with the bulb and with the smallest usable magnification', () => {
-    expect(unshadeableRadius(scene, 1)).toBeCloseTo(18.5, 9);
-    expect(unshadeableRadius(scene, 2)).toBeCloseTo(37, 9);
+  it('is zero for pieces standing on the board', () => {
+    // A piece at the board casts its own footprint, so even the spot directly
+    // under the bulb can be darkened. The bright halo was an artefact of
+    // floating tiles, which had to sit at rho/m and could not reach inward.
+    expect(unshadeableRadius(scene)).toBe(0);
+  });
+
+  it('is non-zero only when the bulb hangs low enough to foul a short piece', () => {
+    const low = { ...scene, bulb: { center: { x: 0, y: 0, z: 20 }, radius: 18 } };
+    expect(unshadeableRadius(low)).toBeGreaterThan(0);
+  });
+});
+
+describe('maxHeightAtRadius', () => {
+  it('allows the full frame depth away from the axis', () => {
+    expect(maxHeightAtRadius(scene, 200)).toBeCloseTo(41, 6);
+  });
+
+  it('shortens pieces directly under the bulb', () => {
+    // Give the frame room so the keep-out is what binds, not the depth.
+    const deep = { ...scene, frameDepth: 55 };
+    expect(maxHeightAtRadius(deep, 0)).toBeCloseTo(60 - 18.5, 6);
+    expect(maxHeightAtRadius(deep, 0)).toBeLessThan(maxHeightAtRadius(deep, 200));
+  });
+
+  it('rises monotonically with distance from the axis', () => {
+    let previous = -Infinity;
+    for (const r of [0, 5, 10, 15, 18.5, 40]) {
+      const h = maxHeightAtRadius(scene, r);
+      expect(h).toBeGreaterThanOrEqual(previous - 1e-9);
+      previous = h;
+    }
   });
 });
 
@@ -162,7 +195,7 @@ describe('defaultScene', () => {
 });
 
 describe('validateScene', () => {
-  it('rejects a bulb too low for any tile to clear', () => {
+  it('rejects a bulb too low for any piece to clear', () => {
     expect(() => {
       validateScene({ ...scene, bulb: { center: { x: 0, y: 0, z: 20 }, radius: 12.5 } });
     }).toThrow(/too low/);

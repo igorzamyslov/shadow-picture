@@ -18,9 +18,9 @@ import { type Bulb, type SceneConfig, type Vec2, type Vec3 } from './types';
 export const DEFAULT_BULB_DIAMETER_MM = 25;
 /** Default blur budget: how soft a shadow edge the user accepts, in mm. */
 export const DEFAULT_BLUR_BUDGET_MM = 30;
-/** Tiles never sit closer to the board than this. */
-export const DEFAULT_MIN_STANDOFF_MM = 8;
-/** Keep-out between a tile and the bulb's glass. */
+/** Shortest piece worth printing. */
+export const DEFAULT_MIN_PIECE_HEIGHT_MM = 3;
+/** Keep-out between a piece and the bulb's glass. */
 export const DEFAULT_BULB_CLEARANCE_MM = 6;
 
 /**
@@ -67,38 +67,55 @@ export function maxMagnificationForBlur(bulbRadius: number, blurBudgetMm: number
 }
 
 /**
- * The feasible magnification band for a scene, given a blur budget.
+ * The feasible band of *top* magnifications for a piece standing on the board.
  *
- * The lower bound comes from the shortest standoff (a tile has to be somewhere
- * off the board), the upper bound from whichever bites first: the blur budget,
- * the frame depth, or the bulb keep-out.
+ * The lower bound is the shortest piece worth printing — effectively a flat
+ * plate, whose shadow is its own footprint. The upper bound is whichever bites
+ * first: the blur budget, the frame depth, or the bulb keep-out.
  */
 export function magnificationBand(
   scene: SceneConfig,
   blurBudgetMm: number,
 ): { readonly min: number; readonly max: number } {
   const bulbZ = scene.bulb.center.z;
-  const zMin = Math.min(scene.minStandoff, bulbZ * 0.5);
-  const zCeiling = Math.min(
-    scene.frameDepth,
-    bulbZ - scene.bulb.radius - scene.bulbClearance,
-  );
-  const min = magnificationAt(bulbZ, zMin);
-  const byDepth = magnificationAt(bulbZ, Math.max(zMin, zCeiling));
+  const min = magnificationAt(bulbZ, Math.min(scene.minPieceHeight, bulbZ * 0.5));
+  const ceiling = Math.min(scene.frameDepth, bulbZ - scene.bulb.radius - scene.bulbClearance);
+  const byDepth = magnificationAt(bulbZ, Math.max(scene.minPieceHeight, ceiling));
   const byBlur = maxMagnificationForBlur(scene.bulb.radius, blurBudgetMm);
-  const max = Math.max(min, Math.min(byDepth, byBlur));
-  return { min, max };
+  return { min, max: Math.max(min, Math.min(byDepth, byBlur)) };
 }
 
 /**
- * Radius of the bright disc around the bulb axis that no tile can shadow.
+ * Radius of the bright disc around the bulb axis that nothing can shadow.
  *
- * To darken a wall point at radius `ρ` you need material at `ρ/m`, and that
- * material cannot be inside the bulb. The most favourable case is the smallest
- * feasible magnification, so this uses `m = band.min`.
+ * For pieces standing on the board this is essentially zero, and that is worth
+ * stating: a piece at the board casts its own footprint, so even the area right
+ * under the bulb can be darkened by laying something flat there. The bright
+ * halo was a consequence of floating tiles, which had to sit at `ρ/m` and so
+ * could never reach inward past the glass.
+ *
+ * What remains is the radius within which a piece of usable height would foul
+ * the bulb.
  */
-export function unshadeableRadius(scene: SceneConfig, minMagnification: number): number {
-  return minMagnification * (scene.bulb.radius + scene.bulbClearance);
+export function unshadeableRadius(scene: SceneConfig): number {
+  const keepOut = scene.bulb.radius + scene.bulbClearance;
+  const gap = scene.bulb.center.z - scene.minPieceHeight;
+  if (gap >= keepOut) return 0;
+  return Math.sqrt(Math.max(0, keepOut * keepOut - gap * gap));
+}
+
+/**
+ * Tallest piece allowed at this distance from the bulb axis, in mm.
+ *
+ * Near the axis the bulb is directly overhead, so a piece has to stay short to
+ * clear the glass; further out it can rise to the full frame depth.
+ */
+export function maxHeightAtRadius(scene: SceneConfig, radius: number): number {
+  const keepOut = scene.bulb.radius + scene.bulbClearance;
+  const ceiling = Math.min(scene.frameDepth, scene.bulb.center.z - 1);
+  if (radius >= keepOut) return ceiling;
+  // The piece's top corner must stay outside a sphere of `keepOut` about the bulb.
+  return Math.min(ceiling, scene.bulb.center.z - Math.sqrt(keepOut * keepOut - radius * radius));
 }
 
 /**
@@ -160,12 +177,12 @@ export function defaultScene(
   // The bulb needs room for its own radius, the keep-out, and a usable band of
   // tile heights below that. 4× the radius plus a fixed margin gives a band
   // that stays open for bulbs from a 5 mm chip up to a 60 mm globe.
-  const bulbZ = Math.round(Math.max(60, 4 * radius + DEFAULT_MIN_STANDOFF_MM + 30));
+  const bulbZ = Math.round(Math.max(60, 4 * radius + 40));
   return {
     wall: { width, height },
     bulb: { center: { x: 0, y: 0, z: bulbZ }, radius },
-    frameDepth: bulbZ,
-    minStandoff: DEFAULT_MIN_STANDOFF_MM,
+    frameDepth: bulbZ - radius - DEFAULT_BULB_CLEARANCE_MM,
+    minPieceHeight: DEFAULT_MIN_PIECE_HEIGHT_MM,
     bulbClearance: DEFAULT_BULB_CLEARANCE_MM,
   };
 }
@@ -176,12 +193,12 @@ export function validateScene(s: SceneConfig): void {
   }
   if (s.bulb.radius <= 0) throw new Error('bulb radius must be > 0');
   if (s.bulb.center.z <= 0) throw new Error('bulb must sit above the wall');
-  if (s.minStandoff < 0) throw new Error('minStandoff must be >= 0');
-  if (s.frameDepth <= s.minStandoff) {
-    throw new Error('frameDepth must leave room above minStandoff');
+  if (s.minPieceHeight <= 0) throw new Error('minPieceHeight must be > 0');
+  if (s.frameDepth <= s.minPieceHeight) {
+    throw new Error('frameDepth must leave room above minPieceHeight');
   }
-  if (s.bulb.center.z <= s.bulb.radius + s.bulbClearance + s.minStandoff) {
-    throw new Error('bulb sits too low for any tile to clear it');
+  if (s.bulb.center.z <= s.bulb.radius + s.bulbClearance + s.minPieceHeight) {
+    throw new Error('bulb sits too low for any piece to clear it');
   }
 }
 

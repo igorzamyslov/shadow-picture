@@ -22,10 +22,10 @@ export interface SolveRequest {
   readonly silhouette: Mask | null;
   readonly gridLongSide: number;
   readonly previewLongSide: number;
-  readonly tileCount: number;
+  readonly detail: number;
+  readonly abstraction: number;
   readonly gapMm: number;
   readonly blurBudgetMm: number;
-  readonly thicknessMm: number;
   readonly seed: number;
   /**
    * Render the final preview with the sampled ground-truth path rather than the
@@ -38,9 +38,7 @@ export interface SolveResponse {
   readonly kind: 'solved';
   readonly id: number;
   readonly assembly: Assembly;
-  readonly unreachablePatches: number;
-  readonly collisionsResolved: number;
-  readonly occludedDropped: number;
+  readonly droppedSectors: number;
   /** RGBA of the soft-shadow render, ready for `putImageData`. */
   readonly preview: { width: number; height: number; data: Uint8ClampedArray };
   readonly elapsedMs: number;
@@ -62,32 +60,24 @@ function handle(request: SolveRequest): WorkerMessage {
     grid,
     target: request.target,
     ...(request.silhouette ? { silhouette: request.silhouette } : {}),
-    tileCount: request.tileCount,
+    detail: request.detail,
+    abstraction: request.abstraction,
     gapMm: request.gapMm,
     blurBudgetMm: request.blurBudgetMm,
-    thicknessMm: request.thicknessMm,
     seed: request.seed,
   };
   const result = solve(options);
 
   const previewGrid = gridForWall(request.scene.wall, request.previewLongSide);
   const shadow = request.accuratePreview
-    ? renderSampledShadow(
-        previewGrid,
-        request.scene,
-        result.assembly.tiles,
-        result.assembly.standoffs,
-        64,
-      )
-    : renderSoftShadow(previewGrid, request.scene, result.assembly.tiles, result.assembly.standoffs);
+    ? renderSampledShadow(previewGrid, request.scene, result.assembly.pieces, 64)
+    : renderSoftShadow(previewGrid, request.scene, result.assembly.pieces);
 
   return {
     kind: 'solved',
     id: request.id,
     assembly: result.assembly,
-    unreachablePatches: result.unreachablePatches,
-    collisionsResolved: result.collisionsResolved,
-    occludedDropped: result.occludedDropped,
+    droppedSectors: result.droppedSectors,
     preview: {
       width: previewGrid.width,
       height: previewGrid.height,

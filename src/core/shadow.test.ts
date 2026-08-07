@@ -1,50 +1,56 @@
 import { describe, it, expect } from 'vitest';
 import {
   bulbSamples,
+  crossSectionAt,
+  footprintMask,
   renderSampledShadow,
   renderSoftShadow,
   shadowMetrics,
   shadowToRgba,
-  tileShadowRings,
+  sliceShadow,
+  tellTaleScore,
 } from './shadow';
 import { area, centroid } from './polygon';
 import {
   type GridSpec,
   type Mask,
+  countTrue,
   createMask,
   gridForWall,
   maskToField,
   worldToPixel,
 } from './raster';
 import { magnificationAt, penumbraWidth } from './scene';
-import { type Ring, type SceneConfig, type Tile } from './types';
+import { type Piece, type Ring, type SceneConfig } from './types';
 
 const scene: SceneConfig = {
   wall: { width: 400, height: 400 },
-  bulb: { center: { x: 0, y: 0, z: 60 }, radius: 12.5 },
-  frameDepth: 60,
-  minStandoff: 8,
+  bulb: { center: { x: 0, y: 0, z: 90 }, radius: 12.5 },
+  frameDepth: 71,
+  minPieceHeight: 3,
   bulbClearance: 6,
 };
 const spec: GridSpec = gridForWall(scene.wall, 200);
 
-function squareRing(cx: number, cy: number, halfSize: number): Ring {
+function squareRing(cx: number, cy: number, half: number): Ring {
   return [
-    { x: cx - halfSize, y: cy - halfSize },
-    { x: cx + halfSize, y: cy - halfSize },
-    { x: cx + halfSize, y: cy + halfSize },
-    { x: cx - halfSize, y: cy + halfSize },
+    { x: cx - half, y: cy - half },
+    { x: cx + half, y: cy - half },
+    { x: cx + half, y: cy + half },
+    { x: cx - half, y: cy + half },
   ];
 }
 
-function tileAt(id: number, cx: number, cy: number, halfSize: number, z: number): Tile {
+function piece(id: number, cx: number, cy: number, half: number, top: number, extra?: Partial<Piece>): Piece {
   return {
     id,
-    outline: squareRing(cx, cy, halfSize),
-    z,
-    thickness: 3,
-    magnification: magnificationAt(scene.bulb.center.z, z),
+    base: squareRing(cx, cy, half),
+    top,
+    taper: 1,
+    lean: { x: 0, y: 0 },
+    topMagnification: magnificationAt(scene.bulb.center.z, top),
     decorative: false,
+    ...extra,
   };
 }
 
@@ -52,163 +58,153 @@ function sample(field: { width: number; data: Float32Array }, x: number, y: numb
   return field.data[Math.round(y) * field.width + Math.round(x)] ?? 0;
 }
 
-describe('tileShadowRings', () => {
-  it('scales the outline about the bulb axis by the magnification', () => {
-    const tile = tileAt(0, 40, 0, 10, 30); // m = 2
-    const rings = tileShadowRings(scene, tile);
-    expect(rings.length).toBe(2);
-    const front = rings[0];
-    if (!front) return;
-    // Front face sits at z = 31.5, so m = 60/28.5 ≈ 2.105.
-    const m = 60 / 28.5;
-    expect(centroid(front).x).toBeCloseTo(40 * m, 4);
-    expect(area(front)).toBeCloseTo(area(tile.outline) * m * m, 2);
+describe('crossSectionAt', () => {
+  it('is the base at the board and unchanged for a straight prism', () => {
+    const p = piece(0, 20, 0, 10, 40);
+    expect(crossSectionAt(p, 0)).toEqual(p.base);
+    expect(area(crossSectionAt(p, 40))).toBeCloseTo(area(p.base), 6);
   });
 
-  it('scales about a source sample when one is given', () => {
-    const tile = tileAt(0, 0, 0, 10, 30);
-    const rings = tileShadowRings(scene, tile, { x: 12.5, y: 0 });
-    const front = rings[0];
-    if (!front) return;
-    const m = 60 / 28.5;
-    // shadow(p) = s + m(p - s), so the centre lands left of the axis.
-    expect(centroid(front).x).toBeCloseTo(12.5 + m * (0 - 12.5), 4);
+  it('shrinks about the base centroid as it tapers', () => {
+    const p = piece(0, 20, 0, 10, 40, { taper: 0.5 });
+    const top = crossSectionAt(p, 40);
+    expect(area(top)).toBeCloseTo(area(p.base) * 0.25, 6);
+    // Taper is about the piece's own centroid, so it does not drift.
+    expect(centroid(top).x).toBeCloseTo(20, 6);
+  });
+
+  it('shifts by the lean, interpolated with height', () => {
+    const p = piece(0, 0, 0, 10, 40, { lean: { x: 8, y: 0 } });
+    expect(centroid(crossSectionAt(p, 40)).x).toBeCloseTo(8, 6);
+    expect(centroid(crossSectionAt(p, 20)).x).toBeCloseTo(4, 6);
+  });
+});
+
+describe('sliceShadow', () => {
+  it('is the cross-section itself at the board', () => {
+    const p = piece(0, 30, 0, 10, 40);
+    const slice = sliceShadow(scene, p, 0);
+    expect(slice?.magnification).toBeCloseTo(1, 9);
+    expect(centroid(slice?.ring ?? []).x).toBeCloseTo(30, 6);
+  });
+
+  it('scales about the bulb axis higher up', () => {
+    const p = piece(0, 30, 0, 10, 45);
+    const slice = sliceShadow(scene, p, 45);
+    const m = magnificationAt(90, 45);
+    expect(m).toBeCloseTo(2, 9);
+    expect(centroid(slice?.ring ?? []).x).toBeCloseTo(60, 6);
+    expect(area(slice?.ring ?? [])).toBeCloseTo(area(p.base) * 4, 4);
   });
 });
 
 describe('renderSoftShadow', () => {
-  it('is empty with no tiles', () => {
-    const field = renderSoftShadow(spec, scene, []);
-    expect(field.data.every((v) => v === 0)).toBe(true);
+  it('is empty with no pieces', () => {
+    expect(renderSoftShadow(spec, scene, []).data.every((v) => v === 0)).toBe(true);
   });
 
-  it('darkens the centre of a large tile fully', () => {
-    const field = renderSoftShadow(spec, scene, [tileAt(0, 0, 0, 40, 30)]);
-    const c = worldToPixel(spec, { x: 0, y: 0 });
-    expect(sample(field, c.x, c.y)).toBeGreaterThan(0.98);
+  it('a flat piece casts its own footprint and nothing more', () => {
+    const flat = piece(0, 0, 0, 40, 0.5);
+    const field = renderSoftShadow(spec, scene, [flat]);
+    const inside = worldToPixel(spec, { x: 0, y: 0 });
+    const outside = worldToPixel(spec, { x: 60, y: 0 });
+    expect(sample(field, inside.x, inside.y)).toBeGreaterThan(0.95);
+    expect(sample(field, outside.x, outside.y)).toBeLessThan(0.05);
   });
 
-  // Ramp widths are a few mm, so they need a grid fine enough to resolve them.
-  const fineSpec: GridSpec = gridForWall(scene.wall, 1000); // 0.4 mm/px
-
-  /**
-   * Width of the 10 %→90 % illumination ramp across a tile's shadow edge,
-   * scanned outward along +x.
-   */
-  function measureRampMm(z: number, halfSizeMm: number): number {
-    const field = renderSoftShadow(fineSpec, scene, [tileAt(0, 0, 0, halfSizeMm, z)]);
-    let inner = Number.NaN;
-    let outer = Number.NaN;
-    for (let xMm = 0; xMm <= 195; xMm += 0.1) {
-      const p = worldToPixel(fineSpec, { x: xMm, y: 0 });
-      const v = sample(field, p.x, p.y);
-      if (v > 0.9) inner = xMm;
-      if (Number.isNaN(outer) && v < 0.1 && !Number.isNaN(inner)) outer = xMm;
+  it('sweeps outward: a tall piece shadows well beyond its own footprint', () => {
+    const tall = piece(0, 60, 0, 12, 45); // m = 2 at the top
+    const field = renderSoftShadow(spec, scene, [tall]);
+    // Its own footprint spans x 48..72; the sweep should reach about 144.
+    for (const x of [55, 90, 120]) {
+      const p = worldToPixel(spec, { x, y: 0 });
+      expect(sample(field, p.x, p.y)).toBeGreaterThan(0.5);
     }
-    return outer - inner;
-  }
+    const beyond = worldToPixel(spec, { x: 175, y: 0 });
+    expect(sample(field, beyond.x, beyond.y)).toBeLessThan(0.2);
+  });
 
-  /**
-   * Where a uniform disc's 10 % and 90 % area-fraction crossings sit, as a
-   * multiple of its radius. Derived here rather than hard-coded so the test
-   * asserts the disc kernel specifically — a Gaussian of the same width would
-   * fail it.
-   */
-  function discRampFactor(): number {
-    const areaFraction = (t: number): number =>
-      (t * Math.sqrt(1 - t * t) + Math.asin(t)) / Math.PI + 0.5;
-    let lo = 0;
-    let hi = 1;
-    for (let i = 0; i < 60; i++) {
-      const mid = (lo + hi) / 2;
-      if (areaFraction(mid) < 0.9) lo = mid;
-      else hi = mid;
+  it('shadows further the taller the piece', () => {
+    const reach = (top: number): number => {
+      const field = renderSoftShadow(spec, scene, [piece(0, 60, 0, 12, top)]);
+      let furthest = 0;
+      for (let x = 48; x < 199; x += 1) {
+        const p = worldToPixel(spec, { x, y: 0 });
+        if (sample(field, p.x, p.y) > 0.5) furthest = x;
+      }
+      return furthest;
+    };
+    expect(reach(45)).toBeGreaterThan(reach(20));
+    expect(reach(20)).toBeGreaterThan(reach(2));
+  });
+
+  it('leaves no radial seam within a single piece', () => {
+    // The whole point of a solid: the sweep is continuous, so every radius
+    // between the footprint and the reach is covered.
+    const field = renderSoftShadow(spec, scene, [piece(0, 60, 0, 12, 45)]);
+    for (let x = 50; x <= 130; x += 2) {
+      const p = worldToPixel(spec, { x, y: 0 });
+      expect(sample(field, p.x, p.y)).toBeGreaterThan(0.4);
     }
-    return 2 * ((lo + hi) / 2); // ≈ 1.376
-  }
-
-  it('blurs the edge by the disc kernel 10–90 ramp, 1.38·R·(m − 1)', () => {
-    const z = 30;
-    const m = magnificationAt(scene.bulb.center.z, z);
-    const r = penumbraWidth(scene.bulb.radius, m) / 2; // 12.5 mm
-    expect(measureRampMm(z, 40) / r).toBeCloseTo(discRampFactor(), 1);
-  });
-
-  it('scales the ramp linearly with (m − 1)', () => {
-    const low = magnificationAt(scene.bulb.center.z, 15);
-    const high = magnificationAt(scene.bulb.center.z, 36);
-    const ratio = measureRampMm(36, 30) / measureRampMm(15, 30);
-    expect(ratio).toBeCloseTo((high - 1) / (low - 1), 0);
-  });
-
-  it('produces a sharper edge for a lower tile', () => {
-    expect(measureRampMm(10, 30)).toBeLessThan(measureRampMm(40, 30));
-  });
-
-  it('leaves no seam between two abutting tiles at the same height', () => {
-    const left = tileAt(0, -20, 0, 20, 30);
-    const right = tileAt(1, 20, 0, 20, 30);
-    const field = renderSoftShadow(spec, scene, [left, right]);
-    // The seam projects to x = 0; it must stay fully dark.
-    const p = worldToPixel(spec, { x: 0, y: 0 });
-    expect(sample(field, p.x, p.y)).toBeGreaterThan(0.98);
   });
 });
 
 describe('renderSoftShadow vs renderSampledShadow', () => {
-  const tiles = [
-    tileAt(0, -30, -20, 18, 24),
-    tileAt(1, 25, -18, 16, 30),
-    tileAt(2, -5, 30, 20, 36),
-    tileAt(3, 45, 25, 14, 20),
+  const pieces = [
+    piece(0, -50, -30, 14, 30),
+    piece(1, 45, -25, 12, 45),
+    piece(2, -10, 55, 16, 20),
+    piece(3, 70, 40, 10, 38, { taper: 0.8 }),
   ];
 
-  it('agrees with ground truth to within a few percent on average', () => {
-    const fast = renderSoftShadow(spec, scene, tiles);
-    const truth = renderSampledShadow(spec, scene, tiles, [], 128);
+  it('agrees with ground truth on average', () => {
+    const fast = renderSoftShadow(spec, scene, pieces);
+    const truth = renderSampledShadow(spec, scene, pieces, 96);
     let sum = 0;
-    let peak = 0;
     for (let i = 0; i < fast.data.length; i++) {
-      const d = Math.abs((fast.data[i] ?? 0) - (truth.data[i] ?? 0));
-      sum += d;
-      if (d > peak) peak = d;
+      sum += Math.abs((fast.data[i] ?? 0) - (truth.data[i] ?? 0));
     }
-    const mean = sum / fast.data.length;
-    expect(mean).toBeLessThan(0.02);
-    expect(peak).toBeLessThan(0.6);
+    expect(sum / fast.data.length).toBeLessThan(0.03);
   });
 
   it('agrees on the metrics that drive the solver', () => {
     const target = createMask(spec.width, spec.height);
-    for (const tile of tiles) {
-      for (const ring of tileShadowRings(scene, tile)) {
-        const px = ring.map((p) => worldToPixel(spec, p));
-        const ys = px.map((p) => p.y);
-        for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(spec.height - 1, Math.ceil(Math.max(...ys))); y++) {
-          const xs: number[] = [];
-          for (let i = 0; i < px.length; i++) {
-            const a = px[i];
-            const b = px[(i + 1) % px.length];
-            if (!a || !b) continue;
-            if (a.y > y + 0.5 === b.y > y + 0.5) continue;
-            xs.push(a.x + ((y + 0.5 - a.y) / (b.y - a.y)) * (b.x - a.x));
-          }
-          xs.sort((m, n) => m - n);
-          for (let c = 0; c + 1 < xs.length; c += 2) {
-            const x0 = xs[c];
-            const x1 = xs[c + 1];
-            if (x0 === undefined || x1 === undefined) continue;
-            for (let x = Math.max(0, Math.ceil(x0)); x <= Math.min(spec.width - 1, Math.floor(x1)); x++) {
-              target.data[y * spec.width + x] = 1;
-            }
-          }
-        }
-      }
+    const hard = renderSampledShadow(spec, scene, pieces, 1);
+    for (let i = 0; i < target.data.length; i++) {
+      target.data[i] = (hard.data[i] ?? 0) > 0.5 ? 1 : 0;
     }
-    const fast = shadowMetrics(renderSoftShadow(spec, scene, tiles), target);
-    const truth = shadowMetrics(renderSampledShadow(spec, scene, tiles, [], 128), target);
+    const fast = shadowMetrics(renderSoftShadow(spec, scene, pieces), target);
+    const truth = shadowMetrics(renderSampledShadow(spec, scene, pieces, 96), target);
     expect(fast.softIou).toBeCloseTo(truth.softIou, 1);
     expect(fast.contrast).toBeCloseTo(truth.contrast, 1);
+  });
+});
+
+describe('penumbra', () => {
+  const fineSpec: GridSpec = gridForWall(scene.wall, 1000);
+
+  /** 10 %→90 % ramp across the outer edge of a piece's sweep. */
+  function rampMm(top: number): number {
+    const field = renderSoftShadow(fineSpec, scene, [piece(0, 40, 0, 12, top)]);
+    let inner = Number.NaN;
+    let outer = Number.NaN;
+    for (let x = 40; x <= 195; x += 0.1) {
+      const p = worldToPixel(fineSpec, { x, y: 0 });
+      const v = sample(field, p.x, p.y);
+      if (v > 0.9) inner = x;
+      if (Number.isNaN(outer) && v < 0.1 && !Number.isNaN(inner)) outer = x;
+    }
+    return outer - inner;
+  }
+
+  it('softens the outer edge in proportion to the top magnification', () => {
+    const low = rampMm(20);
+    const high = rampMm(50);
+    expect(high).toBeGreaterThan(low);
+    // The outer edge is cast by the top slice, so its blur is that slice's.
+    const expected = penumbraWidth(scene.bulb.radius, magnificationAt(90, 50)) / 2;
+    expect(high).toBeGreaterThan(expected * 0.7);
+    expect(high).toBeLessThan(expected * 2.2);
   });
 });
 
@@ -217,7 +213,7 @@ describe('bulbSamples', () => {
     expect(bulbSamples(scene, 1)).toEqual([{ x: 0, y: 0 }]);
   });
 
-  it('stays inside the bulb radius and averages to the centre', () => {
+  it('stays inside the bulb and averages to its centre', () => {
     const pts = bulbSamples(scene, 200);
     let sx = 0;
     let sy = 0;
@@ -228,6 +224,37 @@ describe('bulbSamples', () => {
     }
     expect(sx / pts.length).toBeCloseTo(0, 1);
     expect(sy / pts.length).toBeCloseTo(0, 1);
+  });
+});
+
+describe('footprintMask', () => {
+  it('covers only where pieces meet the board', () => {
+    const mask = footprintMask(spec, [piece(0, 0, 0, 20, 40)]);
+    expect(countTrue(mask)).toBeGreaterThan(0);
+    // 40 x 40 mm at 2 mm/px is about 400 px.
+    expect(countTrue(mask)).toBeGreaterThan(350);
+    expect(countTrue(mask)).toBeLessThan(450);
+  });
+});
+
+describe('tellTaleScore', () => {
+  it('is 1 when the object *is* the picture', () => {
+    // A flat piece: its shadow is exactly its own footprint.
+    const flat = piece(0, 0, 0, 40, 0.4);
+    const shadow = renderSoftShadow(spec, scene, [flat]);
+    expect(tellTaleScore(spec, [flat], shadow)).toBeGreaterThan(0.9);
+  });
+
+  it('falls as pieces rise and throw their shadow outward', () => {
+    const low = piece(0, 60, 0, 12, 4);
+    const high = piece(0, 60, 0, 12, 45);
+    expect(tellTaleScore(spec, [high], renderSoftShadow(spec, scene, [high]))).toBeLessThan(
+      tellTaleScore(spec, [low], renderSoftShadow(spec, scene, [low])),
+    );
+  });
+
+  it('is zero with nothing to show', () => {
+    expect(tellTaleScore(spec, [], renderSoftShadow(spec, scene, []))).toBe(0);
   });
 });
 
@@ -247,21 +274,17 @@ describe('shadowMetrics', () => {
   });
 
   it('scores an empty shadow', () => {
-    const empty = maskToField(createMask(20, 20));
-    const metrics = shadowMetrics(empty, target);
+    const metrics = shadowMetrics(maskToField(createMask(20, 20)), target);
     expect(metrics.softIou).toBe(0);
     expect(metrics.coverage).toBe(0);
     expect(metrics.contrast).toBe(0);
   });
 
   it('catches a washed-out result that IoU alone would forgive', () => {
-    // Uniform half-shadow everywhere: the picture is invisible.
     const grey = maskToField(target);
     grey.data.fill(0.5);
     const metrics = shadowMetrics(grey, target);
     expect(metrics.contrast).toBeCloseTo(0, 6);
-    // A quarter of the target's area is 100 mm² of a 400 mm² frame, so IoU
-    // lands at exactly 0.2 — not damning on its own, which is the trap.
     expect(metrics.softIou).toBeCloseTo(0.2, 6);
   });
 

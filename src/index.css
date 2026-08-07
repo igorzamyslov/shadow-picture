@@ -382,3 +382,55 @@ body {
   color: var(--poor);
   font-size: 0.85rem;
 }
+
+/* --- advanced disclosure and dial sliders --- */
+
+.controls__row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+button.secondary {
+  flex: 1;
+  padding: 0.4rem;
+  background: #262626;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.secondary:hover {
+  border-color: var(--accent);
+}
+
+.controls__disclosure {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  padding: 0.3rem 0;
+}
+
+.controls__disclosure:hover {
+  color: var(--accent);
+}
+
+.controls__advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--line);
+}
+
+.slider__ends {
+  color: var(--muted);
+  font-size: 0.78rem;
+}

@@ -51,59 +51,52 @@ export interface Bulb {
 export interface SceneConfig {
   readonly wall: WallExtents;
   readonly bulb: Bulb;
-  /**
-   * Usable depth for tiles, in mm from the backboard. Tile mid-planes are kept
-   * inside `[minStandoff, min(frameDepth, bulb.center.z) - clearance]`.
-   */
+  /** Usable depth in front of the board, in mm. Pieces are kept inside it. */
   readonly frameDepth: number;
-  /** Shortest allowed standoff, so tiles never sit flat against the board. */
-  readonly minStandoff: number;
-  /** Keep-out distance between any tile and the bulb's surface, in mm. */
+  /** Shortest piece worth printing, in mm. */
+  readonly minPieceHeight: number;
+  /** Keep-out distance between any piece and the bulb's surface, in mm. */
   readonly bulbClearance: number;
 }
 
 /**
- * One printed piece.
+ * One printed piece: a solid standing on the board.
  *
- * `outline` is the tile's own shape in world xy, already positioned where the
- * tile physically sits (not where its shadow lands). `z` is the mid-plane
- * height; the prism spans `z ± thickness/2`.
+ * This is the whole model in one type. A piece occupies `z ∈ [0, top]`, so it
+ * blocks light across a *range* of heights and its shadow is the union of its
+ * cross-section scaled from `m = 1` at the board up to `topMagnification` — a
+ * radial sweep, not a single scaled copy. That sweep is what fills the seams
+ * between neighbouring pieces, and it lets one piece do the work of several.
+ *
+ * Because scaling about the bulb axis preserves angles, a piece whose base is
+ * an arc sector sweeps *exactly* an annular sector. That is why the target is
+ * cut up in polar coordinates rather than into pebbles.
+ *
+ * Standing on the board means no pegs and no drilled holes: the build is N
+ * solids glued to their outlines on a printed template.
  */
-export interface Tile {
+export interface Piece {
   readonly id: number;
-  readonly outline: Ring;
-  readonly z: number;
-  readonly thickness: number;
-  /** `bulb.center.z / (bulb.center.z - z)`, cached — see `magnificationAt`. */
-  readonly magnification: number;
+  /** Cross-section where the piece meets the board, in world mm. */
+  readonly base: Ring;
+  /** Height of the top face above the board, in mm. */
+  readonly top: number;
   /**
-   * True when this tile exists only to fill the face-on silhouette `B` and its
-   * shadow falls inside already-shadowed area. Useful for reporting and for
-   * letting the user drop them.
+   * Top cross-section relative to the base: scaled about the base centroid by
+   * `taper` and shifted by `lean`. `taper = 1`, `lean = (0,0)` is a straight
+   * prism. Both exist for looks — a field of identical upright slabs reads as
+   * machinery, and a lean also breaks the concentric rings the polar
+   * decomposition would otherwise produce.
+   */
+  readonly taper: number;
+  readonly lean: Vec2;
+  /** `Lz / (Lz - top)` — how far this piece's shadow sweeps outward. */
+  readonly topMagnification: number;
+  /**
+   * True when the piece exists only to fill the face-on silhouette and its
+   * shadow lands inside already-dark area.
    */
   readonly decorative: boolean;
-}
-
-/**
- * The peg holding a tile off the backboard.
- *
- * It runs perpendicular to the board, so it prints as part of the tile with no
- * support and pushes straight into a drilled hole. A peg aimed at the bulb
- * would project to a single point and cast no shadow at all, but it cannot be
- * printed in one piece with its tile — so instead the peg's shadow is
- * simulated honestly, and its anchor is placed where that shadow does least
- * harm (see `chooseAnchor`). The resulting radial spokes are the same ones
- * visible in the reference pieces.
- */
-export interface Standoff {
-  readonly tileId: number;
-  /** Where the peg meets the board. Directly below the tile anchor. */
-  readonly wallPoint: Vec2;
-  /** Exposed length, from the board surface to the back of the tile, in mm. */
-  readonly length: number;
-  readonly diameter: number;
-  /** Extra length buried in the backboard hole, in mm. */
-  readonly insertDepth: number;
 }
 
 export interface AssemblyMetrics {
@@ -119,21 +112,34 @@ export interface AssemblyMetrics {
    * this is what catches that.
    */
   readonly contrast: number;
-  readonly tileCount: number;
+  readonly pieceCount: number;
   readonly decorativeCount: number;
-  /** Total printed volume of tiles and rods, in mm³. */
+  /** Enclosed volume of all pieces, in mm³. */
   readonly volumeMm3: number;
+  /**
+   * Estimated filament actually used, in mm³ — walls plus sparse infill, not
+   * the solid volume. Reporting the solid figure overstates a hollow print by
+   * roughly five times and makes every result look unaffordable.
+   */
+  readonly filamentMm3: number;
   /** Radius of the bright disc around the bulb that cannot be shadowed. */
   readonly unshadeableRadius: number;
-  /** Widest penumbra any tile produces, in mm on the wall. */
+  /** Widest penumbra any piece produces, in mm on the wall. */
   readonly maxBlur: number;
-  /** Fraction of `B` filled by tile footprints, or 1 when no `B` was given. */
+  /**
+   * How much the piece gives away, in `[0, 1]`: the overlap between the
+   * footprints seen face-on and the shadow they cast. Low means you cannot read
+   * the picture off the unlit object, which is the point of the whole exercise.
+   */
+  readonly tellTale: number;
+  /** Fraction of `B` filled by piece footprints, or 1 when no `B` was given. */
   readonly silhouetteFill: number;
+  /** Fraction of piece footprints lying inside `B`. 1 when no `B` was given. */
+  readonly silhouetteContainment: number;
 }
 
 export interface Assembly {
   readonly scene: SceneConfig;
-  readonly tiles: readonly Tile[];
-  readonly standoffs: readonly Standoff[];
+  readonly pieces: readonly Piece[];
   readonly metrics: AssemblyMetrics;
 }

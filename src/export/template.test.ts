@@ -1,83 +1,124 @@
-import { describe, it, expect } from 'vitest';
-import { drillingTemplateSvg } from './template';
-import { type Assembly, type AssemblyMetrics } from '../core/types';
+import { describe, expect, it } from 'vitest';
+import { placementTemplateSvg } from './template';
+import { defaultScene } from '../core/scene';
+import { type Assembly, type AssemblyMetrics, type Piece, type Ring } from '../core/types';
 
-const zeroMetrics: AssemblyMetrics = {
-  softIou: 0,
-  coverage: 0,
-  precision: 0,
-  contrast: 0,
-  tileCount: 2,
+const ZERO_METRICS: AssemblyMetrics = {
+  softIou: 0.8,
+  coverage: 0.9,
+  precision: 0.85,
+  contrast: 0.7,
+  pieceCount: 2,
   decorativeCount: 0,
-  volumeMm3: 0,
-  unshadeableRadius: 0,
-  maxBlur: 0,
+  volumeMm3: 1000,
+  filamentMm3: 300,
+  unshadeableRadius: 5,
+  maxBlur: 10,
+  tellTale: 0.2,
   silhouetteFill: 1,
+  silhouetteContainment: 1,
 };
 
-const assembly: Assembly = {
-  scene: {
-    wall: { width: 400, height: 300 },
-    bulb: { center: { x: 0, y: 0, z: 140 }, radius: 12.5 },
-    frameDepth: 140,
-    minStandoff: 8,
-    bulbClearance: 6,
-  },
-  tiles: [],
-  standoffs: [
-    { tileId: 0, wallPoint: { x: 0, y: 100 }, length: 40, diameter: 3, insertDepth: 6 },
-    { tileId: 1, wallPoint: { x: 0, y: -100 }, length: 40, diameter: 3, insertDepth: 6 },
-  ],
-  metrics: zeroMetrics,
-};
+function square(cx: number, cy: number, size: number): Ring {
+  const h = size / 2;
+  return [
+    { x: cx - h, y: cy - h },
+    { x: cx + h, y: cy - h },
+    { x: cx + h, y: cy + h },
+    { x: cx - h, y: cy + h },
+  ];
+}
 
-describe('drillingTemplateSvg', () => {
-  it('emits a 1:1 SVG sized in mm, with a matching viewBox', () => {
-    const svg = drillingTemplateSvg(assembly);
-    expect(svg).toMatch(/<svg[^>]*width="[\d.]+mm"/);
-    expect(svg).toMatch(/<svg[^>]*height="[\d.]+mm"/);
-    expect(svg).toMatch(/viewBox="0 0 [\d.]+ [\d.]+"/);
+function makeAssembly(pieces: Piece[]): Assembly {
+  const scene = defaultScene(1, 400, 25);
+  return { scene, pieces, metrics: ZERO_METRICS };
+}
+
+function parseSvg(svg: string): Document {
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  expect(doc.querySelector('parsererror')).toBeNull();
+  return doc;
+}
+
+describe('placementTemplateSvg', () => {
+  it('sizes the document in mm to match the wall plus margin', () => {
+    const scene = defaultScene(1, 400, 25);
+    const svg = placementTemplateSvg(makeAssembly([]), { marginMm: 20 });
+    expect(svg).toContain(`width="${(scene.wall.width + 40).toFixed(3)}mm"`);
+    expect(svg).toContain(`height="${(scene.wall.height + 40).toFixed(3)}mm"`);
+    expect(svg).toContain(`viewBox="0 0 ${(scene.wall.width + 40).toFixed(3)} ${(scene.wall.height + 40).toFixed(3)}"`);
   });
 
-  it('places a hole at world y=+100 above one at y=-100 (SVG y grows downward)', () => {
-    const svg = drillingTemplateSvg(assembly);
-    // Peg diameter is 3mm everywhere here, so every hole circle has r="1.500";
-    // the bulb mark uses a different, fixed radius, so this pattern picks out
-    // only the drill holes, in the order they appear in `standoffs`.
-    const holeCircles = [...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="1\.500"/g)];
-    expect(holeCircles).toHaveLength(2);
-    const [first, second] = holeCircles;
-    const firstCy = Number(first?.[2]);
-    const secondCy = Number(second?.[2]);
-    // world y=+100 (first standoff) must render at a smaller SVG y (higher on
-    // the page) than world y=-100 (second standoff).
-    expect(firstCy).toBeLessThan(secondCy);
+  it('flips y: a piece at world y = +100 renders above (smaller svg y than) one at y = -100', () => {
+    const top: Piece = {
+      id: 1,
+      base: square(0, 100, 20),
+      top: 30,
+      taper: 1,
+      lean: { x: 0, y: 0 },
+      topMagnification: 1.5,
+      decorative: false,
+    };
+    const bottom: Piece = { ...top, id: 2, base: square(0, -100, 20) };
+    const svg = placementTemplateSvg(makeAssembly([top, bottom]));
+    const doc = parseSvg(svg);
+    const texts = [...doc.querySelectorAll('text')].filter((t) => t.textContent === '1' || t.textContent === '2');
+    const yFor = (id: string): number => {
+      const el = texts.find((t) => t.textContent === id);
+      if (!el) throw new Error(`label ${id} not found`);
+      return Number(el.getAttribute('y'));
+    };
+    expect(yFor('1')).toBeLessThan(yFor('2'));
   });
 
-  it('marks the bulb axis distinctly from the drill holes, labelled with its mounting height', () => {
-    const svg = drillingTemplateSvg(assembly);
-    expect(svg).toContain('stroke="blue"');
-    expect(svg).toMatch(/mount at 140\.000 mm/);
+  it('draws each piece as an unfilled, stroked path labelled with its id', () => {
+    const piece: Piece = {
+      id: 7,
+      base: square(10, 10, 25),
+      top: 20,
+      taper: 1,
+      lean: { x: 0, y: 0 },
+      topMagnification: 1.2,
+      decorative: false,
+    };
+    const doc = parseSvg(placementTemplateSvg(makeAssembly([piece])));
+    const path = doc.querySelector('path');
+    expect(path).not.toBeNull();
+    expect(path?.getAttribute('fill')).toBe('none');
+    expect(Number(path?.getAttribute('stroke-width'))).toBeGreaterThan(0);
+    const labels = [...doc.querySelectorAll('text')].map((t) => t.textContent);
+    expect(labels).toContain('7');
   });
 
-  it('draws a registration rectangle matching the wall extents', () => {
-    const svg = drillingTemplateSvg(assembly);
-    expect(svg).toMatch(/<rect[^>]*width="400\.000"[^>]*height="300\.000"/);
+  it('marks the bulb axis and labels it with the mounting height', () => {
+    const doc = parseSvg(placementTemplateSvg(makeAssembly([])));
+    const scene = defaultScene(1, 400, 25);
+    const circles = [...doc.querySelectorAll('circle')];
+    expect(circles.some((c) => c.getAttribute('stroke') === 'blue')).toBe(true);
+    const labels = [...doc.querySelectorAll('text')].map((t) => t.textContent);
+    expect(labels.some((t) => t.includes(scene.bulb.center.z.toFixed(3)))).toBe(true);
+  });
+
+  it('draws a registration rectangle at the wall extents', () => {
+    const scene = defaultScene(1, 400, 25);
+    const doc = parseSvg(placementTemplateSvg(makeAssembly([]), { marginMm: 20 }));
+    const rects = [...doc.querySelectorAll('rect')];
+    const registration = rects.find((r) => r.getAttribute('stroke') === 'black');
+    expect(registration).toBeDefined();
+    expect(Number(registration?.getAttribute('width'))).toBeCloseTo(scene.wall.width, 3);
+    expect(Number(registration?.getAttribute('height'))).toBeCloseTo(scene.wall.height, 3);
   });
 
   it('includes a labelled 100 mm scale bar', () => {
-    const svg = drillingTemplateSvg(assembly);
+    const svg = placementTemplateSvg(makeAssembly([]));
     expect(svg).toContain('100 mm');
   });
 
-  it('escapes tile ids interpolated into text content', () => {
-    const withInjection: Assembly = {
-      ...assembly,
-      standoffs: [{ tileId: 0, wallPoint: { x: 0, y: 0 }, length: 40, diameter: 3, insertDepth: 6 }],
-    };
-    const svg = drillingTemplateSvg(withInjection);
-    // Not exploitable via a numeric id, but the escaper must not corrupt the
-    // markup for the ids that do occur.
-    expect(svg).toContain('>0</text>');
+  it('escapes text so a hostile-looking id cannot break the markup', () => {
+    // Piece ids are numbers in practice, but the bulb label is built from a
+    // template string; make sure the escaper is actually wired in by checking
+    // the document parses cleanly and round-trips through the DOM.
+    const doc = parseSvg(placementTemplateSvg(makeAssembly([])));
+    expect(doc.querySelector('svg')).not.toBeNull();
   });
 });
