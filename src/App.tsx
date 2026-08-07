@@ -1,390 +1,259 @@
-import { type JSX, useCallback, useEffect, useMemo, useState } from 'react';
-import { ImageDrop } from './components/ImageDrop';
-import { SceneControls, type OverlayToggles } from './components/SceneControls';
-import { Viewer3D } from './components/Viewer3D';
-import { type BinaryMask, type RasterImage, aspectRatio, binarize } from './lib/image';
+import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Controls, type Settings } from './ui/Controls';
+import { ImageDrop } from './ui/ImageDrop';
+import { Readout } from './ui/Readout';
+import { ShadowPreview } from './ui/ShadowPreview';
+import { Viewer3D } from './ui/Viewer3D';
+import { useSolver } from './ui/useSolver';
 import {
-  autoLightZ,
+  type Mask,
+  type RasterImage,
+  aspectRatio,
+  binarize,
+  createMask,
+  gridForWall,
+} from './core/raster';
+import {
+  DEFAULT_BULB_CLEARANCE_MM,
+  DEFAULT_MIN_STANDOFF_MM,
   defaultScene,
-  DEFAULT_VOXEL_SIZE_MM,
-  type SceneConfig,
-  validateScene,
-  voxelOrigin,
-  voxelSize,
-} from './lib/geometry';
-import { generateLoftCarving, simulateShadow } from './lib/voxels';
-import { voxelGridToMesh, triangleCount } from './lib/mesh';
-import { meshToStlBinary } from './lib/stl';
-import { downloadBlob, loadImageFromFile, maskToDataUrl, rasterise } from './lib/imageLoader';
+} from './core/scene';
+import { DEFAULT_GAP_MM, DEFAULT_THICKNESS_MM, DEFAULT_TILE_COUNT } from './core/solve';
+import { type SceneConfig } from './core/types';
+import { downloadBlob, loadImageFromFile, maskToDataUrl, rasterise } from './io/imageLoader';
 
-const SHADOW_PREVIEW_RES = 96;
-const DEFAULT_WALL_SIZE = 200;
-const DEFAULT_MATERIAL_HEIGHT = 40;
-const DEFAULT_MAX_ERROR = 0.1;
+/** Solver grid resolution. Fine enough for 0.5–1.5 mm patches on a 400 mm wall. */
+const SOLVE_LONG_SIDE = 260;
+const PREVIEW_LONG_SIDE = 420;
+/** How long the controls must be still before a solve is dispatched. */
+const DEBOUNCE_MS = 120;
+
+const INITIAL_SETTINGS: Settings = {
+  wallSizeMm: 400,
+  bulbDiameterMm: 25,
+  bulbHeightMm: 88,
+  autoBulbHeight: true,
+  tileCount: DEFAULT_TILE_COUNT,
+  gapMm: DEFAULT_GAP_MM,
+  blurBudgetMm: 30,
+  thicknessMm: DEFAULT_THICKNESS_MM,
+  threshold: 128,
+  seed: 12,
+  showPegs: true,
+  accuratePreview: false,
+};
 
 export function App(): JSX.Element {
-  const [shadowRaster, setShadowRaster] = useState<RasterImage | null>(null);
-  const [boundaryRaster, setBoundaryRaster] = useState<RasterImage | null>(null);
-  const [threshold, setThreshold] = useState(128);
-  const [voxelSizeMm, setVoxelSizeMm] = useState(DEFAULT_VOXEL_SIZE_MM);
-  const [materialHeightMm, setMaterialHeightMm] = useState(DEFAULT_MATERIAL_HEIGHT);
-  const [scene, setScene] = useState<SceneConfig>(() =>
-    defaultScene(1, DEFAULT_WALL_SIZE, DEFAULT_VOXEL_SIZE_MM, DEFAULT_MATERIAL_HEIGHT),
-  );
-  const [autoLightHeight, setAutoLightHeight] = useState(true);
-  const [autoLightXY, setAutoLightXY] = useState(true);
-  const [wallSize, setWallSize] = useState(DEFAULT_WALL_SIZE);
-  const [maxError, setMaxError] = useState(DEFAULT_MAX_ERROR);
-  const [coneAngleDeg, setConeAngleDeg] = useState(0);
-  const [overlays, setOverlays] = useState<OverlayToggles>({
-    target: true,
-    simulated: true,
-    boundary: false,
-  });
+  const [targetRaster, setTargetRaster] = useState<RasterImage | null>(null);
+  const [silhouetteRaster, setSilhouetteRaster] = useState<RasterImage | null>(null);
+  const [settings, setSettings] = useState<Settings>(INITIAL_SETTINGS);
+  const [showTarget, setShowTarget] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const solver = useSolver();
 
-  // Auto-enable the boundary overlay the moment a boundary image is uploaded.
-  useEffect(() => {
-    if (boundaryRaster) {
-      setOverlays((current) => (current.boundary ? current : { ...current, boundary: true }));
-    }
-  }, [boundaryRaster]);
-  const [error, setError] = useState<string | null>(null);
+  const scene = useMemo<SceneConfig>(() => {
+    const aspect = targetRaster ? aspectRatio(targetRaster) : 1;
+    const base = defaultScene(aspect, settings.wallSizeMm, settings.bulbDiameterMm);
+    if (settings.autoBulbHeight) return base;
+    // Manual height still has to leave room for the glass and a standoff below
+    // it, or there is no band of tile heights at all.
+    const floor = settings.bulbDiameterMm / 2 + DEFAULT_BULB_CLEARANCE_MM + DEFAULT_MIN_STANDOFF_MM + 2;
+    const z = Math.max(floor, settings.bulbHeightMm);
+    return {
+      ...base,
+      bulb: { ...base.bulb, center: { ...base.bulb.center, z } },
+      frameDepth: z,
+    };
+  }, [targetRaster, settings.wallSizeMm, settings.bulbDiameterMm, settings.autoBulbHeight, settings.bulbHeightMm]);
 
-  const shadowMask = useMemo<BinaryMask | null>(
-    () => (shadowRaster ? binarize(shadowRaster, threshold) : null),
-    [shadowRaster, threshold],
-  );
-  const boundaryMask = useMemo<BinaryMask | null>(
-    () => (boundaryRaster ? binarize(boundaryRaster, threshold) : null),
-    [boundaryRaster, threshold],
-  );
+  const grid = useMemo(() => gridForWall(scene.wall, SOLVE_LONG_SIDE), [scene.wall]);
 
-  const autoXY = useMemo<{ x: number; y: number }>(() => {
-    if (!shadowMask) return { x: 0, y: 0 };
-    return shadowCentroid(shadowMask, scene.wall);
-  }, [shadowMask, scene.wall]);
-
-  const effectiveScene = useMemo<SceneConfig>(() => {
-    const light = { ...scene.light };
-    if (autoLightXY) {
-      light.x = autoXY.x;
-      light.y = autoXY.y;
-    }
-    if (autoLightHeight) {
-      light.z = autoLightZ(scene);
-    }
-    return { ...scene, light };
-  }, [scene, autoLightHeight, autoLightXY, autoXY]);
-
-  const handleAutoLightHeightChange = useCallback((value: boolean): void => {
-    if (!value) {
-      setScene((current) => ({
-        ...current,
-        light: { ...current.light, z: autoLightZ(current) },
-      }));
-    }
-    setAutoLightHeight(value);
-  }, []);
-
-  const handleAutoLightXYChange = useCallback(
-    (value: boolean): void => {
-      if (!value) {
-        // Auto → manual: seed the manual sliders with the auto-centroid values
-        // so the user starts from the same position the algorithm just used.
-        setScene((current) => ({
-          ...current,
-          light: { ...current.light, x: autoXY.x, y: autoXY.y },
-        }));
+  /** The target, binarised and resampled onto the solver grid. */
+  const target = useMemo<Mask | null>(() => {
+    if (!targetRaster) return null;
+    const source = binarize(targetRaster, settings.threshold);
+    const out = createMask(grid.width, grid.height);
+    for (let y = 0; y < grid.height; y++) {
+      for (let x = 0; x < grid.width; x++) {
+        const sx = Math.min(source.width - 1, Math.floor(((x + 0.5) / grid.width) * source.width));
+        const sy = Math.min(source.height - 1, Math.floor(((y + 0.5) / grid.height) * source.height));
+        out.data[y * grid.width + x] = source.data[sy * source.width + sx] ?? 0;
       }
-      setAutoLightXY(value);
-    },
-    [autoXY],
+    }
+    return out;
+  }, [targetRaster, settings.threshold, grid]);
+
+  const silhouette = useMemo<Mask | null>(
+    () => (silhouetteRaster ? binarize(silhouetteRaster, settings.threshold) : null),
+    [silhouetteRaster, settings.threshold],
   );
 
-  // Resize the wall whenever the shadow image's aspect or any of the scene
-  // shape sliders change.
+  // Debounced re-solve. Sliders commit on release, but threshold typing and
+  // image loads can still arrive in bursts.
+  const requestRef = useRef(solver.request);
+  requestRef.current = solver.request;
   useEffect(() => {
-    if (!shadowRaster) {
-      setScene(defaultScene(1, wallSize, voxelSizeMm, materialHeightMm));
-      return;
-    }
-    const aspect = aspectRatio(shadowRaster);
-    setScene((current) => {
-      const fresh = defaultScene(aspect, wallSize, voxelSizeMm, materialHeightMm);
-      // Preserve user-picked light xy/z, but snap if outside the new wall bounds.
-      const halfW = fresh.wall.width / 2;
-      const halfH = fresh.wall.height / 2;
-      return {
-        ...fresh,
-        light: {
-          x: clamp(current.light.x, -halfW, halfW),
-          y: clamp(current.light.y, -halfH, halfH),
-          z: current.light.z > fresh.objectZMax ? current.light.z : fresh.light.z,
-        },
-      };
-    });
-  }, [shadowRaster, wallSize, voxelSizeMm, materialHeightMm]);
+    if (!target) return undefined;
+    const handle = setTimeout(() => {
+      requestRef.current({
+        scene,
+        target,
+        silhouette,
+        gridLongSide: SOLVE_LONG_SIDE,
+        previewLongSide: PREVIEW_LONG_SIDE,
+        tileCount: settings.tileCount,
+        gapMm: settings.gapMm,
+        blurBudgetMm: settings.blurBudgetMm,
+        thicknessMm: settings.thicknessMm,
+        seed: settings.seed,
+        accuratePreview: settings.accuratePreview,
+      });
+    }, DEBOUNCE_MS);
+    return (): void => { clearTimeout(handle); };
+  }, [
+    scene,
+    target,
+    silhouette,
+    settings.tileCount,
+    settings.gapMm,
+    settings.blurBudgetMm,
+    settings.thicknessMm,
+    settings.seed,
+    settings.accuratePreview,
+  ]);
 
-  const generation = useMemo(() => {
-    if (!shadowMask) return null;
+  const loadTarget = useCallback(async (file: File): Promise<void> => {
     try {
-      validateScene(effectiveScene);
-    } catch {
-      return null;
-    }
-    return generateLoftCarving({
-      scene: effectiveScene,
-      shadow: shadowMask,
-      ...(boundaryMask ? { boundary: boundaryMask } : {}),
-      maxError,
-      coneAngleDeg,
-    });
-  }, [effectiveScene, shadowMask, boundaryMask, maxError, coneAngleDeg]);
-
-  const mesh = useMemo(() => {
-    if (!generation) return null;
-    return voxelGridToMesh(generation.grid, voxelOrigin(effectiveScene), voxelSize(effectiveScene));
-  }, [generation, effectiveScene]);
-
-  const simulated = useMemo<BinaryMask | null>(() => {
-    if (!generation) return null;
-    return simulateShadow(generation.grid, effectiveScene, SHADOW_PREVIEW_RES, SHADOW_PREVIEW_RES);
-  }, [generation, effectiveScene]);
-
-  const handleShadowFile = useCallback(async (file: File): Promise<void> => {
-    try {
-      const img = await loadImageFromFile(file);
-      setShadowRaster(rasterise(img));
-      setError(null);
-    } catch (err) {
-      setError(formatError(err));
+      setTargetRaster(rasterise(await loadImageFromFile(file)));
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
     }
   }, []);
 
-  const handleBoundaryFile = useCallback(async (file: File): Promise<void> => {
+  const loadSilhouette = useCallback(async (file: File): Promise<void> => {
     try {
-      const img = await loadImageFromFile(file);
-      setBoundaryRaster(rasterise(img));
-      setError(null);
-    } catch (err) {
-      setError(formatError(err));
+      setSilhouetteRaster(rasterise(await loadImageFromFile(file)));
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
     }
   }, []);
+
+  const targetPreviewUrl = useMemo(
+    () => (targetRaster ? maskToDataUrl(binarize(targetRaster, settings.threshold)) : null),
+    [targetRaster, settings.threshold],
+  );
+  const silhouettePreviewUrl = useMemo(
+    () => (silhouette ? maskToDataUrl(silhouette) : null),
+    [silhouette],
+  );
+
+  const assembly = solver.result?.assembly ?? null;
 
   const handleExport = useCallback((): void => {
-    if (!mesh) return;
-    const buffer = meshToStlBinary(mesh, sceneHeader(effectiveScene, autoLightHeight));
-    downloadBlob(new Blob([buffer], { type: 'model/stl' }), 'shadow-picture.stl');
-  }, [mesh, effectiveScene, autoLightHeight]);
-
-  const shadowPreviewUrl = useMemo(
-    () => (shadowMask ? maskToDataUrl(shadowMask) : null),
-    [shadowMask],
-  );
-  const boundaryPreviewUrl = useMemo(
-    () => (boundaryMask ? maskToDataUrl(boundaryMask) : null),
-    [boundaryMask],
-  );
+    if (!assembly) return;
+    void (async (): Promise<void> => {
+      const { buildKit } = await import('./export/index');
+      for (const file of buildKit(assembly, {})) {
+        downloadBlob(new Blob([file.content], { type: file.mime }), file.name);
+      }
+    })().catch((error: unknown) => {
+      setLoadError(error instanceof Error ? error.message : String(error));
+    });
+  }, [assembly]);
 
   return (
     <div className="app">
       <header className="app__header">
         <h1>Shadow Picture</h1>
         <p>
-          Drop a black-and-white target shadow. Optionally add a boundary that limits where the
-          material can sit. The tool generates a forest of wall-anchored pillars whose shadows
-          form the picture, then exports as STL.
+          A scatter of 3D-printed tiles on a board, lit by one bulb, whose shadow forms your
+          picture. The preview is the real soft shadow for the bulb size you set — not a point
+          light.
         </p>
       </header>
+
       <div className="app__grid">
         <aside className="panel">
           <ImageDrop
-            label="Shadow image (required)"
-            hint="Drop a black-and-white image. Black = shadow."
-            previewUrl={shadowPreviewUrl}
-            onFile={(file): void => {
-              void handleShadowFile(file);
-            }}
-            onClear={(): void => {
-              setShadowRaster(null);
-            }}
+            label="Target picture"
+            hint="Drop an image. Dark areas become shadow."
+            previewUrl={targetPreviewUrl}
+            onFile={(file): void => { void loadTarget(file); }}
+            onClear={(): void => { setTargetRaster(null); }}
           />
           <ImageDrop
-            label="Boundary image (optional)"
-            hint="Drop an optional silhouette. Black = material allowed."
-            previewUrl={boundaryPreviewUrl}
-            onFile={(file): void => {
-              void handleBoundaryFile(file);
-            }}
-            onClear={(): void => {
-              setBoundaryRaster(null);
-            }}
+            label="Face-on silhouette (optional)"
+            hint="Drop a shape the unlit tile cluster should fill."
+            previewUrl={silhouettePreviewUrl}
+            onFile={(file): void => { void loadSilhouette(file); }}
+            onClear={(): void => { setSilhouetteRaster(null); }}
           />
-          <SceneControls
-            scene={scene}
-            onChange={setScene}
-            threshold={threshold}
-            onThresholdChange={setThreshold}
-            autoLightHeight={autoLightHeight}
-            onAutoLightHeightChange={handleAutoLightHeightChange}
-            autoLightXY={autoLightXY}
-            onAutoLightXYChange={handleAutoLightXYChange}
-            effectiveLight={effectiveScene.light}
-            wallSize={wallSize}
-            onWallSizeChange={setWallSize}
-            voxelSizeMm={voxelSizeMm}
-            onVoxelSizeChange={setVoxelSizeMm}
-            materialHeightMm={materialHeightMm}
-            onMaterialHeightChange={setMaterialHeightMm}
-            maxError={maxError}
-            onMaxErrorChange={setMaxError}
-            coneAngleDeg={coneAngleDeg}
-            onConeAngleChange={setConeAngleDeg}
-            overlays={overlays}
-            onOverlaysChange={setOverlays}
+          <Controls
+            settings={settings}
+            onChange={setSettings}
+            effectiveBulbHeightMm={scene.bulb.center.z}
           />
           <div className="actions">
-            <button
-              type="button"
-              disabled={!mesh || triangleCount(mesh) === 0}
-              onClick={handleExport}
-            >
-              Export STL
+            <button type="button" disabled={!assembly || assembly.tiles.length === 0} onClick={handleExport}>
+              Download build kit
             </button>
           </div>
-          {generation && (
-            <div className="stats">
-              <p>
-                Light: <strong>({Math.round(effectiveScene.light.x)},{' '}
-                {Math.round(effectiveScene.light.y)}, {Math.round(effectiveScene.light.z)}) mm
-                </strong>
-                {autoLightHeight ? ' (auto height)' : ''}
-              </p>
-              <p>
-                Wall: {Math.round(effectiveScene.wall.width)} ×{' '}
-                {Math.round(effectiveScene.wall.height)} mm
-              </p>
-              <p>Material height: {Math.round(effectiveScene.objectZMax)} mm</p>
-              <p>
-                Voxel:{' '}
-                <strong>
-                  {formatVoxelSize(voxelSize(effectiveScene))}
-                </strong>{' '}
-                <span className="stats__hint">
-                  ({effectiveScene.resolution.nx}×{effectiveScene.resolution.ny}×
-                  {effectiveScene.resolution.nz} grid)
-                </span>
-                {voxelCapActive(voxelSizeMm, effectiveScene) && (
-                  <span className="stats__warn">
-                    {' '}— requested {voxelSizeMm} mm; grid cap forces a
-                    coarser xy voxel. Reduce wall size or accept a coarser
-                    voxel.
-                  </span>
-                )}
-              </p>
-              <p>Solid voxels: {generation.stats.solidCount}</p>
-              <p>
-                Shadow error: <strong>{percent(generation.stats.shadowError)}</strong>{' '}
-                <span className="stats__hint">(lower = closer to target)</span>
-              </p>
-              <p>
-                Coverage: {percent(generation.stats.shadowCoverage)}{' '}
-                <span className="stats__hint">(target pixels matched)</span>
-              </p>
-              <p>
-                Precision: {percent(generation.stats.shadowPrecision)}{' '}
-                <span className="stats__hint">(no leakage into white)</span>
-              </p>
-              {boundaryMask && (
-                <p>Boundary fill: {percent(generation.stats.boundaryCoverage)}</p>
-              )}
-              <p>Triangles: {mesh ? triangleCount(mesh) : 0}</p>
-            </div>
-          )}
-          {error && <p className="error">{error}</p>}
-        </aside>
-        <main className="viewer">
-          {shadowMask ? (
-            <Viewer3D
-              mesh={mesh}
-              scene={effectiveScene}
-              overlays={overlays}
-              target={shadowMask}
-              simulated={simulated}
-              boundary={boundaryMask}
+          {solver.error && <p className="error">{solver.error}</p>}
+          {loadError && <p className="error">{loadError}</p>}
+          {assembly && solver.result && (
+            <Readout
+              assembly={assembly}
+              scene={scene}
+              blurBudgetMm={settings.blurBudgetMm}
+              unreachablePatches={solver.result.unreachablePatches}
+              elapsedMs={solver.result.elapsedMs}
             />
+          )}
+        </aside>
+
+        <main className="stage">
+          {target ? (
+            <>
+              <section className="stage__pane">
+                <div className="stage__title">
+                  The piece
+                  {solver.busy && <span className="stage__busy">solving…</span>}
+                </div>
+                <Viewer3D
+                  assembly={assembly}
+                  scene={scene}
+                  preview={solver.result?.preview ?? null}
+                  showPegs={settings.showPegs}
+                />
+              </section>
+              <section className="stage__pane">
+                <div className="stage__title">
+                  The wall, lit
+                  <label className="stage__toggle">
+                    <input
+                      type="checkbox"
+                      checked={showTarget}
+                      onChange={(e): void => { setShowTarget(e.target.checked); }}
+                    />
+                    outline the target
+                  </label>
+                </div>
+                <ShadowPreview
+                  preview={solver.result?.preview ?? null}
+                  target={target}
+                  showTarget={showTarget}
+                />
+              </section>
+            </>
           ) : (
-            <div className="viewer__placeholder">
-              <p>Drop a shadow image on the left to begin.</p>
+            <div className="stage__placeholder">
+              <p>Drop a picture on the left to begin.</p>
             </div>
           )}
         </main>
       </div>
     </div>
-  );
-}
-
-function percent(fraction: number): string {
-  return `${(fraction * 100).toFixed(1)}%`;
-}
-
-function formatVoxelSize(size: { x: number; y: number; z: number }): string {
-  const fmt = (mm: number): string => (mm < 1 ? mm.toFixed(2) : mm.toFixed(1));
-  return `${fmt(size.x)} × ${fmt(size.y)} × ${fmt(size.z)} mm`;
-}
-
-/**
- * The grid axis cap silently coarsens voxels when wall × precision would
- * exceed `MAX_GRID_AXIS`. Returns true when the user-requested voxel size
- * is meaningfully smaller (>10%) than the effective xy size — i.e. when the
- * cap is biting and the user should be told.
- */
-function voxelCapActive(requestedMm: number, scene: SceneConfig): boolean {
-  const effectiveX = scene.wall.width / scene.resolution.nx;
-  const effectiveY = scene.wall.height / scene.resolution.ny;
-  const effective = Math.max(effectiveX, effectiveY);
-  return effective > requestedMm * 1.1;
-}
-
-function clamp(value: number, lo: number, hi: number): number {
-  if (value < lo) return lo;
-  if (value > hi) return hi;
-  return value;
-}
-
-function shadowCentroid(
-  mask: BinaryMask,
-  wall: { width: number; height: number },
-): { x: number; y: number } {
-  let sumX = 0;
-  let sumY = 0;
-  let count = 0;
-  for (let j = 0; j < mask.height; j++) {
-    for (let i = 0; i < mask.width; i++) {
-      if (mask.data[j * mask.width + i] !== 1) continue;
-      const u = (i + 0.5) / mask.width;
-      const v = (j + 0.5) / mask.height;
-      sumX += (u - 0.5) * wall.width;
-      sumY += (0.5 - v) * wall.height;
-      count++;
-    }
-  }
-  if (count === 0) return { x: 0, y: 0 };
-  return { x: sumX / count, y: sumY / count };
-}
-
-function formatError(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  return String(err);
-}
-
-function sceneHeader(scene: SceneConfig, autoHeight: boolean): string {
-  const r = (n: number): string => String(Math.round(n));
-  const lzTag = autoHeight ? '(auto)' : '';
-  return (
-    `shadow-picture pillars Lz=${r(scene.light.z)}mm${lzTag} ` +
-    `Lxy=(${r(scene.light.x)},${r(scene.light.y)}) ` +
-    `W=${r(scene.wall.width)}x${r(scene.wall.height)} ` +
-    `zmax=${r(scene.objectZMax)}`
   );
 }

@@ -5,3 +5,4 @@ coverage
 *.log
 .vite
 .eslintcache
+tools/out

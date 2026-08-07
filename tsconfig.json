@@ -25,6 +25,6 @@
     "noPropertyAccessFromIndexSignature": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src/**/*", "vite.config.ts"],
+  "include": ["src/**/*", "tools/**/*", "vite.config.ts"],
   "exclude": ["node_modules", "dist", "coverage"]
 }

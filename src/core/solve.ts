@@ -34,7 +34,6 @@ import {
   type Mask,
   countTrue,
   createMask,
-  dilate,
   distanceTransform,
   mmPerPixel,
   pixelToWorld,
@@ -97,6 +96,8 @@ const LEAK_STEP = 0.75;
 const RAISE_STEP = 1.35;
 /** Drop a tile whose shadow is this fraction hidden behind tiles in front of it. */
 const OCCLUSION_DROP = 0.95;
+/** How far past its own shadow a tile looks when measuring missed coverage. */
+const NEIGHBOURHOOD_SCALE = 1.4;
 
 /**
  * What the refinement loop maximises.
@@ -299,11 +300,18 @@ function tileSignals(
 ): TileSignal[] {
   const mmPx = mmPerPixel(grid);
   return tiles.map((tile) => {
+    const rings = tileShadowRings(scene, tile);
     const mask = createMask(grid.width, grid.height);
-    for (const ring of tileShadowRings(scene, tile)) rasterizeRing(grid, ring, mask);
+    for (const ring of rings) rasterizeRing(grid, ring, mask);
     const blurPx = penumbraRadius(scene.bulb.radius, tile.magnification) / mmPx;
     // Look a little beyond the hard shadow: the seams live just outside it.
-    const neighbourhood = dilate(mask, Math.max(2, blurPx));
+    // Scaling the ring about its own centre costs O(vertices); a morphological
+    // dilation would be a full-grid distance transform, and this runs once per
+    // tile per refinement round.
+    const neighbourhood = createMask(grid.width, grid.height);
+    for (const ring of rings) {
+      rasterizeRing(grid, scaleAbout(ring, ringCentroid(ring), NEIGHBOURHOOD_SCALE), neighbourhood);
+    }
     let shadowPixels = 0;
     let outside = 0;
     let nearby = 0;
@@ -465,7 +473,7 @@ export function solve(options: SolveOptions): SolveResult {
     rodDiameterMm = DEFAULT_ROD_DIAMETER_MM,
     insertDepthMm = DEFAULT_INSERT_DEPTH_MM,
   } = options;
-  const refineIterations = options.refineIterations ?? 4;
+  const refineIterations = options.refineIterations ?? 3;
   const globalBand = magnificationBand(scene, blurBudgetMm);
 
   // Nothing can shadow the disc around the bulb — the material would have to be

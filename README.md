@@ -1,66 +1,81 @@
 # shadow-picture
 
-Browser tool that turns a black-and-white image into a 3D-printable cluster of
-wall-anchored pillars whose collective shadow matches the picture. Everything
-runs client-side.
+Turns a picture into a buildable wall piece: small 3D-printed tiles standing off
+a backboard on pegs, lit by one bulb, whose collective shadow forms the picture.
+Runs entirely in the browser.
 
-See [`CONCEPT.md`](./CONCEPT.md) for the geometry and algorithm.
+Two things make it different from the usual shadow-art generator:
+
+- **The bulb has a size.** A real 25 mm bulb blurs a shadow edge by
+  `2·R·(m − 1)` mm, which at typical magnifications is tens of millimetres. The
+  preview shows that blur, the solver optimises against it, and the readout
+  states the limits it cannot get around.
+- **The output is a build kit**, not a mesh. Tiles nested on a print plate, a
+  1:1 drilling template for the board, a manifest and a build guide.
+
+See [`CONCEPT.md`](./CONCEPT.md) for the geometry, the physics, and why the
+earlier voxel implementation was replaced.
 
 ## Quick start
 
 ```sh
 npm install
-npm run dev            # http://localhost:5173
+npm run dev
 ```
+
+Drop a picture on the left. Dark areas become shadow.
 
 ## Scripts
 
-| Command             | What it does                                  |
-| ------------------- | --------------------------------------------- |
-| `npm run dev`       | Vite dev server                               |
-| `npm run build`     | Type-check + production bundle in `dist/`     |
-| `npm run typecheck` | `tsc --noEmit`                                |
-| `npm run lint`      | ESLint (strict + stylistic, type-checked)     |
-| `npm run test`      | Vitest unit tests                             |
-| `npm run check`     | typecheck → lint → test → build (run them all)|
+| Command             | What it does                                    |
+| ------------------- | ----------------------------------------------- |
+| `npm run dev`       | Vite dev server                                 |
+| `npm run check`     | typecheck → lint → test → build                 |
+| `npm run render`    | Solve a few sample targets, write PNGs to `tools/out/` |
+| `npm run test`      | Vitest                                          |
 
-## Using the tool
+## Using it
 
-1. Drop a black-and-white **shadow image**. Black = where shadow should fall.
-2. *(Optional)* drop a **boundary image** that constrains where pillars are
-   allowed.
-3. Tune four sliders:
-   - **Wall size** — how large the white back wall is in mm. Bigger walls give
-     the shadow more room to fan out around the bulb.
-   - **Light X / Y** — bulb position on the wall plane.
-   - **Light height** — auto by default (sits just above the tallest pillar);
-     untick *Auto height* to drive manually.
-   - **Threshold** — luminance cutoff that turns the input image into black /
-     white before generation.
-4. *(Optional)* tune **Precision** to trade off shadow accuracy against
-   material. Higher detail = more pillars = sharper shadow but more volume.
-5. Toggle **Show on wall** layers to see the target shadow (dark grey), the
-   actual simulated shadow (blue), and/or the boundary (yellow) projected
-   directly onto the wall in the 3D viewer.
-6. Hit **Export STL** to download a binary `.stl`. The first 80 bytes carry
-   `shadow-picture pillars Lz=…mm(auto) Lxy=(…,…) W=…x… zmax=…` so you know
-   the geometry to recreate physically.
+1. **Target picture** — the shadow you want. Dark = shadow.
+2. **Face-on silhouette** *(optional)* — a shape the unlit tile cluster should
+   fill. Tiles whose shadow lands inside already-dark area are free, and that
+   slack is what gets spent filling it.
+3. **Bulb diameter** is the control that matters most. It sets the blur floor
+   and therefore how much magnification — and so how little material — you can
+   get away with.
+4. **Tile count** and **gap** are aesthetic. The gap is real millimetres between
+   physical pieces; it costs shadow, and the readout shows how much.
+5. **Download build kit** for `plate-*.stl`, `template.svg`, `assembly.json`,
+   `assembly.md`.
+
+### What the readout is telling you
+
+- **Contrast** is the number that decides whether the picture reads at all. A
+  heavily blurred result can score a respectable IoU while being invisible;
+  contrast catches that.
+- **Bright disc** is a hole around the bulb that no tile can shadow — the
+  material would have to be inside the glass. Every reference piece has one.
+- **Magnification band** is the usable range of tile heights. A bigger bulb
+  squeezes it toward 1, which means bigger tiles and more filament.
 
 ## Layout
 
 ```
 src/
-├── lib/                 Pure logic — fully unit-tested
-│   ├── image.ts         RGBA → binary mask, sampling, aspect helpers
-│   ├── geometry.ts      Scene config, projection, voxel coordinates
-│   ├── voxels.ts        Wall-pillar generator + shadow simulation
-│   ├── mesh.ts          Voxel grid → surface triangle mesh
-│   ├── stl.ts           ASCII + binary STL emitters
-│   ├── random.ts        Mulberry32 seeded RNG
-│   ├── imageLoader.ts   File → RasterImage (browser-only)
-│   └── *.test.ts        Vitest specs
-└── components/          React UI
-    ├── ImageDrop.tsx
-    ├── SceneControls.tsx
-    └── Viewer3D.tsx     Three.js scene, render loop, wall-overlay textures
+├── core/                Pure geometry and physics, fully unit-tested
+│   ├── types.ts         Tile, Standoff, Assembly, SceneConfig
+│   ├── scene.ts         Magnification, penumbra, feasible bands
+│   ├── polygon.ts       Ring maths: area, clipping tests, smoothing, hulls
+│   ├── raster.ts        Masks, grids, distance transforms, disc convolution
+│   ├── contour.ts       Marching squares → smooth world-space rings
+│   ├── decompose.ts     Target → organic patches (Lloyd-relaxed Voronoi)
+│   ├── shadow.ts        Soft-shadow simulation, two paths that must agree
+│   ├── solve.ts         Patch → tile: choosing each one's height
+│   ├── fill.ts          Spending free shadow on the face-on silhouette
+│   └── mesh.ts          Extrusion with chamfers, cylinders, triangulation
+├── export/              Print plates, drilling template, manifest, build guide
+├── worker/              Solving off the main thread
+├── ui/                  React components
+└── io/                  STL encoding, image loading
+tools/                   Diagnostic renderer (`npm run render`)
 ```
