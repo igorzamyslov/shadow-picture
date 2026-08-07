@@ -196,6 +196,14 @@ export function sectorRing(
     const t = thetaStart + ((thetaEnd - thetaStart) * i) / steps;
     out.push({ x: axis.x + outerRadius * Math.cos(t), y: axis.y + outerRadius * Math.sin(t) });
   }
+  // A sector reaching the axis is a pie slice, and its inner arc collapses to a
+  // single point. Emitting it once matters: repeated identical vertices leave
+  // zero-length edges that stall ear-clipping and leave holes in the printed
+  // mesh.
+  if (innerRadius <= 1e-6) {
+    out.push({ x: axis.x, y: axis.y });
+    return out;
+  }
   for (let i = steps; i >= 0; i--) {
     const t = thetaStart + ((thetaEnd - thetaStart) * i) / steps;
     out.push({ x: axis.x + innerRadius * Math.cos(t), y: axis.y + innerRadius * Math.sin(t) });

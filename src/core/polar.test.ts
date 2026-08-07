@@ -141,6 +141,16 @@ describe('sectorRing', () => {
   it('degenerates safely to a pie slice at zero inner radius', () => {
     const ring = sectorRing(axis, 0, 60, 0, Math.PI / 3, 16);
     expect(signedArea(ring)).toBeGreaterThan(0);
+    // One apex vertex, not a collapsed arc: repeated identical points leave
+    // zero-length edges that stall ear-clipping and hole the printed mesh.
+    const apexCount = ring.filter((p) => Math.hypot(p.x, p.y) < 1e-6).length;
+    expect(apexCount).toBe(1);
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      if (!a || !b) continue;
+      expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeGreaterThan(1e-9);
+    }
     // Chords cut inside the arc, so the polygon is a shade under the true area.
     const exact = (Math.PI / 3 / 2) * 60 * 60;
     expect(area(ring) / exact).toBeGreaterThan(0.998);
