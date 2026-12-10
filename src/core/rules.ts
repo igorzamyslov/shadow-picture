@@ -6,7 +6,17 @@
  */
 
 import { coneHeight, footprintSamples, pieceTopHeight } from './cone';
-import { area, bounds, boundsOverlap, convexInradius, isConvex, minWidth, ringDistance } from './polygon';
+import {
+  area,
+  bounds,
+  boundsOverlap,
+  convexHull,
+  convexInradius,
+  inradius,
+  isConvex,
+  minWidth,
+  ringDistance,
+} from './polygon';
 import { runAt } from './profile';
 import {
   MIN_PIECE_HEIGHT_MM,
@@ -14,7 +24,7 @@ import {
   keepOutRadius,
   maxSolidHeight,
 } from './scene';
-import { type Piece, type PolarProfile, type Scene } from './types';
+import { type Piece, type PolarProfile, type Ring, type Scene } from './types';
 
 export const MIN_INRADIUS_MM = 2;
 export const MIN_AREA_MM2 = 25;
@@ -33,6 +43,20 @@ export interface RuleCheckOptions {
   readonly allowOverhang?: boolean;
 }
 
+/**
+ * The width `h ≤ 3·w` is judged against. Caliper width for a convex ring. A
+ * non-convex one (a mosaic tile following B's outline) that is nearly convex —
+ * its area ≥ 90 % of its hull's — stands like its hull; a genuinely bent one
+ * is judged by its inscribed circle, which never overstates. `inr` is the
+ * ring's inradius, needed only when it is not convex.
+ */
+export function footprintWidth(ring: Ring, inr: number): number {
+  if (isConvex(ring)) return minWidth(ring);
+  const hull = convexHull(ring);
+  const w = minWidth(hull);
+  return area(ring) >= 0.9 * area(hull) ? w : Math.min(w, 2 * inr);
+}
+
 /** Every build rule a single piece breaks; empty when it is printable and placeable. */
 export function buildRuleViolations(
   scene: Scene,
@@ -42,9 +66,12 @@ export function buildRuleViolations(
 ): string[] {
   const out: string[] = [];
   const ring = piece.footprint;
-  if (!isConvex(ring)) out.push('footprint is not convex');
+  // Chips are cut stock and must be convex; mosaic tiles follow B's outline
+  // and the socket disc, so they may not be.
+  const convex = isConvex(ring);
+  if (!convex && piece.role !== 'tile') out.push('footprint is not convex');
   if (area(ring) < MIN_AREA_MM2) out.push(`area ${area(ring).toFixed(1)} < ${String(MIN_AREA_MM2)} mm²`);
-  const inr = convexInradius(ring);
+  const inr = convex ? convexInradius(ring) : inradius(ring);
   if (inr < MIN_INRADIUS_MM - EPS) out.push(`inradius ${inr.toFixed(2)} < ${String(MIN_INRADIUS_MM)} mm`);
   if (piece.minHeightMm < MIN_PIECE_HEIGHT_MM) out.push('h_min below 1.5 mm');
 
@@ -64,7 +91,7 @@ export function buildRuleViolations(
     if (!runAt(profile, p.x, p.y)) outside = true;
     else if (coneHeight(scene, profile, p.x, p.y) < piece.minHeightMm - 1e-3) belowMin = true;
   }
-  const w = minWidth(ring);
+  const w = footprintWidth(ring, convex ? 0 : inr);
   if (hMax > MAX_HEIGHT_TO_WIDTH * w + HEIGHT_SLACK_MM) {
     out.push(`height ${hMax.toFixed(1)} > 3 × min width ${w.toFixed(1)}`);
   }

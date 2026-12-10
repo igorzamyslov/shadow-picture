@@ -1,14 +1,18 @@
 /**
  * Reference targets shared by the tests and `tools/render.ts`: the blob, the
- * head in profile and the swept-wing bird the numeric prototype was judged on
+ * head in profile and the swept-wing birds the numeric prototype was judged on
  * (`docs/redesign/prototype/proto.py`). Defined on a 400 mm board in the
  * prototype's frame (origin top-left, y down) and scaled to any board.
+ *
+ * Also the mosaic silhouettes of photos 3 and 5 — a heart and a disc with a
+ * trench — as images in their own pixel frame, the way a user's B arrives.
  */
 
 import { type GridSpec, type Mask, createMask, rasterizeRing } from './raster';
 import { type Ring, type Vec2 } from './types';
 
-export type FixtureName = 'blob' | 'head' | 'bird' | 'disc';
+export type FixtureName = 'blob' | 'head' | 'bird' | 'bird-thin' | 'disc';
+export type SilhouetteName = 'heart' | 'trench-disc';
 
 type Pt = readonly [number, number];
 
@@ -85,6 +89,45 @@ function polygons(name: FixtureName): Pt[][] {
         ellipse(300, 150, 30, 45),
       ];
     case 'bird':
+      // Photo 2's bird: a real body, broad wings swept up and out, the head
+      // off to one side and a fanned tail.
+      return [
+        ellipse(200, 235, 58, 78, 0.35),
+        ellipse(282, 262, 30, 26),
+        [
+          [300, 250],
+          [348, 268],
+          [300, 282],
+        ],
+        tube(
+          [
+            [190, 215],
+            [125, 150],
+            [62, 38],
+          ],
+          104,
+          34,
+        ),
+        tube(
+          [
+            [222, 205],
+            [372, 196],
+            [318, 28],
+          ],
+          92,
+          30,
+        ),
+        [
+          [168, 285],
+          [214, 302],
+          [182, 388],
+          [150, 352],
+          [108, 368],
+          [130, 318],
+        ],
+      ];
+    case 'bird-thin':
+      // The prototype's bird: long thin wings, the case scatter covers worst.
       return [
         ellipse(200, 235, 38, 62, 0.15),
         ellipse(205, 165, 22, 22),
@@ -137,6 +180,48 @@ export function fixtureMask(name: FixtureName, grid: GridSpec): Mask {
     const part = createMask(grid.width, grid.height);
     rasterizeRing(grid, ring, part);
     for (let i = 0; i < out.data.length; i++) if (part.data[i] === 1) out.data[i] = 1;
+  }
+  return out;
+}
+
+function heartPolygon(k = 240): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i < k; i++) {
+    const t = (i * 2 * Math.PI) / k;
+    const x = 16 * Math.sin(t) ** 3;
+    const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+    // Unit frame: x ∈ [−16, 16], y ∈ [−17, 12], y up.
+    out.push([x, y]);
+  }
+  return out;
+}
+
+/**
+ * A mosaic silhouette as a `width × height` image (dark = 1, y down), drawn to
+ * fill ~90 % of the image whatever its aspect.
+ *
+ * `trench-disc` is photo 5's Death Star: a disc cut right across by a trench a
+ * little below its centre, so B is two pieces.
+ */
+export function silhouetteMask(name: SilhouetteName, width = 400, height = 400): Mask {
+  const grid: GridSpec = { width, height, board: { width, height } };
+  const out = createMask(width, height);
+  // Image pixel (u, v) ↔ world (u − w/2, h/2 − v): the grid's own frame.
+  const toWorld = (pts: readonly Pt[], cx: number, cy: number, s: number): Ring =>
+    pts.map(([x, y]): Vec2 => ({ x: cx + s * x, y: cy + s * y }));
+  if (name === 'heart') {
+    const s = (0.9 * Math.min(width / 32, height / 29));
+    rasterizeRing(grid, toWorld(heartPolygon(), 0, 2.5 * s, s), out);
+    return out;
+  }
+  const r = 0.45 * Math.min(width, height);
+  rasterizeRing(grid, toWorld(ellipse(0, 0, 1, 1, 0, 240), 0, 0, r), out);
+  // The trench: a band 0.07 r tall, its centre 0.18 r below the disc's.
+  const top = -0.18 * r + 0.035 * r;
+  const bottom = -0.18 * r - 0.035 * r;
+  for (let v = 0; v < height; v++) {
+    const y = height / 2 - (v + 0.5);
+    if (y > bottom && y < top) out.data.fill(0, v * width, (v + 1) * width);
   }
   return out;
 }

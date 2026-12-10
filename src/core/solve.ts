@@ -6,7 +6,14 @@
  * penumbra at the outline's typical radius), and only then can pieces be cut.
  */
 
-import { type MosaicOptions, type MosaicSolver, type TileStyle, solveMosaic } from './mosaic';
+import {
+  DEFAULT_MOSAIC_CLUSTER_SIZE,
+  type MosaicOptions,
+  type MosaicSolver,
+  type TileStyle,
+  fitSilhouette,
+  solveMosaic,
+} from './mosaic';
 import { computeMetrics } from './metrics';
 import { rasterizeAssembly } from './heightfield';
 import {
@@ -28,6 +35,7 @@ import {
   type Piece,
   type PolarProfile,
   type Scene,
+  type SilhouettePlacement,
   type SolveMode,
   type SolveReport,
 } from './types';
@@ -47,6 +55,11 @@ export interface SolveOptions {
   /** Choose the lamp position from the picture (spec §4) instead of `scene.lamp`. */
   readonly autoLamp: boolean;
   readonly tileStyle?: TileStyle;
+  /**
+   * Mosaic only: ρ the silhouette is fitted at. `clusterSize` is the scatter
+   * dial (spec §10); a mosaic sits larger in its picture, as in photos 3–6.
+   */
+  readonly mosaicClusterSize?: number;
   /** Solver raster pitch, mm. Finer is more exact and slower. */
   readonly solverMmPerPx?: number;
   /** Pitch of the simulation the metrics are scored on, mm. */
@@ -124,7 +137,9 @@ export function solve(options: SolveOptions): Assembly {
     profile: PolarProfile,
     pieces: readonly Piece[],
     report: SolveReport,
-    coverage?: ScatterResult,
+    coverage?: { readonly runStride: number; readonly coverage: Int32Array },
+    clusterSize = rho,
+    placement?: SilhouettePlacement,
   ): Assembly => {
     const hf = rasterizeAssembly(scene, profile, pieces, options.metricsMmPerPx ?? DEFAULT_METRICS_MM_PER_PX);
     const field = renderShadow(scene, hf, hf.grid, {
@@ -136,12 +151,12 @@ export function solve(options: SolveOptions): Assembly {
       pieces,
       hf,
       field,
-      clusterSize: rho,
+      clusterSize,
       ...(coverage ? { coverage: { runStride: coverage.runStride, counts: coverage.coverage } } : {}),
       infeasibleBins: report.infeasibleBins,
       droppedFeatures: report.droppedFeatures.length,
     });
-    return { scene, pieces, mode, metrics, report, profile, clusterSize: rho };
+    return { scene, pieces, mode, metrics, report, profile, clusterSize, ...(placement ? { placement } : {}) };
   };
 
   if (options.autoLamp) {
@@ -156,43 +171,60 @@ export function solve(options: SolveOptions): Assembly {
     );
   }
 
-  const fp = filterParams(scene, grid, raw, rho);
+  // Mosaic: B must fit round the lamp, so the lamp may move before the
+  // profile is taken about it.
+  const mosaicRho = options.mosaicClusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE;
+  const fit = options.silhouette
+    ? fitSilhouette(scene, grid, raw, options.silhouette, { clusterSize: mosaicRho, moveLamp: options.autoLamp })
+    : null;
+  if (fit) {
+    scene = { ...scene, lamp: { ...scene.lamp, x: fit.placement.lamp.x, y: fit.placement.lamp.y } };
+    if (fit.lampMoved) {
+      notes.push(`lamp moved to (${fit.placement.lamp.x.toFixed(1)}, ${fit.placement.lamp.y.toFixed(1)}) mm so the silhouette fits round it`);
+    }
+  }
+
+  const solveRho = fit ? mosaicRho : rho;
+  const fp = filterParams(scene, grid, raw, solveRho);
   const filtered = prefilterTarget(grid, raw, fp.filterRadiusMm);
   const profile = buildProfile(grid, filtered, scene.lamp, { filterRadiusMm: 0, mergeGapMm: fp.mergeGapMm });
   notes.push(`penumbra ≈ ${fp.penumbraMm.toFixed(1)} mm; picture filtered at ${fp.filterRadiusMm.toFixed(1)} mm`);
 
-  const gate = lampGate(profile, scene, rho);
-  if (!gate.pass) {
-    notes.push(`picture too small around the lamp — enlarge ×${gate.scaleNeeded.toFixed(2)}`);
-    return finish(profile, [], {
-      infeasibleBins: 0,
-      droppedFeatures: [],
-      lampGate: { scaleNeeded: gate.scaleNeeded },
-      notes,
-    });
-  }
-
   const rng = mulberry32(options.seed);
-  if (options.silhouette) {
-    const silhouette =
-      options.silhouette.width === grid.width && options.silhouette.height === grid.height
-        ? options.silhouette
-        : resampleMask(options.silhouette, grid.width, grid.height);
+  if (options.silhouette && fit) {
     const mosaicOptions: MosaicOptions = {
       pieces: options.pieces,
       gapMm: options.gapMm,
       tileStyle: options.tileStyle ?? 'shards',
+      clusterSize: mosaicRho,
+      placement: fit.placement,
     };
-    // Typed through the contract so the stub's `never` does not leak into callers.
     const runMosaic: MosaicSolver = solveMosaic;
-    const res = runMosaic(scene, grid, filtered, profile, silhouette, mosaicOptions, rng);
+    const res = runMosaic(scene, grid, filtered, profile, options.silhouette, mosaicOptions, rng);
     const dropped: readonly DroppedFeature[] = res.report.droppedFeatures ?? [];
-    return finish(profile, res.pieces, {
-      infeasibleBins: res.report.infeasibleBins ?? 0,
-      droppedFeatures: dropped,
-      ...(res.report.silhouetteOverhang !== undefined ? { silhouetteOverhang: res.report.silhouetteOverhang } : {}),
-      notes: [...notes, ...(res.report.notes ?? [])],
-    });
+    return finish(
+      profile,
+      res.pieces,
+      {
+        infeasibleBins: res.report.infeasibleBins ?? 0,
+        droppedFeatures: dropped,
+        ...(res.report.silhouetteOverhang !== undefined ? { silhouetteOverhang: res.report.silhouetteOverhang } : {}),
+        mosaicCoverage: res.coverage,
+        notes: [...notes, ...(res.report.notes ?? [])],
+      },
+      { runStride: res.binCoverage.runStride, coverage: res.binCoverage.counts },
+      res.clusterSize,
+      fit.placement,
+    );
+  }
+
+  // Amendment 6, softened: a picture too small round the lamp is still
+  // solved — rim chips are clamped clear of the socket — but the user is told
+  // how much to enlarge it for a clean result.
+  const gate = lampGate(profile, scene, rho);
+  const lampWarning = gate.pass ? undefined : { scaleNeeded: gate.scaleNeeded };
+  if (!gate.pass) {
+    notes.push(`picture small around the lamp: rim pieces crowd the glass — enlarge ×${gate.scaleNeeded.toFixed(2)} for a clean result`);
   }
 
   const res = solveScatter(
@@ -210,6 +242,7 @@ export function solve(options: SolveOptions): Assembly {
       infeasibleBins: res.infeasibleBins,
       infeasible: infeasibleList(res),
       droppedFeatures: res.droppedFeatures,
+      ...(lampWarning ? { lampGate: lampWarning } : {}),
       notes: [...notes, ...res.notes],
     },
     res,

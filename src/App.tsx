@@ -1,261 +1,302 @@
-import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Controls, type Settings } from './ui/Controls';
-import { ImageDrop } from './ui/ImageDrop';
-import { Readout } from './ui/Readout';
-import { ShadowPreview } from './ui/ShadowPreview';
-import { Viewer3D } from './ui/Viewer3D';
-import { useSolver } from './ui/useSolver';
-import {
-  type Mask,
-  type RasterImage,
-  aspectRatio,
-  binarize,
-  createMask,
-  gridForWall,
-} from './core/raster';
-import {
-  DEFAULT_BULB_CLEARANCE_MM,
-  DEFAULT_MIN_PIECE_HEIGHT_MM,
-  defaultScene,
-} from './core/scene';
-import { DEFAULT_ABSTRACTION, DEFAULT_DETAIL, DEFAULT_GAP_MM } from './core/solve';
-import { type SceneConfig } from './core/types';
+/**
+ * Wiring: picture → board-sized mask → worker solve → 3D view and readout.
+ *
+ * The board takes its aspect from the picture. Masks are built on the main
+ * thread at the solver's own pitch so the worker does no resampling of its
+ * own, and solves are debounced so a burst of edits costs one solve.
+ */
+
+import { type JSX, useCallback, useEffect, useMemo, useState } from 'react';
+import { type Mask, type RasterImage, binarize, gridAtResolution } from './core/raster';
+import { defaultScene } from './core/scene';
+import { DEFAULT_SOLVER_MM_PER_PX, type SolveOptions } from './core/solve';
+import { type Assembly, type Scene, type Vec2 } from './core/types';
 import { downloadBlob, loadImageFromFile, maskToDataUrl, rasterise } from './io/imageLoader';
+import { Controls, type PictureInfo } from './ui/Controls';
+import { Readout } from './ui/Readout';
+import { Viewer3D } from './ui/Viewer3D';
+import { boardMask, fitMask, headExample, heartExample, maskOutline } from './ui/pictures';
+import { DEFAULT_SETTINGS, type Settings } from './ui/settings';
+import { useSolver } from './ui/useSolver';
+import { type ViewerOutlines } from './ui/viewerEngine';
 
-/** Solver grid resolution. Fine enough for 0.5–1.5 mm patches on a 400 mm wall. */
-const SOLVE_LONG_SIDE = 260;
-const PREVIEW_LONG_SIDE = 420;
-/** How long the controls must be still before a solve is dispatched. */
-const DEBOUNCE_MS = 120;
+const SOLVE_DEBOUNCE_MS = 250;
+/** Outline overlays are drawn from a ~1 mm mask: finer than the line, far fewer segments. */
+const OUTLINE_MM_PER_PX = 1;
 
-const INITIAL_SETTINGS: Settings = {
-  threshold: 128,
-  wallSizeMm: 400,
-  bulbDiameterMm: 25,
-  detail: DEFAULT_DETAIL,
-  abstraction: DEFAULT_ABSTRACTION,
-  gapMm: DEFAULT_GAP_MM,
-  blurBudgetMm: 30,
-  bulbHeightMm: 90,
-  autoBulbHeight: true,
-  seed: 12,
-  accuratePreview: false,
-};
+/** The slice of `src/export` this file relies on, stated so the contract is explicit. */
+interface KitModule {
+  readonly buildKit: (
+    assembly: Assembly,
+  ) => readonly { readonly name: string; readonly content: string | ArrayBuffer; readonly mime: string }[];
+}
+
+interface Picture {
+  readonly name: string;
+  readonly image: RasterImage;
+}
+
+async function readPicture(file: File): Promise<Picture> {
+  const img = await loadImageFromFile(file);
+  return { name: file.name, image: rasterise(img) };
+}
+
+function info(picture: Picture | null, mask: Mask | null): PictureInfo | null {
+  return picture && mask ? { name: picture.name, url: maskToDataUrl(mask) } : null;
+}
 
 export function App(): JSX.Element {
-  const [targetRaster, setTargetRaster] = useState<RasterImage | null>(null);
-  const [silhouetteRaster, setSilhouetteRaster] = useState<RasterImage | null>(null);
-  const [settings, setSettings] = useState<Settings>(INITIAL_SETTINGS);
-  const [showTarget, setShowTarget] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [picture, setPicture] = useState<Picture | null>(() => ({ name: 'head (example)', image: headExample() }));
+  const [silhouette, setSilhouette] = useState<Picture | null>(null);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [lampOn, setLampOn] = useState(true);
+  const [showTarget, setShowTarget] = useState(false);
+  const [showSilhouette, setShowSilhouette] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const solver = useSolver();
+  const { request } = solver;
+  const lastAssembly = solver.result?.assembly ?? null;
 
-  const scene = useMemo<SceneConfig>(() => {
-    const aspect = targetRaster ? aspectRatio(targetRaster) : 1;
-    const base = defaultScene(aspect, settings.wallSizeMm, settings.bulbDiameterMm);
-    if (settings.autoBulbHeight) return base;
-    // Manual height still has to leave room for the glass and a standoff below
-    // it, or there is no band of tile heights at all.
-    const floor =
-      settings.bulbDiameterMm / 2 + DEFAULT_BULB_CLEARANCE_MM + DEFAULT_MIN_PIECE_HEIGHT_MM + 2;
-    const z = Math.max(floor, settings.bulbHeightMm);
+  const aspect = picture ? picture.image.width / picture.image.height : 1;
+  const { boardLongMm, lampHeightMm, glassDiameterMm, emitterLateralMm, emitterAxialMm, lampX, lampY } = settings;
+  const scene = useMemo((): Scene => {
+    const base = defaultScene(aspect, boardLongMm);
+    const { width, height } = base.board;
     return {
-      ...base,
-      bulb: { ...base.bulb, center: { ...base.bulb.center, z } },
-      frameDepth: z - settings.bulbDiameterMm / 2 - DEFAULT_BULB_CLEARANCE_MM,
+      board: base.board,
+      lamp: {
+        ...base.lamp,
+        // A manual lamp left over from a larger board would fail validation.
+        x: Math.max(-width / 2, Math.min(width / 2, lampX)),
+        y: Math.max(-height / 2, Math.min(height / 2, lampY)),
+        heightMm: lampHeightMm,
+        glassDiameterMm,
+        emitterLateralMm,
+        emitterAxialMm,
+      },
     };
-  }, [targetRaster, settings.wallSizeMm, settings.bulbDiameterMm, settings.autoBulbHeight, settings.bulbHeightMm]);
+  }, [aspect, boardLongMm, lampHeightMm, glassDiameterMm, emitterLateralMm, emitterAxialMm, lampX, lampY]);
 
-  const grid = useMemo(() => gridForWall(scene.wall, SOLVE_LONG_SIDE), [scene.wall]);
-
-  /** The target, binarised and resampled onto the solver grid. */
-  const target = useMemo<Mask | null>(() => {
-    if (!targetRaster) return null;
-    const source = binarize(targetRaster, settings.threshold);
-    const out = createMask(grid.width, grid.height);
-    for (let y = 0; y < grid.height; y++) {
-      for (let x = 0; x < grid.width; x++) {
-        const sx = Math.min(source.width - 1, Math.floor(((x + 0.5) / grid.width) * source.width));
-        const sy = Math.min(source.height - 1, Math.floor(((y + 0.5) / grid.height) * source.height));
-        out.data[y * grid.width + x] = source.data[sy * source.width + sx] ?? 0;
-      }
-    }
-    return out;
-  }, [targetRaster, settings.threshold, grid]);
-
-  const silhouette = useMemo<Mask | null>(
-    () => (silhouetteRaster ? binarize(silhouetteRaster, settings.threshold) : null),
-    [silhouetteRaster, settings.threshold],
+  const { width: boardW, height: boardH } = scene.board;
+  const solverGrid = useMemo(
+    () => gridAtResolution({ width: boardW, height: boardH }, DEFAULT_SOLVER_MM_PER_PX),
+    [boardW, boardH],
+  );
+  const outlineGrid = useMemo(
+    () => gridAtResolution({ width: boardW, height: boardH }, OUTLINE_MM_PER_PX),
+    [boardW, boardH],
   );
 
-  // Debounced re-solve. Sliders commit on release, but threshold typing and
-  // image loads can still arrive in bursts.
-  const requestRef = useRef(solver.request);
-  requestRef.current = solver.request;
+  const { threshold } = settings;
+  const pictureMask = useMemo(() => (picture ? binarize(picture.image, threshold) : null), [picture, threshold]);
+  const silhouetteMask = useMemo(
+    () => (silhouette ? binarize(silhouette.image, threshold) : null),
+    [silhouette, threshold],
+  );
+  // Thumbnails show the mask the solver sees, so the threshold is visible.
+  const pictureInfo = useMemo(() => info(picture, pictureMask), [picture, pictureMask]);
+  const silhouetteInfo = useMemo(() => info(silhouette, silhouetteMask), [silhouette, silhouetteMask]);
+  const target = useMemo(
+    () => (pictureMask ? boardMask(pictureMask, solverGrid) : null),
+    [pictureMask, solverGrid],
+  );
+  const silhouetteBoard = useMemo(
+    () => (silhouetteMask ? fitMask(silhouetteMask, solverGrid.width, solverGrid.height) : null),
+    [silhouetteMask, solverGrid],
+  );
+
+  const outlines = useMemo((): ViewerOutlines => {
+    const board = { width: boardW, height: boardH };
+    return {
+      target: pictureMask ? maskOutline(boardMask(pictureMask, outlineGrid), board) : null,
+      silhouette: silhouetteMask
+        ? maskOutline(fitMask(silhouetteMask, outlineGrid.width, outlineGrid.height), board)
+        : null,
+      showTarget,
+      showSilhouette: showSilhouette && silhouetteMask !== null,
+    };
+  }, [pictureMask, silhouetteMask, outlineGrid, boardW, boardH, showTarget, showSilhouette]);
+
+  const { pieces, clusterSize, gapMm, seed, autoLamp, tileStyle } = settings;
+  const options = useMemo((): SolveOptions | null => {
+    if (!target) return null;
+    return {
+      scene,
+      target,
+      ...(silhouetteBoard ? { silhouette: silhouetteBoard, tileStyle } : {}),
+      pieces,
+      clusterSize,
+      gapMm,
+      seed,
+      autoLamp,
+    };
+  }, [scene, target, silhouetteBoard, tileStyle, pieces, clusterSize, gapMm, seed, autoLamp]);
+
   useEffect(() => {
-    if (!target) return undefined;
-    const handle = setTimeout(() => {
-      requestRef.current({
-        scene,
-        target,
-        silhouette,
-        gridLongSide: SOLVE_LONG_SIDE,
-        previewLongSide: PREVIEW_LONG_SIDE,
-        detail: settings.detail,
-        abstraction: settings.abstraction,
-        gapMm: settings.gapMm,
-        blurBudgetMm: settings.blurBudgetMm,
-        seed: settings.seed,
-        accuratePreview: settings.accuratePreview,
+    if (!options) return undefined;
+    const t = setTimeout(() => {
+      request(options);
+    }, SOLVE_DEBOUNCE_MS);
+    return (): void => {
+      clearTimeout(t);
+    };
+  }, [options, request]);
+
+  const patch = useCallback(
+    (p: Partial<Settings>): void => {
+      setSettings((s) => {
+        // Switching to manual starts from where the solver last put the lamp.
+        if (p.autoLamp === false && s.autoLamp && lastAssembly) {
+          const { x, y } = lastAssembly.scene.lamp;
+          return { ...s, ...p, lampX: Math.round(x), lampY: Math.round(y) };
+        }
+        return { ...s, ...p };
       });
-    }, DEBOUNCE_MS);
-    return (): void => { clearTimeout(handle); };
-  }, [
-    scene,
-    target,
-    silhouette,
-    settings.detail,
-    settings.abstraction,
-    settings.gapMm,
-    settings.blurBudgetMm,
-    settings.seed,
-    settings.accuratePreview,
-  ]);
-
-  const loadTarget = useCallback(async (file: File): Promise<void> => {
-    try {
-      setTargetRaster(rasterise(await loadImageFromFile(file)));
-      setLoadError(null);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-    }
-  }, []);
-
-  const loadSilhouette = useCallback(async (file: File): Promise<void> => {
-    try {
-      setSilhouetteRaster(rasterise(await loadImageFromFile(file)));
-      setLoadError(null);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-    }
-  }, []);
-
-  const targetPreviewUrl = useMemo(
-    () => (targetRaster ? maskToDataUrl(binarize(targetRaster, settings.threshold)) : null),
-    [targetRaster, settings.threshold],
-  );
-  const silhouettePreviewUrl = useMemo(
-    () => (silhouette ? maskToDataUrl(silhouette) : null),
-    [silhouette],
+    },
+    [lastAssembly],
   );
 
-  const assembly = solver.result?.assembly ?? null;
+  const placeLamp = useCallback(
+    (p: Vec2): void => {
+      patch({ lampX: Math.round(p.x), lampY: Math.round(p.y) });
+    },
+    [patch],
+  );
 
-  const handleExport = useCallback((): void => {
-    if (!assembly) return;
-    void (async (): Promise<void> => {
-      const { buildKit } = await import('./export/index');
-      for (const file of buildKit(assembly, {})) {
-        downloadBlob(new Blob([file.content], { type: file.mime }), file.name);
-      }
-    })().catch((error: unknown) => {
-      setLoadError(error instanceof Error ? error.message : String(error));
+  const load = (file: File, set: (p: Picture) => void): void => {
+    setNotice(null);
+    readPicture(file).then(set, (e: unknown) => {
+      setNotice(e instanceof Error ? e.message : 'Could not read that picture.');
     });
-  }, [assembly]);
+  };
+
+  const download = async (): Promise<void> => {
+    if (!lastAssembly) return;
+    setDownloading(true);
+    setNotice(null);
+    try {
+      // Lazy: the exporters are heavy and only needed on this click.
+      const kit: KitModule = await import('./export/index');
+      const files = kit.buildKit(lastAssembly);
+      for (const [i, f] of files.entries()) {
+        // Browsers drop rapid-fire downloads; a short stagger keeps them all.
+        if (i > 0) await new Promise((resolve) => setTimeout(resolve, 200));
+        downloadBlob(new Blob([f.content], { type: f.mime }), f.name);
+      }
+    } catch (e) {
+      setNotice(`Could not build the kit: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const message = notice ?? solver.error;
 
   return (
     <div className="app">
-      <header className="app__header">
-        <h1>Shadow Picture</h1>
-        <p>
-          3D-printed solids standing on a board, lit by one bulb, whose collective shadow forms
-          your picture. The preview is the real soft shadow for the bulb size you set — not a
-          point light.
-        </p>
-      </header>
-
-      <div className="app__grid">
-        <aside className="panel">
-          <ImageDrop
-            label="Target picture"
-            hint="Drop an image. Dark areas become shadow."
-            previewUrl={targetPreviewUrl}
-            onFile={(file): void => { void loadTarget(file); }}
-            onClear={(): void => { setTargetRaster(null); }}
-          />
-          <ImageDrop
-            label="Face-on silhouette (optional)"
-            hint="Drop a shape the unlit tile cluster should fill."
-            previewUrl={silhouettePreviewUrl}
-            onFile={(file): void => { void loadSilhouette(file); }}
-            onClear={(): void => { setSilhouetteRaster(null); }}
-          />
-          <Controls
-            settings={settings}
-            onChange={setSettings}
-            effectiveBulbHeightMm={scene.bulb.center.z}
-            onShuffle={(): void => {
-              setSettings((s) => ({ ...s, seed: (s.seed % 997) + 1 }));
-            }}
-          />
-          <div className="actions">
-            <button type="button" disabled={!assembly || assembly.pieces.length === 0} onClick={handleExport}>
-              Download build kit
+      <aside className="panel">
+        <header className="panel__header">
+          <h1>Shadow Picture</h1>
+          <p>Blocks round a lamp that cast your picture as a shadow.</p>
+        </header>
+        <Controls
+          settings={settings}
+          onChange={patch}
+          picture={pictureInfo}
+          silhouette={silhouetteInfo}
+          onPicture={(f): void => {
+            load(f, setPicture);
+          }}
+          onSilhouette={(f): void => {
+            load(f, setSilhouette);
+          }}
+          onClearSilhouette={(): void => {
+            setSilhouette(null);
+          }}
+          onExample={(withHeart): void => {
+            setNotice(null);
+            setPicture({ name: 'head (example)', image: headExample() });
+            setSilhouette(withHeart ? { name: 'heart (example)', image: heartExample() } : null);
+          }}
+          onShuffle={(): void => {
+            patch({ seed: settings.seed + 1 });
+          }}
+          onDownload={(): void => {
+            void download();
+          }}
+          canDownload={lastAssembly !== null && lastAssembly.pieces.length > 0}
+          downloading={downloading}
+        />
+        <Readout assembly={lastAssembly} busy={solver.busy} elapsedMs={solver.result?.elapsedMs ?? null} />
+      </aside>
+      <main className="stage">
+        <div className="stage__bar">
+          <div className="toggle" role="group" aria-label="Lamp">
+            <button
+              type="button"
+              className={lampOn ? '' : 'is-on'}
+              aria-pressed={!lampOn}
+              onClick={(): void => {
+                setLampOn(false);
+              }}
+            >
+              Lamp off
+            </button>
+            <button
+              type="button"
+              className={lampOn ? 'is-on' : ''}
+              aria-pressed={lampOn}
+              onClick={(): void => {
+                setLampOn(true);
+              }}
+            >
+              Lamp on
             </button>
           </div>
-          {solver.error && <p className="error">{solver.error}</p>}
-          {loadError && <p className="error">{loadError}</p>}
-          {assembly && solver.result && (
-            <Readout
-              assembly={assembly}
-              scene={scene}
-              blurBudgetMm={settings.blurBudgetMm}
-              droppedSectors={solver.result.droppedSectors}
-              elapsedMs={solver.result.elapsedMs}
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={showTarget}
+              onChange={(e): void => {
+                setShowTarget(e.target.checked);
+              }}
             />
+            Picture outline
+          </label>
+          {silhouette && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={showSilhouette}
+                onChange={(e): void => {
+                  setShowSilhouette(e.target.checked);
+                }}
+              />
+              Silhouette outline
+            </label>
           )}
-        </aside>
-
-        <main className="stage">
-          {target ? (
-            <>
-              <section className="stage__pane">
-                <div className="stage__title">
-                  The object
-                  {solver.busy && <span className="stage__busy">solving…</span>}
-                </div>
-                <Viewer3D
-                  assembly={assembly}
-                  scene={scene}
-                  preview={solver.result?.preview ?? null}
-                />
-              </section>
-              <section className="stage__pane">
-                <div className="stage__title">
-                  The wall, lit
-                  <label className="stage__toggle">
-                    <input
-                      type="checkbox"
-                      checked={showTarget}
-                      onChange={(e): void => { setShowTarget(e.target.checked); }}
-                    />
-                    outline the target
-                  </label>
-                </div>
-                <ShadowPreview
-                  preview={solver.result?.preview ?? null}
-                  target={target}
-                  showTarget={showTarget}
-                />
-              </section>
-            </>
-          ) : (
-            <div className="stage__placeholder">
-              <p>Drop a picture on the left to begin.</p>
+          <span className="stage__status">
+            {!settings.autoLamp ? 'Click the board to place the lamp · ' : ''}
+            {solver.busy ? 'Solving…' : ''}
+          </span>
+        </div>
+        <div className="stage__view">
+          <Viewer3D
+            scene={scene}
+            assembly={lastAssembly}
+            litBoard={solver.result?.litBoard ?? null}
+            lampOn={lampOn}
+            outlines={outlines}
+            onBoardClick={settings.autoLamp ? null : placeLamp}
+          />
+          {message && (
+            <div className="stage__error" role="alert">
+              {message}
             </div>
           )}
-        </main>
-      </div>
+        </div>
+      </main>
     </div>
   );
 }

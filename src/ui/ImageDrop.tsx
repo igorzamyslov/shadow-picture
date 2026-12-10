@@ -1,3 +1,5 @@
+/** A picture input: drop a file or click to pick one, with a thumbnail. */
+
 import { type JSX, type DragEvent, useCallback, useRef, useState } from 'react';
 
 export interface ImageDropProps {
@@ -36,8 +38,8 @@ export function ImageDrop({ label, hint, previewUrl, onFile, onClear }: ImageDro
       <div className="image-drop__label">
         <span>{label}</span>
         {previewUrl && onClear && (
-          <button type="button" className="link-btn" onClick={onClear}>
-            clear
+          <button type="button" className="icon-btn" aria-label={`Clear ${label.toLowerCase()}`} onClick={onClear}>
+            ×
           </button>
         )}
       </div>

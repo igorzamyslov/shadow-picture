@@ -1,35 +1,21 @@
 /**
  * React binding for the solve worker.
  *
- * Requests are numbered and only the newest reply is accepted, so dragging a
- * slider never lands an older result on top of a newer one. While a solve is in
- * flight the previous assembly stays on screen — a blank viewer between frames
- * reads as a bug.
+ * Requests are numbered and only the newest reply is accepted, so a slow solve
+ * never lands on top of a newer one. While a solve is in flight — or after it
+ * fails — the previous result stays on screen: a blank view between frames
+ * reads as a bug, and a failed mosaic should not erase a good scatter.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type Mask } from '../core/raster';
+import { type RasterImage } from '../core/raster';
+import { type SolveOptions } from '../core/solve';
+import { type Assembly } from '../core/types';
 import { type SolveRequest, type WorkerMessage } from '../worker/solve.worker';
-import { type Assembly, type SceneConfig } from '../core/types';
-
-export interface SolveInput {
-  readonly scene: SceneConfig;
-  readonly target: Mask;
-  readonly silhouette: Mask | null;
-  readonly gridLongSide: number;
-  readonly previewLongSide: number;
-  readonly detail: number;
-  readonly abstraction: number;
-  readonly gapMm: number;
-  readonly blurBudgetMm: number;
-  readonly seed: number;
-  readonly accuratePreview: boolean;
-}
 
 export interface SolveOutcome {
   readonly assembly: Assembly;
-  readonly preview: { width: number; height: number; data: Uint8ClampedArray };
-  readonly droppedSectors: number;
+  readonly litBoard: RasterImage;
   readonly elapsedMs: number;
 }
 
@@ -37,7 +23,7 @@ export interface SolverState {
   readonly result: SolveOutcome | null;
   readonly busy: boolean;
   readonly error: string | null;
-  readonly request: (input: SolveInput) => void;
+  readonly request: (options: SolveOptions) => void;
 }
 
 export function useSolver(): SolverState {
@@ -49,12 +35,9 @@ export function useSolver(): SolverState {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const worker = new Worker(new URL('../worker/solve.worker.ts', import.meta.url), {
-      type: 'module',
-    });
+    const worker = new Worker(new URL('../worker/solve.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (event: MessageEvent<WorkerMessage>): void => {
       const message = event.data;
-      // Drop anything superseded while it was in flight.
       if (message.id !== latestIdRef.current) return;
       setBusy(false);
       if (message.kind === 'error') {
@@ -62,16 +45,11 @@ export function useSolver(): SolverState {
         return;
       }
       setError(null);
-      setResult({
-        assembly: message.assembly,
-        preview: message.preview,
-        droppedSectors: message.droppedSectors,
-        elapsedMs: message.elapsedMs,
-      });
+      setResult({ assembly: message.assembly, litBoard: message.litBoard, elapsedMs: message.elapsedMs });
     };
     worker.onerror = (event): void => {
       setBusy(false);
-      setError(event.message || 'The solver worker failed.');
+      setError(event.message || 'The solver stopped unexpectedly.');
     };
     workerRef.current = worker;
     return (): void => {
@@ -80,13 +58,13 @@ export function useSolver(): SolverState {
     };
   }, []);
 
-  const request = useCallback((input: SolveInput): void => {
+  const request = useCallback((options: SolveOptions): void => {
     const worker = workerRef.current;
     if (!worker) return;
     const id = nextIdRef.current++;
     latestIdRef.current = id;
     setBusy(true);
-    worker.postMessage({ kind: 'solve', id, ...input } satisfies SolveRequest);
+    worker.postMessage({ kind: 'solve', id, options } satisfies SolveRequest);
   }, []);
 
   return { result, busy, error, request };

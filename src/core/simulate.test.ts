@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rasterizeAssembly } from './heightfield';
-import { solveMosaic } from './mosaic';
 import { buildProfile } from './profile';
 import { createMask, gridAtResolution, rasterizeRing } from './raster';
-import { mulberry32 } from './random';
 import { defaultScene } from './scene';
 import { analyticPointShadow, renderShadow } from './simulate';
 import { type Piece, type Ring, type Scene } from './types';
@@ -80,9 +78,4 @@ describe('simulation', () => {
     expect(darkAt(field, 100 - 1, 0)).toBe(0);
   });
 
-  it('mosaic is a stub for now', () => {
-    expect(() => solveMosaic(soft, grid, m, profile, m, { pieces: 0.5, gapMm: 1, tileStyle: 'shards' }, mulberry32(1))).toThrow(
-      'mosaic mode not implemented yet',
-    );
-  });
 });

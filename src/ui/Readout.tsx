@@ -1,124 +1,150 @@
 /**
- * The honest readout.
- *
- * The old tool reported a point-light accuracy figure, which flattered results
- * that a real bulb would turn to mush. Everything here is measured against the
- * soft shadow the user will actually get, and the things no knob can fix — the
- * blur floor the bulb imposes, the usable band of piece heights — are stated
- * rather than hidden.
+ * The result in plain words: how well the shadow matches, then what it takes
+ * to build, then anything the solver could not do. Numbers come straight from
+ * `assembly.metrics` / `assembly.report`; solver chatter (lamp coordinates,
+ * penumbra) stays behind a disclosure.
  */
 
 import { type JSX } from 'react';
-import { magnificationBand, penumbraWidth } from '../core/scene';
-import { type Assembly, type SceneConfig } from '../core/types';
+import { type Assembly, type Piece } from '../core/types';
+
+/** 1.75 mm filament: mm³ per metre. */
+const FILAMENT_MM3_PER_M = Math.PI * 0.875 ** 2 * 1000;
+
+function clusterExtent(pieces: readonly Piece[]): { w: number; h: number } | null {
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const p of pieces) {
+    for (const v of p.footprint) {
+      x0 = Math.min(x0, v.x);
+      x1 = Math.max(x1, v.x);
+      y0 = Math.min(y0, v.y);
+      y1 = Math.max(y1, v.y);
+    }
+  }
+  return x1 > x0 ? { w: x1 - x0, h: y1 - y0 } : null;
+}
+
+const pct = (v: number): string => `${(100 * v).toFixed(0)} %`;
+/** Profile bins → degrees of direction round the lamp. */
+const degrees = (bins: number, total: number): string => `${((360 * bins) / Math.max(1, total)).toFixed(0)}°`;
+
+function warnings(a: Assembly): string[] {
+  const out: string[] = [];
+  const { report, metrics, profile } = a;
+  if (report.lampGate) {
+    out.push(
+      `The picture is too small around the lamp for blocks to cast it. Enlarge it ×${report.lampGate.scaleNeeded.toFixed(2)} (a bigger board or a bigger shape), or use a smaller lamp glass.`,
+    );
+  }
+  if (a.pieces.length === 0 && report.notes.some((n) => n.startsWith('no lamp position'))) {
+    out.push('There is no spot in the picture wide enough to hide the lamp glass. Use a bolder picture or a smaller glass.');
+  }
+  if (report.infeasibleBins > 0) {
+    out.push(
+      `Over ${degrees(report.infeasibleBins, profile.bins)} of directions round the lamp no block could be placed, so the shadow will fall short of the outline there.`,
+    );
+  }
+  for (const d of report.droppedFeatures) {
+    out.push(
+      `A detached part of the picture (about ${degrees(d.bins, profile.bins)} wide, seen from the lamp) is ${
+        d.uncoveredBins >= d.bins ? 'left out' : `only partly drawn (${degrees(d.uncoveredBins, profile.bins)} missing)`
+      }: ${d.reason}.`,
+    );
+  }
+  if (report.silhouetteOverhang !== undefined && report.silhouetteOverhang > 0) {
+    out.push(
+      `The silhouette does not fit inside the picture; it sticks out by ${report.silhouetteOverhang.toFixed(0)} mm², which will show as stray shadow.`,
+    );
+  }
+  if (metrics.tallestMm > 0 && metrics.spill > 0.05) {
+    out.push(`Some shadow lands outside the picture (${pct(metrics.spill)} of its area).`);
+  }
+  return out;
+}
 
 export interface ReadoutProps {
-  readonly assembly: Assembly;
-  readonly scene: SceneConfig;
-  readonly blurBudgetMm: number;
-  readonly droppedSectors: number;
-  readonly elapsedMs: number;
+  readonly assembly: Assembly | null;
+  readonly busy: boolean;
+  readonly elapsedMs: number | null;
 }
 
-export function Readout({
-  assembly,
-  scene,
-  blurBudgetMm,
-  droppedSectors,
-  elapsedMs,
-}: ReadoutProps): JSX.Element {
-  const { metrics } = assembly;
-  const band = magnificationBand(scene, blurBudgetMm);
-  const tops = assembly.pieces.map((p) => p.top);
-  const lowest = tops.length > 0 ? Math.min(...tops) : 0;
-  const highest = tops.length > 0 ? Math.max(...tops) : 0;
-  const clusterRadius = assembly.pieces.reduce((worst, piece) => {
-    let r = worst;
-    for (const p of piece.base) {
-      r = Math.max(r, Math.hypot(p.x - scene.bulb.center.x, p.y - scene.bulb.center.y));
-    }
-    return r;
-  }, 0);
+export function Readout({ assembly, busy, elapsedMs }: ReadoutProps): JSX.Element {
+  if (!assembly) {
+    return (
+      <div className="readout readout--empty">{busy ? 'Working out the blocks…' : 'Load a picture to begin.'}</div>
+    );
+  }
+  const m = assembly.metrics;
+  const extent = clusterExtent(assembly.pieces);
+  const warn = warnings(assembly);
+  // Runs beyond the first are the picture's detached parts on a ray.
+  const detached = m.runCoverage.filter((r) => r.run > 1 && r.targetMm2 > 0);
+  const detachedArea = detached.reduce((s, r) => s + r.targetMm2, 0);
+  const detachedDark = detached.reduce((s, r) => s + r.targetMm2 * r.darkFraction, 0);
+  const metres = m.filamentMm3 / FILAMENT_MM3_PER_M;
 
   return (
-    <div className="readout">
-      <h3>Result</h3>
-      <Row
-        label="Contrast"
-        value={pct(metrics.contrast)}
-        hint="how much darker the picture is than the wall around it — the number that decides whether it reads at all"
-        tone={metrics.contrast > 0.55 ? 'good' : metrics.contrast > 0.35 ? 'fair' : 'poor'}
-      />
-      <Row label="Shadow match" value={pct(metrics.softIou)} hint="soft IoU against the target" />
-      <Row label="Coverage" value={pct(metrics.coverage)} hint="of the target at least half in shadow" />
-      <Row label="Spill" value={pct(1 - metrics.precision)} hint="of the shadow landing outside the target" />
-      <Row
-        label="Gives away"
-        value={pct(metrics.tellTale)}
-        hint="how much of the shadow the unlit object sits on top of — lower means you cannot read the picture off it"
-        tone={metrics.tellTale < 0.35 ? 'good' : metrics.tellTale < 0.6 ? 'fair' : 'poor'}
-      />
-
-      <h3>Physics</h3>
-      <Row
-        label="Softest edge"
-        value={`${round(metrics.maxBlur)} mm`}
-        hint={`the blur floor for this bulb is ${round(penumbraWidth(scene.bulb.radius, band.min))} mm`}
-      />
-      <Row
-        label="Magnification"
-        value={`${band.min.toFixed(2)}–${band.max.toFixed(2)}×`}
-        hint="the usable band; higher needs less material but blurs more"
-      />
-      <Row
-        label="Piece heights"
-        value={`${round(lowest)}–${round(highest)} mm`}
-        hint={`standing on the board, under a bulb at ${round(scene.bulb.center.z)} mm`}
-      />
-
-      <h3>To build</h3>
-      <Row label="Pieces" value={`${String(metrics.pieceCount)}${metrics.decorativeCount > 0 ? ` (${String(metrics.decorativeCount)} decorative)` : ''}`} />
-      <Row
-        label="Filament"
-        value={`${(metrics.filamentMm3 / 1000).toFixed(0)} cm³`}
-        hint={`walls and sparse infill; the solids enclose ${(metrics.volumeMm3 / 1000).toFixed(0)} cm³`}
-      />
-      <Row label="Cluster" value={`${round(clusterRadius * 2)} mm across`} hint={`on a ${round(scene.wall.width)} × ${round(scene.wall.height)} mm board`} />
-      {metrics.silhouetteFill < 1 && (
-        <Row label="Silhouette filled" value={pct(metrics.silhouetteFill)} />
+    <div className={`readout${busy ? ' readout--stale' : ''}`}>
+      {m.pieces > 0 && (
+        <>
+          <p className="readout__headline">
+            Shadow matches the picture: <strong>{pct(m.iouBeyondCluster)}</strong>
+          </p>
+          <dl className="readout__list">
+            <dt>Outline accuracy</dt>
+            <dd>
+              {m.outlineErrorMeanMm.toFixed(1)} mm typical, {m.outlineErrorP95Mm.toFixed(1)} mm worst
+            </dd>
+            <dt>Lit gaps in the picture</dt>
+            <dd>
+              {m.litBeyondClusterMm2.toFixed(0)} mm² ({m.litBeyondClusterPct.toFixed(1)} %)
+            </dd>
+            {detached.length > 0 && (
+              <>
+                <dt>Detached parts in shadow</dt>
+                <dd>{pct(detachedArea > 0 ? detachedDark / detachedArea : 1)}</dd>
+              </>
+            )}
+            <dt>Pieces</dt>
+            <dd>{m.pieces}</dd>
+            <dt>Tallest piece</dt>
+            <dd>{m.tallestMm.toFixed(0)} mm</dd>
+            <dt>Filament</dt>
+            <dd>
+              ≈ {m.filamentGrams.toFixed(0)} g ({metres.toFixed(1)} m)
+            </dd>
+            {extent && (
+              <>
+                <dt>Blocks cover</dt>
+                <dd>
+                  {extent.w.toFixed(0)} × {extent.h.toFixed(0)} mm of the {assembly.scene.board.width.toFixed(0)} ×{' '}
+                  {assembly.scene.board.height.toFixed(0)} mm board
+                </dd>
+              </>
+            )}
+          </dl>
+        </>
       )}
-      {droppedSectors > 0 && (
-        <p className="readout__warn">
-          {droppedSectors} sector{droppedSectors === 1 ? '' : 's'} dropped — the target is
-          finer there than the printer can manage.
-        </p>
+      {warn.length > 0 && (
+        <ul className="readout__warnings">
+          {warn.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
       )}
-      <p className="readout__meta">solved in {Math.round(elapsedMs)} ms</p>
+      {assembly.report.notes.length > 0 && (
+        <details className="readout__notes">
+          <summary>Solver notes{elapsedMs !== null ? ` · ${(elapsedMs / 1000).toFixed(1)} s` : ''}</summary>
+          <ul>
+            {assembly.report.notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
-}
-
-interface RowProps {
-  readonly label: string;
-  readonly value: string;
-  readonly hint?: string;
-  readonly tone?: 'good' | 'fair' | 'poor';
-}
-
-function Row({ label, value, hint, tone }: RowProps): JSX.Element {
-  return (
-    <div className="readout__row">
-      <span className="readout__label">{label}</span>
-      <span className={`readout__value${tone ? ` readout__value--${tone}` : ''}`}>{value}</span>
-      {hint && <span className="readout__hint">{hint}</span>}
-    </div>
-  );
-}
-
-function pct(value: number): string {
-  return `${(value * 100).toFixed(0)}%`;
-}
-
-function round(value: number): string {
-  return String(Math.round(value));
 }

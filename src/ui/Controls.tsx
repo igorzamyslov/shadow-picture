@@ -1,258 +1,299 @@
 /**
- * The control panel.
- *
- * Five things by default. An earlier version grew a slider for every internal
- * parameter — voxel size, precision, cone angle, max error, tile thickness —
- * and the user could not tell which of them mattered. These are the ones that
- * change the physics or the look; the rest are behind Advanced, where they can
- * be found but do not have to be reasoned about.
- *
- * Sliders commit on release. Every one triggers a re-solve, and re-solving on
- * each pixel of a drag is wasted work.
+ * The side panel. Deliberately minimal: pictures, two sliders, shuffle and
+ * download. Everything physical (board, lamp, glass) is behind Advanced,
+ * because the defaults match the photographed pieces and most people should
+ * never need to touch them.
  */
 
-import { type JSX, useEffect, useState } from 'react';
+import { type JSX, useState } from 'react';
+import { Slider, NumberField } from './Fields';
+import { ImageDrop } from './ImageDrop';
+import { type Settings, lampHeightFromGnomon } from './settings';
 
-export interface Settings {
-  readonly threshold: number;
-  readonly wallSizeMm: number;
-  readonly bulbDiameterMm: number;
-  readonly detail: number;
-  readonly abstraction: number;
-  // Advanced.
-  readonly gapMm: number;
-  readonly blurBudgetMm: number;
-  readonly bulbHeightMm: number;
-  readonly autoBulbHeight: boolean;
-  readonly seed: number;
-  readonly accuratePreview: boolean;
+export interface PictureInfo {
+  readonly name: string;
+  /** Thumbnail of the mask the solver actually sees (threshold applied). */
+  readonly url: string;
 }
 
 export interface ControlsProps {
   readonly settings: Settings;
-  readonly onChange: (next: Settings) => void;
-  readonly effectiveBulbHeightMm: number;
+  readonly onChange: (patch: Partial<Settings>) => void;
+  readonly picture: PictureInfo | null;
+  readonly silhouette: PictureInfo | null;
+  readonly onPicture: (file: File) => void;
+  readonly onSilhouette: (file: File) => void;
+  readonly onClearSilhouette: () => void;
+  readonly onExample: (withSilhouette: boolean) => void;
   readonly onShuffle: () => void;
+  readonly onDownload: () => void;
+  readonly canDownload: boolean;
+  readonly downloading: boolean;
 }
 
-export function Controls({
-  settings,
-  onChange,
-  effectiveBulbHeightMm,
-  onShuffle,
-}: ControlsProps): JSX.Element {
-  const [advanced, setAdvanced] = useState(false);
-  const set = <K extends keyof Settings>(key: K, value: Settings[K]): void => {
-    onChange({ ...settings, [key]: value });
-  };
-
+export function Controls(props: ControlsProps): JSX.Element {
+  const { settings, onChange, picture, silhouette } = props;
+  const mosaic = silhouette !== null;
   return (
     <div className="controls">
-      <Slider
-        label="Black threshold"
-        value={settings.threshold}
-        min={1}
-        max={254}
-        step={1}
-        onCommit={(v): void => { set('threshold', v); }}
+      <ImageDrop
+        label="Picture"
+        hint="Drop the shadow picture here (dark shape on light), or click"
+        previewUrl={picture?.url ?? null}
+        onFile={props.onPicture}
       />
-      <Slider
-        label="Wall size"
-        unit="mm"
-        value={settings.wallSizeMm}
-        min={120}
-        max={900}
-        step={10}
-        onCommit={(v): void => { set('wallSizeMm', v); }}
+      <div className="examples">
+        <span>Try:</span>
+        <button
+          type="button"
+          className="link-btn"
+          onClick={(): void => {
+            props.onExample(false);
+          }}
+        >
+          head
+        </button>
+        <button
+          type="button"
+          className="link-btn"
+          onClick={(): void => {
+            props.onExample(true);
+          }}
+        >
+          head + heart
+        </button>
+      </div>
+      <ImageDrop
+        label="Silhouette (optional)"
+        hint="Drop a second picture for the blocks themselves to form"
+        previewUrl={silhouette?.url ?? null}
+        onFile={props.onSilhouette}
+        onClear={props.onClearSilhouette}
       />
-      <Slider
-        label="Bulb diameter"
-        unit="mm"
-        value={settings.bulbDiameterMm}
-        min={3}
-        max={80}
-        step={1}
-        onCommit={(v): void => { set('bulbDiameterMm', v); }}
-      />
-      <p className="controls__note">
-        The bulb is the binding constraint: blur is <code>2·R·(m−1)</code>, so a bigger one
-        forces shorter pieces with wider bases.
-      </p>
 
       <Slider
         label="Pieces"
-        low="few"
-        high="many"
-        value={settings.detail}
+        value={settings.pieces}
         min={0}
         max={1}
         step={0.05}
-        onCommit={(v): void => { set('detail', v); }}
+        ends={['few', 'many']}
+        onCommit={(pieces): void => {
+          onChange({ pieces });
+        }}
       />
-      <Slider
-        label="Look"
-        low="faithful"
-        high="abstract"
-        value={settings.abstraction}
-        min={0}
-        max={1}
-        step={0.05}
-        onCommit={(v): void => { set('abstraction', v); }}
-      />
-      <p className="controls__note">
-        Faithful lays the picture out almost flat on the board — sharp, cheap, and it gives
-        itself away. Abstract lifts it into tall pieces near the bulb that tell you nothing.
-      </p>
+      {!mosaic && (
+        <Slider
+          label="Cluster size"
+          value={settings.clusterSize}
+          min={0.35}
+          max={0.8}
+          step={0.01}
+          ends={['compact', 'spread']}
+          onCommit={(clusterSize): void => {
+            onChange({ clusterSize });
+          }}
+        />
+      )}
 
-      <div className="controls__row">
-        <button type="button" className="secondary" onClick={onShuffle}>
-          Shuffle layout
+      <div className="actions">
+        <button type="button" className="btn" onClick={props.onShuffle}>
+          Shuffle
+        </button>
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={!props.canDownload || props.downloading}
+          onClick={props.onDownload}
+        >
+          {props.downloading ? 'Preparing…' : 'Download build kit'}
         </button>
       </div>
 
-      <button
-        type="button"
-        className="controls__disclosure"
-        aria-expanded={advanced}
-        onClick={(): void => { setAdvanced(!advanced); }}
-      >
-        {advanced ? '▾' : '▸'} Advanced
-      </button>
-      {advanced && (
-        <div className="controls__advanced">
-          <Slider
-            label="Gap between pieces"
-            unit="mm"
-            value={settings.gapMm}
-            min={0}
-            max={8}
-            step={0.5}
-            onCommit={(v): void => { set('gapMm', v); }}
-          />
-          <Slider
-            label="Blur budget"
-            unit="mm"
-            value={settings.blurBudgetMm}
-            min={2}
-            max={120}
-            step={1}
-            onCommit={(v): void => { set('blurBudgetMm', v); }}
-          />
-          <label className="controls__check">
-            <input
-              type="checkbox"
-              checked={settings.autoBulbHeight}
-              onChange={(e): void => {
-                const next = { ...settings, autoBulbHeight: e.target.checked };
-                // Going manual starts from whatever auto just chose, so the
-                // slider does not jump the moment it is unlocked.
-                onChange(
-                  e.target.checked
-                    ? next
-                    : { ...next, bulbHeightMm: Math.round(effectiveBulbHeightMm) },
-                );
-              }}
-            />
-            <span>Auto bulb height</span>
-            <span className="controls__value">{Math.round(effectiveBulbHeightMm)} mm</span>
-          </label>
-          {!settings.autoBulbHeight && (
-            <Slider
-              label="Bulb height"
-              unit="mm"
-              value={settings.bulbHeightMm}
-              min={Math.ceil(settings.bulbDiameterMm / 2) + 15}
-              max={400}
-              step={1}
-              onCommit={(v): void => { set('bulbHeightMm', v); }}
-            />
-          )}
-          <label className="controls__check">
-            <input
-              type="checkbox"
-              checked={settings.accuratePreview}
-              onChange={(e): void => { set('accuratePreview', e.target.checked); }}
-            />
-            <span>Accurate shadow (slower)</span>
-          </label>
-        </div>
-      )}
+      <details className="advanced">
+        <summary>Advanced</summary>
+        <Advanced settings={settings} onChange={onChange} mosaic={mosaic} />
+      </details>
     </div>
   );
 }
 
-interface SliderProps {
-  readonly label: string;
-  readonly unit?: string;
-  /** End labels for a 0–1 dial, shown instead of a number box. */
-  readonly low?: string;
-  readonly high?: string;
-  readonly value: number;
-  readonly min: number;
-  readonly max: number;
-  readonly step: number;
-  readonly onCommit: (value: number) => void;
-}
-
-/**
- * A slider that tracks locally while dragging and commits on release. The
- * number box accepts values outside the slider's range, since the range is a
- * comfortable default rather than a hard limit.
- */
-function Slider({ label, unit, low, high, value, min, max, step, onCommit }: SliderProps): JSX.Element {
-  const [dragging, setDragging] = useState<number | null>(null);
-  const [text, setText] = useState(String(value));
-
-  useEffect(() => {
-    setText(String(value));
-  }, [value]);
-
-  const shown = dragging ?? value;
-  const isDial = low !== undefined && high !== undefined;
+function Advanced({
+  settings,
+  onChange,
+  mosaic,
+}: {
+  readonly settings: Settings;
+  readonly onChange: (patch: Partial<Settings>) => void;
+  readonly mosaic: boolean;
+}): JSX.Element {
+  const [tip, setTip] = useState('');
+  const calibrated = lampHeightFromGnomon(Number(tip));
   return (
-    <div className="slider">
-      <div className="slider__head">
-        <span>{label}</span>
-        {isDial ? (
-          <span className="slider__ends">
-            {low} – {high}
-          </span>
-        ) : (
-          <span className="slider__entry">
-            <input
-              type="number"
-              value={text}
-              step={step}
-              onChange={(e): void => { setText(e.target.value); }}
-              onBlur={(): void => {
-                const parsed = Number(text);
-                if (Number.isFinite(parsed)) onCommit(parsed);
-                else setText(String(value));
-              }}
-              onKeyDown={(e): void => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-              }}
-            />
-            {unit !== undefined && <span className="slider__unit">{unit}</span>}
-          </span>
-        )}
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={Math.min(max, Math.max(min, shown))}
-        onChange={(e): void => { setDragging(Number(e.target.value)); }}
-        onPointerUp={(): void => {
-          if (dragging !== null) onCommit(dragging);
-          setDragging(null);
-        }}
-        onKeyUp={(): void => {
-          if (dragging !== null) onCommit(dragging);
-          setDragging(null);
+    <div className="advanced__body">
+      <NumberField
+        label="Board, long side"
+        unit="mm"
+        value={settings.boardLongMm}
+        min={150}
+        max={1200}
+        step={10}
+        onCommit={(boardLongMm): void => {
+          onChange({ boardLongMm });
         }}
       />
+      <Slider
+        label={`Black threshold (${String(settings.threshold)})`}
+        value={settings.threshold}
+        min={10}
+        max={245}
+        step={1}
+        ends={['less dark', 'more dark']}
+        onCommit={(threshold): void => {
+          onChange({ threshold });
+        }}
+      />
+
+      <h4>Lamp</h4>
+      <NumberField
+        label="Height of the light"
+        unit="mm"
+        value={settings.lampHeightMm}
+        min={12}
+        max={200}
+        step={0.5}
+        onCommit={(lampHeightMm): void => {
+          onChange({ lampHeightMm });
+        }}
+      />
+      <NumberField
+        label="Filament width"
+        unit="mm"
+        value={settings.emitterLateralMm}
+        min={0}
+        max={40}
+        step={0.5}
+        onCommit={(emitterLateralMm): void => {
+          onChange({ emitterLateralMm });
+        }}
+      />
+      <NumberField
+        label="Filament height"
+        unit="mm"
+        value={settings.emitterAxialMm}
+        min={0}
+        max={40}
+        step={0.5}
+        onCommit={(emitterAxialMm): void => {
+          onChange({ emitterAxialMm });
+        }}
+      />
+      <NumberField
+        label="Glass diameter"
+        unit="mm"
+        value={settings.glassDiameterMm}
+        min={10}
+        max={150}
+        step={1}
+        onCommit={(glassDiameterMm): void => {
+          onChange({ glassDiameterMm });
+        }}
+      />
+      <label className="field field--row">
+        <span className="field__label">Lamp position</span>
+        <select
+          value={settings.autoLamp ? 'auto' : 'manual'}
+          onChange={(e): void => {
+            onChange({ autoLamp: e.target.value === 'auto' });
+          }}
+        >
+          <option value="auto">automatic</option>
+          <option value="manual">manual</option>
+        </select>
+      </label>
+      {!settings.autoLamp && (
+        <>
+          <p className="hint">Click the board in the view to place the lamp, or type it (board centre is 0, 0).</p>
+          <NumberField
+            label="Lamp x"
+            unit="mm"
+            value={settings.lampX}
+            step={1}
+            onCommit={(lampX): void => {
+              onChange({ lampX });
+            }}
+          />
+          <NumberField
+            label="Lamp y"
+            unit="mm"
+            value={settings.lampY}
+            step={1}
+            onCommit={(lampY): void => {
+              onChange({ lampY });
+            }}
+          />
+        </>
+      )}
+
+      <h4>Calibrate with the gnomon</h4>
+      <p className="hint">
+        Print <code>gnomon.stl</code>, stand it 40 mm from the lamp axis, light the lamp and measure from the axis to
+        the tip of its shadow.
+      </p>
+      <div className="gnomon">
+        <label className="field field--row">
+          <span className="field__label">Shadow tip at</span>
+          <span className="field__num">
+            <input
+              type="number"
+              value={tip}
+              min={41}
+              step={0.5}
+              onChange={(e): void => {
+                setTip(e.target.value);
+              }}
+            />
+            <span className="field__unit">mm</span>
+          </span>
+        </label>
+        <button
+          type="button"
+          className="btn"
+          disabled={calibrated === null || calibrated > 200}
+          onClick={(): void => {
+            if (calibrated !== null) onChange({ lampHeightMm: Math.round(calibrated * 10) / 10 });
+          }}
+        >
+          {calibrated !== null && calibrated <= 200 ? `Set height ${calibrated.toFixed(1)} mm` : 'Set height'}
+        </button>
+      </div>
+
+      <h4>Pieces</h4>
+      <NumberField
+        label="Gap between pieces"
+        unit="mm"
+        value={settings.gapMm}
+        min={0.5}
+        max={5}
+        step={0.1}
+        onCommit={(gapMm): void => {
+          onChange({ gapMm });
+        }}
+      />
+      {mosaic && (
+        <label className="field field--row">
+          <span className="field__label">Tile style</span>
+          <select
+            value={settings.tileStyle}
+            onChange={(e): void => {
+              onChange({ tileStyle: e.target.value === 'masonry' ? 'masonry' : 'shards' });
+            }}
+          >
+            <option value="shards">shards</option>
+            <option value="masonry">masonry</option>
+          </select>
+        </label>
+      )}
     </div>
   );
 }

@@ -381,7 +381,13 @@ class ScatterSolver {
       const t = theta + gaussian(this.rng) * 1.5 * this.dth;
       const r1 = this.run(this.binOf(t), 0);
       if (!r1) continue;
-      const rc = this.rho * r1.b * (depth ?? uniform(this.rng, 0.85, 1.15));
+      let rc = this.rho * r1.b * (depth ?? uniform(this.rng, 0.85, 1.15));
+      // A picture small round the lamp (amendment 6) would put ρ·b inside the
+      // socket: clamp the chip clear of it but short of the outline, as the
+      // prototype did. Only then is the extra number drawn, so pictures that
+      // pass the gate solve exactly as before.
+      const floor = SOCKET_KEEP_OUT_MM + 12;
+      if (rc < floor) rc = Math.min(floor + uniform(this.rng, 0, 6), r1.b - 6);
       const centre = { x: this.cx + rc * Math.cos(t), y: this.cy + rc * Math.sin(t) };
       // Amendment 5: orientation uniform — tangential chips read as a ring of plates.
       const ring = stick

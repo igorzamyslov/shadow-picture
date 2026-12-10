@@ -1,46 +1,37 @@
 /**
  * Solving off the main thread.
  *
- * A solve is a few hundred milliseconds of dense array work. Running it in a
- * `useMemo` — as the previous implementation did — froze the whole page on
- * every slider tick. Here each request carries a sequence number so stale
- * results from superseded requests can be dropped rather than flickering into
- * the view.
+ * A solve is a few hundred milliseconds of dense array work; on the main
+ * thread it froze the page on every slider release. Each request carries a
+ * sequence number so the UI can drop a reply that was superseded in flight.
+ *
+ * Besides the assembly the worker renders the lit board at ~1 mm/px: the
+ * solver scores its own shadow but does not hand the field back, and the
+ * view needs it as a texture.
  */
 
-import { type Mask } from '../core/raster';
-import { gridForWall } from '../core/raster';
-import { renderSampledShadow, renderSoftShadow, shadowToRgba } from '../core/shadow';
+import { rasterizeAssembly } from '../core/heightfield';
+import { type RasterImage } from '../core/raster';
+import { DEFAULT_SHADOW_SAMPLES, renderShadow } from '../core/simulate';
 import { type SolveOptions, solve } from '../core/solve';
-import { type Assembly, type SceneConfig } from '../core/types';
+import { type Assembly } from '../core/types';
+import { litBoardRgba } from './litBoard';
+
+/** Preview pitch: fine enough that the penumbra (several mm) is resolved. */
+const PREVIEW_MM_PER_PX = 1;
 
 export interface SolveRequest {
   readonly kind: 'solve';
   readonly id: number;
-  readonly scene: SceneConfig;
-  readonly target: Mask;
-  readonly silhouette: Mask | null;
-  readonly gridLongSide: number;
-  readonly previewLongSide: number;
-  readonly detail: number;
-  readonly abstraction: number;
-  readonly gapMm: number;
-  readonly blurBudgetMm: number;
-  readonly seed: number;
-  /**
-   * Render the final preview with the sampled ground-truth path rather than the
-   * fast one. Slower, and only worth it once the user stops moving sliders.
-   */
-  readonly accuratePreview: boolean;
+  readonly options: SolveOptions;
 }
 
 export interface SolveResponse {
   readonly kind: 'solved';
   readonly id: number;
   readonly assembly: Assembly;
-  readonly droppedSectors: number;
-  /** RGBA of the soft-shadow render, ready for `putImageData`. */
-  readonly preview: { width: number; height: number; data: Uint8ClampedArray };
+  /** The board under the lamp, top row first, ready for a texture. */
+  readonly litBoard: RasterImage;
   readonly elapsedMs: number;
 }
 
@@ -52,37 +43,17 @@ export interface SolveError {
 
 export type WorkerMessage = SolveResponse | SolveError;
 
-function handle(request: SolveRequest): WorkerMessage {
+function handle(request: SolveRequest): SolveResponse {
   const started = performance.now();
-  const grid = gridForWall(request.scene.wall, request.gridLongSide);
-  const options: SolveOptions = {
-    scene: request.scene,
-    grid,
-    target: request.target,
-    ...(request.silhouette ? { silhouette: request.silhouette } : {}),
-    detail: request.detail,
-    abstraction: request.abstraction,
-    gapMm: request.gapMm,
-    blurBudgetMm: request.blurBudgetMm,
-    seed: request.seed,
-  };
-  const result = solve(options);
-
-  const previewGrid = gridForWall(request.scene.wall, request.previewLongSide);
-  const shadow = request.accuratePreview
-    ? renderSampledShadow(previewGrid, request.scene, result.assembly.pieces, 64)
-    : renderSoftShadow(previewGrid, request.scene, result.assembly.pieces);
-
+  const assembly = solve(request.options);
+  // `assembly.scene` — not the request's — carries the lamp the solver chose.
+  const hf = rasterizeAssembly(assembly.scene, assembly.profile, assembly.pieces, PREVIEW_MM_PER_PX);
+  const field = renderShadow(assembly.scene, hf, hf.grid, { samples: DEFAULT_SHADOW_SAMPLES });
   return {
     kind: 'solved',
     id: request.id,
-    assembly: result.assembly,
-    droppedSectors: result.droppedSectors,
-    preview: {
-      width: previewGrid.width,
-      height: previewGrid.height,
-      data: shadowToRgba(shadow),
-    },
+    assembly,
+    litBoard: litBoardRgba(assembly.scene, field),
     elapsedMs: performance.now() - started,
   };
 }
@@ -90,7 +61,8 @@ function handle(request: SolveRequest): WorkerMessage {
 self.onmessage = (event: MessageEvent<SolveRequest>): void => {
   const request = event.data;
   try {
-    self.postMessage(handle(request));
+    const response = handle(request);
+    self.postMessage(response, { transfer: [response.litBoard.data.buffer] });
   } catch (error) {
     self.postMessage({
       kind: 'error',

@@ -360,11 +360,18 @@ function orientation(a: Vec2, b: Vec2, c: Vec2): number {
 
 /** Proper segment intersection. Collinear touching does not count. */
 export function segmentsIntersect(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2): boolean {
-  const d1 = orientation(b1, b2, a1);
-  const d2 = orientation(b1, b2, a2);
-  const d3 = orientation(a1, a2, b1);
-  const d4 = orientation(a1, a2, b2);
-  return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+  // Orientations within rounding of zero are collinear; without the tolerance
+  // two collinear edges (two mosaic tiles inset from the same cut) flip signs
+  // on float noise and read as crossing.
+  const la = Math.hypot(a2.x - a1.x, a2.y - a1.y);
+  const lb = Math.hypot(b2.x - b1.x, b2.y - b1.y);
+  const eps = 1e-9 * Math.max(la, lb) * Math.max(la, lb, 1);
+  const sgn = (v: number): number => (v > eps ? 1 : v < -eps ? -1 : 0);
+  const d1 = sgn(orientation(b1, b2, a1));
+  const d2 = sgn(orientation(b1, b2, a2));
+  const d3 = sgn(orientation(a1, a2, b1));
+  const d4 = sgn(orientation(a1, a2, b2));
+  return d1 * d2 < 0 && d3 * d4 < 0;
 }
 
 /**
@@ -570,4 +577,155 @@ export function clipRayConvex(
     if (t0 > t1) return null;
   }
   return Number.isFinite(t1) ? { t0, t1 } : null;
+}
+
+/**
+ * Keep the part of a ring on the side of the line through `point` where
+ * `(p − point)·normal ≥ 0` — one Sutherland–Hodgman pass.
+ *
+ * Exact for convex subjects. A non-convex subject that the line would cut into
+ * several pieces comes back as one ring joined by zero-width bridges, so
+ * callers clip only subjects that lie (almost) wholly on the kept side.
+ */
+export function clipHalfPlane(ring: Ring, point: Vec2, normal: Vec2): Ring {
+  const n = ring.length;
+  if (n === 0) return ring;
+  const side = (p: Vec2): number => (p.x - point.x) * normal.x + (p.y - point.y) * normal.y;
+  const out: Vec2[] = [];
+  let prev = ring[n - 1];
+  if (!prev) return [];
+  let sp = side(prev);
+  for (let i = 0; i < n; i++) {
+    const cur = ring[i];
+    if (!cur) continue;
+    const sc = side(cur);
+    if (sc >= 0) {
+      if (sp < 0) {
+        const t = sp / (sp - sc);
+        out.push({ x: prev.x + t * (cur.x - prev.x), y: prev.y + t * (cur.y - prev.y) });
+      }
+      out.push(cur);
+    } else if (sp >= 0) {
+      const t = sp / (sp - sc);
+      out.push({ x: prev.x + t * (cur.x - prev.x), y: prev.y + t * (cur.y - prev.y) });
+    }
+    prev = cur;
+    sp = sc;
+  }
+  return out;
+}
+
+/** Inward unit normal of edge `a → b` of a counter-clockwise ring. */
+function inwardNormal(a: Vec2, b: Vec2): Vec2 | null {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < 1e-12) return null;
+  return { x: -(b.y - a.y) / len, y: (b.x - a.x) / len };
+}
+
+/**
+ * Clip `subject` to the convex CCW ring `clip` shrunk by `inset` (each edge
+ * moved inward by that much). With `inset = 0` this is plain Sutherland–Hodgman.
+ */
+export function clipToConvex(subject: Ring, clip: Ring, inset = 0): Ring {
+  let out = subject;
+  const n = clip.length;
+  for (let i = 0; i < n && out.length > 0; i++) {
+    const a = clip[i];
+    const b = clip[(i + 1) % n];
+    if (!a || !b) continue;
+    const nrm = inwardNormal(a, b);
+    if (!nrm) continue;
+    out = clipHalfPlane(out, { x: a.x + nrm.x * inset, y: a.y + nrm.y * inset }, nrm);
+  }
+  return out;
+}
+
+/** A convex CCW ring shrunk by `d` on every edge; empty if it vanishes. */
+export function insetConvex(ring: Ring, d: number): Ring {
+  const out = clipToConvex(ring, ring, d);
+  return out.length >= 3 && area(out) > 1e-9 ? out : [];
+}
+
+/** Signed distance to the ring's boundary: positive inside, negative outside. */
+export function signedDistance(ring: Ring, p: Vec2): number {
+  let d = Number.POSITIVE_INFINITY;
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % n];
+    if (!a || !b) continue;
+    d = Math.min(d, distanceToSegment(p, a, b));
+  }
+  return pointInRing(ring, p) ? d : -d;
+}
+
+/**
+ * Largest inscribed-circle radius of any simple ring, convex or not.
+ *
+ * The depth function of a non-convex polygon has several local maxima, so a
+ * lattice picks the best basin and a pattern search climbs it. It can only
+ * under-estimate, which is the safe side for a "thick enough to print" test.
+ */
+export function inradius(ring: Ring): number {
+  if (ring.length < 3) return 0;
+  const bb = bounds(ring);
+  const steps = 14;
+  let best = centroid(ring);
+  let bestD = signedDistance(ring, best);
+  for (let i = 0; i <= steps; i++) {
+    for (let j = 0; j <= steps; j++) {
+      const p = {
+        x: bb.minX + ((bb.maxX - bb.minX) * (i + 0.5)) / (steps + 1),
+        y: bb.minY + ((bb.maxY - bb.minY) * (j + 0.5)) / (steps + 1),
+      };
+      const d = signedDistance(ring, p);
+      if (d > bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+  }
+  let step = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) / (steps + 1);
+  while (step > 1e-3) {
+    let moved = false;
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ] as const) {
+      const p = { x: best.x + dx * step, y: best.y + dy * step };
+      const d = signedDistance(ring, p);
+      if (d > bestD) {
+        bestD = d;
+        best = p;
+        moved = true;
+      }
+    }
+    if (!moved) step /= 2;
+  }
+  return Math.max(0, bestD);
+}
+
+/** True when no two non-adjacent edges of the ring cross. O(n²). */
+export function isSimple(ring: Ring): boolean {
+  const n = ring.length;
+  if (n < 3) return false;
+  for (let i = 0; i < n; i++) {
+    const a1 = ring[i];
+    const a2 = ring[(i + 1) % n];
+    if (!a1 || !a2) return false;
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const b1 = ring[j];
+      const b2 = ring[(j + 1) % n];
+      if (!b1 || !b2) return false;
+      if (segmentsIntersect(a1, a2, b1, b2)) return false;
+    }
+  }
+  return true;
 }

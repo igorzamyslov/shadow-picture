@@ -1,17 +1,26 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { pieceHeight, pieceMaxHeight, pieceTopHeight } from './cone';
+import { fixtureMask } from './fixtures';
 import {
   MeshBuilder,
-  cylinder,
-  extrudeRing,
-  insetRing,
+  PREVIEW_PITCH_MM,
+  heightfieldPrism,
   meshBounds,
+  meshOpenEdges,
+  meshVolume,
   mergeMeshes,
+  pieceMesh,
+  pieceMeshForPrint,
+  prismMesh,
   translateMesh,
   triangleCount,
   triangulate,
 } from './mesh';
-import { area, pointInRing, signedArea } from './polygon';
-import { type Ring, type Vec2 } from './types';
+import { area, centroid } from './polygon';
+import { gridAtResolution } from './raster';
+import { defaultScene } from './scene';
+import { defaultSolveOptions, solve } from './solve';
+import { type Assembly, type Piece, type PolarProfile, type Ring, type Scene, type Vec2 } from './types';
 
 const square: Ring = [
   { x: -10, y: -10 },
@@ -20,71 +29,65 @@ const square: Ring = [
   { x: -10, y: 10 },
 ];
 
-function circle(radius: number, segments: number): Ring {
+function circle(radius: number, segments: number, cx = 0, cy = 0): Ring {
   const out: Vec2[] = [];
   for (let i = 0; i < segments; i++) {
     const t = (2 * Math.PI * i) / segments;
-    out.push({ x: radius * Math.cos(t), y: radius * Math.sin(t) });
+    out.push({ x: cx + radius * Math.cos(t), y: cy + radius * Math.sin(t) });
   }
   return out;
 }
 
-/**
- * A closed surface has every edge shared by exactly two triangles. Counting
- * undirected edges catches holes, duplicated faces and missing caps — the
- * failures that make a mesh unsliceable.
- */
-function openEdgeCount(mesh: { positions: Float32Array }): number {
-  const key = (a: number, b: number): string => {
-    const q = (i: number): string => {
-      const round = (v: number): number => Math.round((mesh.positions[i + v] ?? 0) * 1e4) / 1e4;
-      return `${String(round(0))},${String(round(1))},${String(round(2))}`;
-    };
-    const ka = q(a);
-    const kb = q(b);
-    return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-  };
-  const counts = new Map<string, number>();
-  for (let t = 0; t < mesh.positions.length; t += 9) {
-    for (const [i, j] of [[0, 3], [3, 6], [6, 0]] as const) {
-      const k = key(t + i, t + j);
-      counts.set(k, (counts.get(k) ?? 0) + 1);
-    }
+/** An L whose re-entrant corner sits exactly on a 1 mm grid line. */
+const lShape: Ring = [
+  { x: 40, y: 10 },
+  { x: 70, y: 10 },
+  { x: 70, y: 20 },
+  { x: 52, y: 20 },
+  { x: 52, y: 42 },
+  { x: 40, y: 42 },
+];
+
+/** A comb: several local maxima and minima in y, horizontal edges, slanted teeth. */
+const comb: Ring = [
+  { x: 0, y: 0 },
+  { x: 30, y: 0 },
+  { x: 30, y: 12.3 },
+  { x: 26, y: 18 },
+  { x: 22, y: 6 },
+  { x: 17, y: 15.55 },
+  { x: 12, y: 6 },
+  { x: 7, y: 21 },
+  { x: 3.3, y: 6 },
+  { x: 0, y: 6 },
+];
+
+/** Every top triangle centroid: how far the facet sits from the analytic top. */
+function topDeviations(mesh: { positions: Float32Array }, h: (x: number, y: number) => number): number[] {
+  const out: number[] = [];
+  const p = mesh.positions;
+  for (let t = 0; t < p.length; t += 9) {
+    const v = Array.from(p.subarray(t, t + 9));
+    const [ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, cx = 0, cy = 0, cz = 0] = v;
+    // Only top facets: no base vertex, and facing up (walls are vertical).
+    if (az === 0 || bz === 0 || cz === 0) continue;
+    if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) <= 1e-9) continue;
+    out.push(Math.abs((az + bz + cz) / 3 - h((ax + bx + cx) / 3, (ay + by + cy) / 3)));
   }
-  let open = 0;
-  for (const count of counts.values()) if (count !== 2) open++;
-  return open;
+  return out;
 }
 
-/** Signed volume via the divergence theorem. Positive when normals face out. */
-function signedVolume(mesh: { positions: Float32Array }): number {
-  let total = 0;
-  for (let t = 0; t < mesh.positions.length; t += 9) {
-    const p = (o: number): [number, number, number] => [
-      mesh.positions[t + o] ?? 0,
-      mesh.positions[t + o + 1] ?? 0,
-      mesh.positions[t + o + 2] ?? 0,
-    ];
-    const [ax, ay, az] = p(0);
-    const [bx, by, bz] = p(3);
-    const [cx, cy, cz] = p(6);
-    total +=
-      (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
-  }
-  return total;
-}
-
-describe('the closed-surface check itself', () => {
-  it('reports open edges when a face is missing, so the checks below can fail', () => {
-    const solid = extrudeRing(square, 0, 3);
-    expect(openEdgeCount(solid)).toBe(0);
+describe('the closed-surface checks themselves', () => {
+  it('report open edges when a face is missing, so the checks below can fail', () => {
+    const solid = prismMesh(square, 3);
+    expect(meshOpenEdges(solid)).toBe(0);
     // Drop one triangle: its three edges lose a partner.
     const holed = { positions: solid.positions.slice(0, solid.positions.length - 9) };
-    expect(openEdgeCount(holed)).toBe(3);
+    expect(meshOpenEdges(holed)).toBe(3);
   });
 
-  it('reports negative volume when the winding is inverted', () => {
-    const solid = extrudeRing(square, 0, 3);
+  it('report negative volume when the winding is inverted', () => {
+    const solid = prismMesh(square, 3);
     const flipped = new Float32Array(solid.positions);
     for (let t = 0; t < flipped.length; t += 9) {
       for (let c = 0; c < 3; c++) {
@@ -93,7 +96,8 @@ describe('the closed-surface check itself', () => {
         flipped[t + 6 + c] = b;
       }
     }
-    expect(signedVolume({ positions: flipped })).toBeCloseTo(-signedVolume(solid), 4);
+    expect(meshVolume(solid)).toBeCloseTo(1200, 3);
+    expect(meshVolume({ positions: flipped })).toBeCloseTo(-1200, 3);
   });
 });
 
@@ -106,17 +110,6 @@ describe('MeshBuilder', () => {
     expect(mesh.normals[2]).toBeCloseTo(1, 9);
   });
 
-  it('splits a quad into two triangles', () => {
-    const builder = new MeshBuilder();
-    builder.addQuad(
-      { x: 0, y: 0, z: 0 },
-      { x: 1, y: 0, z: 0 },
-      { x: 1, y: 1, z: 0 },
-      { x: 0, y: 1, z: 0 },
-    );
-    expect(triangleCount(builder.build())).toBe(2);
-  });
-
   it('survives a degenerate triangle without emitting NaN', () => {
     const builder = new MeshBuilder();
     builder.addTriangle({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
@@ -125,25 +118,7 @@ describe('MeshBuilder', () => {
 });
 
 describe('triangulate', () => {
-  it('produces n − 2 triangles for a convex ring', () => {
-    expect(triangulate(square).length).toBe(2);
-    expect(triangulate(circle(10, 12)).length).toBe(10);
-  });
-
-  it('covers the polygon area exactly', () => {
-    const ring = circle(20, 24);
-    let total = 0;
-    for (const [ia, ib, ic] of triangulate(ring)) {
-      const a = ring[ia];
-      const b = ring[ib];
-      const c = ring[ic];
-      if (!a || !b || !c) continue;
-      total += Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2;
-    }
-    expect(total).toBeCloseTo(area(ring), 6);
-  });
-
-  it('handles a concave ring', () => {
+  it('covers a convex and a concave ring exactly', () => {
     const arrow: Ring = [
       { x: 0, y: 0 },
       { x: 20, y: 0 },
@@ -151,21 +126,17 @@ describe('triangulate', () => {
       { x: 10, y: 6 },
       { x: 0, y: 20 },
     ];
-    const triangles = triangulate(arrow);
-    expect(triangles.length).toBe(3);
-    let total = 0;
-    for (const [ia, ib, ic] of triangles) {
-      const a = arrow[ia];
-      const b = arrow[ib];
-      const c = arrow[ic];
-      if (!a || !b || !c) continue;
-      total += Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2;
+    for (const ring of [circle(20, 24), arrow]) {
+      let total = 0;
+      for (const [ia, ib, ic] of triangulate(ring)) {
+        const a = ring[ia];
+        const b = ring[ib];
+        const c = ring[ic];
+        if (!a || !b || !c) continue;
+        total += Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2;
+      }
+      expect(total).toBeCloseTo(area(ring), 6);
     }
-    expect(total).toBeCloseTo(area(arrow), 6);
-  });
-
-  it('gives the same result whichever way the ring winds', () => {
-    expect(triangulate([...square].reverse()).length).toBe(triangulate(square).length);
   });
 
   it('returns nothing for a degenerate ring', () => {
@@ -173,152 +144,210 @@ describe('triangulate', () => {
   });
 });
 
-describe('insetRing', () => {
-  it('shrinks a square by exactly the offset on each side', () => {
-    const inset = insetRing(square, 2);
-    expect(inset).not.toBeNull();
-    if (!inset) return;
-    for (const p of inset) {
-      expect(Math.abs(p.x)).toBeCloseTo(8, 6);
-      expect(Math.abs(p.y)).toBeCloseTo(8, 6);
+describe('heightfieldPrism', () => {
+  const slope = (x: number, y: number): number => 5 + 0.2 * x - 0.1 * y;
+
+  it.each([
+    ['square', square],
+    ['circle', circle(13, 37, 3.3, -7.1)],
+    ['L shape', lShape],
+    ['comb', comb],
+  ] as const)('is closed, outward-facing and exact on a linear top: %s', (_, ring) => {
+    for (const pitch of [0.7, 1, 2.5]) {
+      const ramp = (x: number, y: number): number => slope(x, y) + 20;
+      const mesh = heightfieldPrism(ring, ramp, { pitchMm: pitch });
+      expect(meshOpenEdges(mesh)).toBe(0);
+      // A linear top is reproduced exactly by linear facets: volume = area × mean height.
+      const c = centroid(ring);
+      expect(meshVolume(mesh)).toBeCloseTo(area(ring) * ramp(c.x, c.y), 0);
+      const b = meshBounds(mesh);
+      expect(b.min.z).toBe(0);
     }
   });
 
-  it('keeps the winding and lands inside the original', () => {
-    const inset = insetRing(circle(30, 32), 3);
-    expect(inset).not.toBeNull();
-    if (!inset) return;
-    expect(signedArea(inset)).toBeGreaterThan(0);
-    for (const p of inset) expect(pointInRing(circle(30, 32), p)).toBe(true);
-    expect(area(inset)).toBeCloseTo(Math.PI * 27 * 27, -2);
+  it('accepts either winding and a repeated closing vertex', () => {
+    const cw = [...lShape].reverse();
+    const closed = [...lShape, lShape[0] ?? { x: 0, y: 0 }];
+    for (const ring of [cw, closed]) {
+      const mesh = heightfieldPrism(ring, () => 4);
+      expect(meshOpenEdges(mesh)).toBe(0);
+      expect(meshVolume(mesh)).toBeCloseTo(area(lShape) * 4, 2);
+    }
   });
 
-  it('is winding-independent', () => {
-    const a = insetRing(square, 2);
-    const b = insetRing([...square].reverse(), 2);
-    expect(a).not.toBeNull();
-    expect(b).not.toBeNull();
-    if (a && b) expect(area(b)).toBeCloseTo(area(a), 6);
+  it('samples the top on the requested pitch', () => {
+    const fine = triangleCount(heightfieldPrism(square, () => 3, { pitchMm: 1 }));
+    const coarse = triangleCount(heightfieldPrism(square, () => 3, { pitchMm: 4 }));
+    expect(fine).toBeGreaterThan(coarse * 8);
   });
 
-  it('refuses rather than inverting when the offset is too big', () => {
-    expect(insetRing(square, 9)).toBeNull();
-    expect(insetRing(square, 20)).toBeNull();
-  });
-
-  it('refuses on a spike, where the bisector would shoot off to infinity', () => {
-    const spike: Ring = [
-      { x: 0, y: 0 },
-      { x: 40, y: 0.4 },
-      { x: 0, y: 0.8 },
-      { x: -2, y: 0.4 },
-    ];
-    expect(insetRing(spike, 1)).toBeNull();
-  });
-
-  it('is a no-op at zero or negative distance', () => {
-    expect(insetRing(square, 0)).toBeNull();
-    expect(insetRing(square, -1)).toBeNull();
+  it('is empty for a degenerate ring', () => {
+    expect(triangleCount(heightfieldPrism([{ x: 0, y: 0 }, { x: 1, y: 0 }], () => 1))).toBe(0);
   });
 });
 
-describe('extrudeRing', () => {
-  it('produces a closed solid with outward normals', () => {
-    const mesh = extrudeRing(circle(15, 24), 0, 4, { chamferMm: 0.6 });
-    expect(triangleCount(mesh)).toBeGreaterThan(0);
-    expect(openEdgeCount(mesh)).toBe(0);
-    expect(signedVolume(mesh)).toBeGreaterThan(0);
+/**
+ * A synthetic outline with a smooth wobble and one hard cliff in b, so the
+ * cone top is curved and stepped like a real one.
+ */
+function syntheticProfile(): PolarProfile {
+  const bins = 720;
+  const runs = Array.from({ length: bins }, (_, i) => {
+    const t = ((i + 0.5) * 2 * Math.PI) / bins;
+    const b = 110 + 12 * Math.sin(3 * t) + (i >= 40 && i < 80 ? 25 : 0);
+    return [{ a: 0, b }];
+  });
+  return { bins, center: { x: 0, y: 0 }, runs };
+}
+
+const scene: Scene = defaultScene(1, 300);
+const profile = syntheticProfile();
+
+function chip(cx: number, cy: number, rot: number, w: number, h: number, id: number, plane: Piece['plane'] = null): Piece {
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  const corners: [number, number][] = [
+    [-w / 2, -h / 2],
+    [w / 2, -h / 2],
+    [w / 2 - 2, h / 2],
+    [-w / 2 + 1, h / 2],
+    [-w / 2 - 1.5, 0],
+  ];
+  return {
+    id,
+    footprint: corners.map(([x, y]) => ({ x: cx + c * x - s * y, y: cy + s * x + c * y })),
+    role: plane ? 'inner' : 'rim',
+    plane,
+    minHeightMm: 1.5,
+  };
+}
+
+const lPiece: Piece = {
+  id: 99,
+  footprint: lShape.map((p) => ({ x: p.x, y: p.y - 5 })),
+  role: 'tile',
+  plane: { z0: 14, gx: -0.05, gy: 0.08 },
+  minHeightMm: 1.5,
+};
+
+const pieces: Piece[] = [
+  chip(60, 10, 0.3, 24, 11, 1),
+  chip(15, 58, 1.2, 20, 12, 2),
+  chip(-45, -40, 2.4, 30, 14, 3),
+  chip(-30, 20, 0.7, 18, 10, 4, { z0: 9, gx: 0.05, gy: -0.03 }),
+  // Straddles the 3 mm cliff at θ = 20°.
+  chip(55, 21, 1.0, 20, 10, 5),
+  lPiece,
+];
+
+/** Midpoint-rule integral of the analytic height over the footprint's box. */
+function integratedVolume(piece: Piece, step = 0.1): number {
+  const xs = piece.footprint.map((p) => p.x);
+  const ys = piece.footprint.map((p) => p.y);
+  let v = 0;
+  for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
+    for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) {
+      v += pieceHeight(scene, profile, piece, x, y);
+    }
+  }
+  return v * step * step;
+}
+
+function checkPieceMesh(sc: Scene, pr: PolarProfile, piece: Piece, pitch?: number): void {
+  const mesh = pieceMesh(sc, pr, piece, pitch === undefined ? {} : { pitchMm: pitch });
+  expect(meshOpenEdges(mesh), `piece ${String(piece.id)}`).toBe(0);
+  expect(meshVolume(mesh)).toBeGreaterThan(0);
+  const b = meshBounds(mesh);
+  expect(b.min.z).toBe(0);
+  // pieceMaxHeight samples every 0.5 mm, so the true peak can sit a hair above it.
+  expect(b.max.z).toBeLessThanOrEqual(pieceMaxHeight(sc, pr, piece) + 0.05);
+  // Every top vertex is the analytic height at its own (x, y).
+  const p = mesh.positions;
+  for (let i = 0; i < p.length; i += 3) {
+    const z = p[i + 2] ?? 0;
+    if (z === 0) continue;
+    expect(Math.abs(z - pieceTopHeight(sc, pr, piece, p[i] ?? 0, p[i + 1] ?? 0))).toBeLessThan(1e-3);
+  }
+}
+
+describe('pieceMesh', () => {
+  it.each(pieces.map((p) => [p.id, p] as const))('piece %i is closed, outward and on the analytic top', (_, piece) => {
+    checkPieceMesh(scene, profile, piece);
   });
 
-  it('is closed without a chamfer too', () => {
-    const mesh = extrudeRing(circle(15, 24), 0, 4);
-    expect(openEdgeCount(mesh)).toBe(0);
-    expect(signedVolume(mesh)).toBeCloseTo(area(circle(15, 24)) * 4, 0);
+  it.each(pieces.map((p) => [p.id, p] as const))('piece %i has the integrated volume within 3 %%', (_, piece) => {
+    const v = meshVolume(pieceMesh(scene, profile, piece));
+    expect(Math.abs(v / integratedVolume(piece) - 1)).toBeLessThan(0.03);
   });
 
-  it('spans exactly the requested z range', () => {
-    const bounds = meshBounds(extrudeRing(square, 2, 7, { chamferMm: 0.5 }));
-    expect(bounds.min.z).toBeCloseTo(2, 6);
-    expect(bounds.max.z).toBeCloseTo(7, 6);
+  it('stays within 0.15 mm of the analytic top except across the cliff', () => {
+    const devs: number[] = [];
+    for (const piece of pieces) {
+      devs.push(...topDeviations(pieceMesh(scene, profile, piece), (x, y) => pieceTopHeight(scene, profile, piece, x, y)));
+    }
+    devs.sort((a, b) => a - b);
+    const p95 = devs[Math.floor(devs.length * 0.95)] ?? Infinity;
+    expect(p95).toBeLessThan(0.15);
+    // Facets straddling an angular bin step or a crease are the only outliers.
+    expect(devs.filter((d) => d > 0.15).length / devs.length).toBeLessThan(0.03);
   });
 
-  it('chamfering removes volume but keeps the solid closed', () => {
-    const plain = extrudeRing(circle(15, 24), 0, 4);
-    const chamfered = extrudeRing(circle(15, 24), 0, 4, { chamferMm: 0.8 });
-    expect(signedVolume(chamfered)).toBeLessThan(signedVolume(plain));
-    expect(signedVolume(chamfered)).toBeGreaterThan(signedVolume(plain) * 0.8);
-    expect(openEdgeCount(chamfered)).toBe(0);
+  it('builds a coarse preview with far fewer triangles', () => {
+    const piece = pieces[2];
+    if (!piece) throw new Error('fixture');
+    const full = pieceMesh(scene, profile, piece);
+    const preview = pieceMesh(scene, profile, piece, { pitchMm: PREVIEW_PITCH_MM });
+    expect(meshOpenEdges(preview)).toBe(0);
+    expect(triangleCount(preview)).toBeLessThan(triangleCount(full) / 4);
   });
 
-  it('falls back to a plain slab when the chamfer cannot be applied', () => {
-    // A chamfer wider than the ring itself: insetting would invert it.
-    const mesh = extrudeRing(square, 0, 30, { chamferMm: 9 });
-    expect(openEdgeCount(mesh)).toBe(0);
-    expect(signedVolume(mesh)).toBeGreaterThan(0);
-  });
-
-  it('caps the chamfer at a third of the thickness', () => {
-    // A 1 mm-thick tile asked for a 5 mm chamfer must still be 1 mm thick.
-    const bounds = meshBounds(extrudeRing(circle(15, 20), 0, 1, { chamferMm: 5 }));
-    expect(bounds.max.z - bounds.min.z).toBeCloseTo(1, 6);
-  });
-
-  it('is empty for a degenerate ring or non-positive thickness', () => {
-    expect(triangleCount(extrudeRing([{ x: 0, y: 0 }], 0, 4))).toBe(0);
-    expect(triangleCount(extrudeRing(square, 4, 4))).toBe(0);
-    expect(triangleCount(extrudeRing(square, 4, 1))).toBe(0);
+  it('pieceMeshForPrint centres the footprint centroid on the origin, base down', () => {
+    const piece = pieces[0];
+    if (!piece) throw new Error('fixture');
+    const world = pieceMesh(scene, profile, piece);
+    const print = pieceMeshForPrint(scene, profile, piece);
+    const c = centroid(piece.footprint);
+    const bw = meshBounds(world);
+    const bp = meshBounds(print);
+    expect(bp.min.x).toBeCloseTo(bw.min.x - c.x, 4);
+    expect(bp.max.y).toBeCloseTo(bw.max.y - c.y, 4);
+    expect(bp.min.z).toBe(0);
+    expect(meshOpenEdges(print)).toBe(0);
+    expect(meshVolume(print)).toBeCloseTo(meshVolume(world), 0);
   });
 });
 
-describe('cylinder', () => {
-  it('is a closed solid of about the right volume', () => {
-    const mesh = cylinder({ x: 0, y: 0 }, 0, 10, 1.5, 32);
-    expect(openEdgeCount(mesh)).toBe(0);
-    expect(signedVolume(mesh)).toBeCloseTo(Math.PI * 1.5 * 1.5 * 10, 0);
-  });
+describe('pieceMesh on a real solve', () => {
+  let assembly: Assembly;
+  beforeAll(() => {
+    // 250 mm trips the lamp gate for the head; 300 mm is the smallest that solves.
+    const sc = defaultScene(1, 300);
+    const grid = gridAtResolution(sc.board, 1);
+    assembly = solve({ ...defaultSolveOptions(sc, fixtureMask('head', grid)), solverMmPerPx: 1, metricsMmPerPx: 2 });
+  }, 60_000);
 
-  it('sits where it is told', () => {
-    const bounds = meshBounds(cylinder({ x: 20, y: -5 }, 3, 9, 2, 16));
-    expect(bounds.min.z).toBeCloseTo(3, 6);
-    expect(bounds.max.z).toBeCloseTo(9, 6);
-    expect((bounds.min.x + bounds.max.x) / 2).toBeCloseTo(20, 6);
-    expect((bounds.min.y + bounds.max.y) / 2).toBeCloseTo(-5, 6);
-  });
-
-  it('is empty for a non-positive radius or height', () => {
-    expect(triangleCount(cylinder({ x: 0, y: 0 }, 0, 10, 0))).toBe(0);
-    expect(triangleCount(cylinder({ x: 0, y: 0 }, 5, 5, 1))).toBe(0);
+  it('every piece is closed with positive volume and top on the analytic height', () => {
+    expect(assembly.pieces.length).toBeGreaterThan(5);
+    for (const piece of assembly.pieces) checkPieceMesh(assembly.scene, assembly.profile, piece);
   });
 });
 
 describe('mergeMeshes and translateMesh', () => {
   it('merge keeps every triangle', () => {
-    const a = extrudeRing(square, 0, 3);
-    const b = cylinder({ x: 40, y: 0 }, 0, 5, 2, 12);
+    const a = prismMesh(square, 3);
+    const b = prismMesh(circle(4, 12, 40, 0), 5);
     const merged = mergeMeshes([a, b]);
     expect(triangleCount(merged)).toBe(triangleCount(a) + triangleCount(b));
-    expect(merged.normals.length).toBe(merged.positions.length);
-  });
-
-  it('merging nothing gives an empty mesh', () => {
+    expect(meshOpenEdges(merged)).toBe(0);
     expect(triangleCount(mergeMeshes([]))).toBe(0);
   });
 
-  it('translate shifts bounds and leaves normals alone', () => {
-    const mesh = extrudeRing(square, 0, 3);
+  it('translate shifts bounds, leaves normals alone and does not alias', () => {
+    const mesh = prismMesh(square, 3);
     const moved = translateMesh(mesh, { x: 5, y: -2, z: 1 });
-    const before = meshBounds(mesh);
-    const after = meshBounds(moved);
-    expect(after.min.x).toBeCloseTo(before.min.x + 5, 6);
-    expect(after.min.y).toBeCloseTo(before.min.y - 2, 6);
-    expect(after.min.z).toBeCloseTo(before.min.z + 1, 6);
+    expect(meshBounds(moved).min.x).toBeCloseTo(meshBounds(mesh).min.x + 5, 6);
+    expect(meshBounds(moved).min.z).toBeCloseTo(1, 6);
     expect(Array.from(moved.normals)).toEqual(Array.from(mesh.normals));
-  });
-
-  it('translate does not alias the source buffers', () => {
-    const mesh = extrudeRing(square, 0, 3);
-    const moved = translateMesh(mesh, { x: 1, y: 0, z: 0 });
     expect(moved.positions).not.toBe(mesh.positions);
-    expect(moved.normals).not.toBe(mesh.normals);
   });
 });

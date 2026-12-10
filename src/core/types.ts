@@ -114,8 +114,13 @@ export interface SolveReport {
   readonly droppedFeatures: readonly DroppedFeature[];
   /** Set when the picture is too small round the lamp to solve at all. */
   readonly lampGate?: { readonly scaleNeeded: number };
-  /** Mosaic only: how far the silhouette had to overhang the target, mm². */
+  /** Mosaic only: share (0–1) of the silhouette's area lying outside the target. */
   readonly silhouetteOverhang?: number;
+  /**
+   * Mosaic only: share of B (outside the socket disc) under a tile, and the
+   * share within half a gap of one — B covered except its gaps.
+   */
+  readonly mosaicCoverage?: { readonly tiled: number; readonly exceptGaps: number };
   readonly notes: readonly string[];
 }
 
@@ -159,6 +164,17 @@ export interface Metrics {
 
 export type SolveMode = 'scatter' | 'mosaic';
 
+/**
+ * Mosaic: where the silhouette B went. Image point `anchor` (continuous pixel
+ * coordinates of the silhouette image, y down) sits on the lamp axis `lamp`,
+ * and one image pixel is `mmPerPx` on the board. B is never rotated.
+ */
+export interface SilhouettePlacement {
+  readonly lamp: Vec2;
+  readonly anchor: Vec2;
+  readonly mmPerPx: number;
+}
+
 export interface Assembly {
   readonly scene: Scene;
   readonly pieces: readonly Piece[];
@@ -170,6 +186,8 @@ export interface Assembly {
    * evaluate any piece's top surface, so exporters and viewers must keep it.
    */
   readonly profile: PolarProfile;
-  /** Cluster size ρ the assembly was solved at. */
+  /** Cluster size ρ the assembly was solved at (mosaic: B's achieved median ρ). */
   readonly clusterSize: number;
+  /** Mosaic only: how the silhouette was placed, e.g. to overlay it. */
+  readonly placement?: SilhouettePlacement;
 }

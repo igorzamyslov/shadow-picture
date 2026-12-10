@@ -166,12 +166,14 @@ describe('strays and gates', () => {
     expect(run2?.binsCovered ?? 0).toBeGreaterThan(0.8 * (run2?.bins ?? 1));
   });
 
-  it('refuses a picture too small round the lamp (amendment 6)', () => {
+  it('solves a picture too small round the lamp, with a warning (amendment 6)', () => {
     const scene = defaultScene(1, 200);
-    const a = solve({ ...defaultSolveOptions(scene, polygonMask(200, [circle(0, 0, 45)])), autoLamp: false });
-    expect(a.pieces).toEqual([]);
+    const target = polygonMask(200, [circle(0, 0, 45)]);
+    const a = solve({ ...defaultSolveOptions(scene, target), autoLamp: false });
+    expect(a.pieces.length).toBeGreaterThan(0);
     expect(a.report.lampGate?.scaleNeeded).toBeGreaterThan(1);
     expect(a.report.notes.join(' ')).toContain('enlarge');
+    checkInvariants(a, target, 1);
   });
 
   it('reports, rather than guesses, when no lamp position exists', () => {

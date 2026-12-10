@@ -1,26 +1,109 @@
 /**
  * Mosaic mode (spec §6): the cluster *is* a second picture B, tiled.
  *
- * Not implemented yet. The signature is fixed here so `solve.ts` can dispatch
- * to it and whoever implements it does not have to touch any caller.
+ * Photos 3–6 are the definition: a heart or a Death Star of low tiles round the
+ * lamp, hairline gaps, a lit interior, and only the tiles on B's outline doing
+ * the drawing. The construction is the scatter one with B as the cluster: the
+ * outermost tile on every ray from the lamp has its top on the cone, so it
+ * casts exactly to the picture's outline; everything inside is low relief,
+ * always under the cone, so it can never spill.
+ *
+ * Steps: fit B into the picture (scale, offset, and optionally the lamp), cut
+ * it into tiles (`tiling.ts`), then give every tile a top.
  */
 
-import { type GridSpec, type Mask } from './raster';
-import { type Rng } from './random';
-import { type Piece, type PolarProfile, type Scene, type SolveReport } from './types';
+import { coneHeight, footprintSamples, pieceTopHeight } from './cone';
+import { bounds, boundsOverlap, centroid, inradius, isConvex, ringDistance } from './polygon';
+import { binAngle, buildProfile, firstRunRadii, percentile, runAt } from './profile';
+import {
+  type GridSpec,
+  type Mask,
+  createMask,
+  distanceTransform,
+  forEachPixelInRing,
+  gridAtResolution,
+  mmPerPixel,
+  pixelToWorld,
+  resampleMask,
+} from './raster';
+import { type Rng, uniform } from './random';
+import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, footprintWidth } from './rules';
+import { MIN_PIECE_HEIGHT_MM, keepOutRadius, maxSolidHeight } from './scene';
+import { type TileStyle, tileSilhouette } from './tiling';
+import {
+  type DroppedFeature,
+  type Piece,
+  type PolarProfile,
+  type Ring,
+  type Scene,
+  type SilhouettePlacement,
+  type SolveReport,
+  type TopPlane,
+  type Vec2,
+} from './types';
 
-export type TileStyle = 'shards' | 'masonry';
+export type { TileStyle } from './tiling';
+export type { SilhouettePlacement } from './types';
+
+/**
+ * Photos 3–6 sit at ρ ≈ 0.6–0.75: B large in the picture, so its rim tiles
+ * are low (cone height Lz·(1 − ρ) ≈ 14 mm) and an Lz error moves little.
+ */
+export const DEFAULT_MOSAIC_CLUSTER_SIZE = 0.65;
+export const DEFAULT_MOSAIC_GAP_MM = 1.2;
+/** Spec §6.1: B stays this far inside the picture's outline. */
+const FIT_MARGIN_MM = 5;
+/** Spec §6.1: `b₁/ρ_B` beyond this makes rim tiles tall and the picture far from B. */
+const MAX_FIT_RATIO = 3;
+const FIT_BINS = 180;
+/** Silhouettes are searched at this many pixels on their long side. */
+const FIT_PX = 200;
+const LAMP_LATTICE_MM = 10;
 
 export interface MosaicOptions {
   /** Few (0) ↔ many (1) tiles. */
   readonly pieces: number;
   readonly gapMm: number;
   readonly tileStyle: TileStyle;
+  /** ρ the fit aims for: `median(ρ_B / b₁)`. Defaults to {@link DEFAULT_MOSAIC_CLUSTER_SIZE}. */
+  readonly clusterSize?: number;
+  /** A fit from {@link fitSilhouette}; without one B is fitted about the scene's lamp. */
+  readonly placement?: SilhouettePlacement;
+}
+
+export interface SilhouetteFit {
+  readonly placement: SilhouettePlacement;
+  /** Achieved `median(ρ_B / b₁)` on the coarse fit profile. */
+  readonly clusterSize: number;
+  /** Estimated share of B outside the picture (0 when it fits). */
+  readonly overhang: number;
+  /** The lamp was moved from the one passed in. */
+  readonly lampMoved: boolean;
+}
+
+export interface MosaicCoverage {
+  /** Share of B (outside the socket disc) under a tile footprint. */
+  readonly tiled: number;
+  /**
+   * Share of B (outside the socket disc) within half a gap plus the edge
+   * margin of a tile — B covered *except gaps*. Spec §6.4 asks this be ~1.
+   */
+  readonly exceptGaps: number;
 }
 
 export interface MosaicResult {
   readonly pieces: Piece[];
   readonly report: Partial<SolveReport>;
+  /** Achieved ρ, the median of `ρ_B(θ) / b₁(θ)`. Use it as the assembly's cluster size. */
+  readonly clusterSize: number;
+  /** B placed on the solver grid. */
+  readonly silhouette: Mask;
+  readonly coverage: MosaicCoverage;
+  /**
+   * Per (bin, run), stride `runStride`: 1 where the bin-centre ray has a
+   * cone-topped tile drawing that run — the metrics' "bins covered".
+   */
+  readonly binCoverage: { readonly runStride: number; readonly counts: Int32Array };
 }
 
 export type MosaicSolver = (
@@ -33,6 +116,561 @@ export type MosaicSolver = (
   rng: Rng,
 ) => MosaicResult;
 
-export function solveMosaic(..._args: Parameters<MosaicSolver>): never {
-  throw new Error('mosaic mode not implemented yet');
+/** Few↔many onto 40–100 tiles: photo 3 has about 65. */
+export function tileBudget(pieces: number): number {
+  const p = Math.min(1, Math.max(0, pieces));
+  return Math.round(40 + 60 * p);
 }
+
+// ---------------------------------------------------------------------------
+// Fit
+// ---------------------------------------------------------------------------
+
+/** B's outer radius per world-angle bin about an image point, in image pixels; 0 where B is absent. */
+function outerRadii(mask: Mask, ax: number, ay: number): Float64Array {
+  const out = new Float64Array(FIT_BINS);
+  const rMax = Math.hypot(mask.width, mask.height);
+  for (let k = 0; k < FIT_BINS; k++) {
+    const th = binAngle(FIT_BINS, k);
+    // Image y runs down, world y up.
+    const ux = Math.cos(th);
+    const uy = -Math.sin(th);
+    let last = 0;
+    for (let r = 0.5; r < rMax; r += 0.5) {
+      const x = Math.floor(ax + r * ux);
+      const y = Math.floor(ay + r * uy);
+      if (x < 0 || y < 0 || x >= mask.width || y >= mask.height) break;
+      if (mask.data[y * mask.width + x] === 1) last = r + 0.5;
+    }
+    out[k] = last;
+  }
+  return out;
+}
+
+interface Anchor {
+  /** Fit-mask pixel coordinates (continuous). */
+  readonly x: number;
+  readonly y: number;
+  /** Distance to B's edge, fit pixels. */
+  readonly depth: number;
+  readonly rho: Float64Array;
+}
+
+interface LampCandidate {
+  readonly x: number;
+  readonly y: number;
+  readonly b: Float64Array;
+  /** Share of the picture seen in the first run from here. */
+  readonly visible: number;
+}
+
+function lampCandidate(grid: GridSpec, target: Mask, x: number, y: number): LampCandidate | null {
+  const prof = buildProfile(grid, target, { x, y }, { bins: FIT_BINS, filterRadiusMm: 0, rStepMm: 1, mergeGapMm: 10 });
+  const dth = (2 * Math.PI) / FIT_BINS;
+  let total = 0;
+  let first = 0;
+  for (const runs of prof.runs) {
+    const r0 = runs[0];
+    if (!r0 || r0.a > 0) return null;
+    first += ((r0.b * r0.b) / 2) * dth;
+    for (const r of runs) total += ((r.b * r.b - r.a * r.a) / 2) * dth;
+  }
+  return { x, y, b: firstRunRadii(prof), visible: first / Math.max(total, 1e-9) };
+}
+
+interface FitScore {
+  readonly score: number;
+  readonly s: number;
+  readonly overhang: number;
+  readonly rho: number;
+}
+
+function scoreFit(lamp: LampCandidate, anchor: Anchor, rho: number, keepOut: number, lz: number): FitScore | null {
+  const q: number[] = [];
+  let sContain = Number.POSITIVE_INFINITY;
+  let maxQ = 0;
+  for (let k = 0; k < FIT_BINS; k++) {
+    const rb = anchor.rho[k] ?? 0;
+    if (rb <= 0) continue;
+    const b = lamp.b[k] ?? Number.NaN;
+    const bb = Number.isNaN(b) ? 0 : b;
+    q.push(bb / rb);
+    maxQ = Math.max(maxQ, bb / rb);
+    // Margin, and keep the cone at B's edge above h_min so no tile stands
+    // where it cannot be printed.
+    const lim = Math.min(bb - FIT_MARGIN_MM, bb * (1 - (MIN_PIECE_HEIGHT_MM + 0.5) / lz));
+    sContain = Math.min(sContain, lim / rb);
+  }
+  if (q.length < FIT_BINS / 2) return null;
+  const sTarget = rho * percentile(q, 50);
+  const sLamp = keepOut / Math.max(anchor.depth, 1e-9);
+  if (!(sTarget > 0)) return null;
+  let s: number;
+  let penalty = 0;
+  if (sLamp <= sContain) s = Math.min(Math.max(sTarget, sLamp), sContain);
+  else {
+    // Cannot fit with the lamp clear: the smallest B that clears the glass.
+    s = sLamp;
+    penalty = 1;
+  }
+  let over = 0;
+  let tot = 0;
+  let far = 0;
+  const ratios: number[] = [];
+  for (let k = 0; k < FIT_BINS; k++) {
+    const rb = (anchor.rho[k] ?? 0) * s;
+    if (rb <= 0) continue;
+    const b = lamp.b[k] ?? Number.NaN;
+    const bb = Number.isNaN(b) ? 0 : b;
+    tot += rb * rb;
+    over += Math.max(0, rb * rb - Math.max(0, bb) ** 2);
+    if (bb / rb > MAX_FIT_RATIO) far++;
+    ratios.push(rb / Math.max(bb, 1e-9));
+  }
+  const overhang = over / Math.max(tot, 1e-9);
+  const score =
+    -Math.abs(Math.log(s / sTarget)) - 4 * overhang - penalty - (2 * far) / FIT_BINS - 1.5 * (1 - lamp.visible);
+  return { score, s, overhang, rho: percentile(ratios, 50) };
+}
+
+/**
+ * Spec §6.1: scale and place B so its outline sits at about ρ of the
+ * picture's radius all round, inside the picture by 5 mm, with the lamp deep
+ * enough inside B to clear the glass. Grid search over B's anchor point and,
+ * with `moveLamp`, over lamp positions in the picture (the auto lamp is
+ * chosen for scatter; a mosaic also needs B to fit round it). B's scale
+ * follows from the rest in closed form.
+ */
+export function fitSilhouette(
+  scene: Scene,
+  grid: GridSpec,
+  target: Mask,
+  silhouette: Mask,
+  options: { readonly clusterSize?: number; readonly moveLamp: boolean },
+): SilhouetteFit {
+  const rho = options.clusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE;
+  const keepOut = keepOutRadius(scene);
+  const lz = scene.lamp.heightMm;
+
+  // Silhouette at search resolution, aspect kept.
+  const long = Math.max(silhouette.width, silhouette.height);
+  const f = Math.min(1, FIT_PX / long);
+  const fw = Math.max(4, Math.round(silhouette.width * f));
+  const fh = Math.max(4, Math.round(silhouette.height * f));
+  const small = f < 1 ? resampleMask(silhouette, fw, fh) : silhouette;
+  const toOrig = silhouette.width / small.width;
+  // Depth inside B, with the image border counting as outside: a silhouette
+  // drawn to the edge of its image is not infinitely deep there.
+  const padded = createMask(small.width + 2, small.height + 2);
+  for (let y = 0; y < small.height; y++) {
+    for (let x = 0; x < small.width; x++) {
+      padded.data[(y + 1) * padded.width + x + 1] = small.data[y * small.width + x] ?? 0;
+    }
+  }
+  const dtPad = distanceTransform(padded);
+  const depthAt = (x: number, y: number): number => dtPad.data[(y + 1) * padded.width + x + 1] ?? 0;
+  let maxDepth = 0;
+  for (const v of dtPad.data) maxDepth = Math.max(maxDepth, v);
+  const anchors: Anchor[] = [];
+  const stepA = Math.max(1, Math.round(Math.max(small.width, small.height) / 24));
+  for (let y = stepA >> 1; y < small.height; y += stepA) {
+    for (let x = stepA >> 1; x < small.width; x += stepA) {
+      const depth = depthAt(x, y);
+      if (depth < 0.2 * maxDepth) continue;
+      anchors.push({ x: x + 0.5, y: y + 0.5, depth, rho: outerRadii(small, x + 0.5, y + 0.5) });
+    }
+  }
+  if (anchors.length === 0) throw new Error('silhouette is empty');
+
+  // Lamp candidates on a coarse copy of the picture.
+  const coarse = gridAtResolution(grid.board, 2);
+  const cmask = resampleMask(target, coarse.width, coarse.height);
+  const lamps: LampCandidate[] = [];
+  const given = lampCandidate(coarse, cmask, scene.lamp.x, scene.lamp.y);
+  if (given) lamps.push(given);
+  if (options.moveLamp) {
+    const cdt = distanceTransform(cmask);
+    const px = mmPerPixel(coarse);
+    const step = Math.max(1, Math.round(LAMP_LATTICE_MM / px));
+    for (let y = step >> 1; y < coarse.height; y += step) {
+      for (let x = step >> 1; x < coarse.width; x += step) {
+        if ((cdt.data[y * coarse.width + x] ?? 0) * px < keepOut) continue;
+        const w = pixelToWorld(coarse, x, y);
+        const c = lampCandidate(coarse, cmask, w.x, w.y);
+        if (c) lamps.push(c);
+      }
+    }
+  }
+
+  let best: { lamp: LampCandidate; anchor: Anchor; fit: FitScore; score: number } | null = null;
+  for (const lamp of lamps) {
+    // A small pull towards the lamp the caller chose, so ties stay put.
+    const pull = 0.002 * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y);
+    for (const anchor of anchors) {
+      const fit = scoreFit(lamp, anchor, rho, keepOut, lz);
+      if (!fit) continue;
+      const score = fit.score - pull;
+      if (!best || score > best.score) best = { lamp, anchor, fit, score };
+    }
+  }
+  if (!best) {
+    // No lamp position sees the picture all round: centre B on the scene's lamp.
+    const anchor = anchors.reduce((a, b) => (b.depth > a.depth ? b : a));
+    return {
+      placement: {
+        lamp: { x: scene.lamp.x, y: scene.lamp.y },
+        anchor: { x: anchor.x * toOrig, y: anchor.y * toOrig },
+        mmPerPx: keepOut / anchor.depth / toOrig,
+      },
+      clusterSize: rho,
+      overhang: 1,
+      lampMoved: false,
+    };
+  }
+  return {
+    placement: {
+      lamp: { x: best.lamp.x, y: best.lamp.y },
+      anchor: { x: best.anchor.x * toOrig, y: best.anchor.y * toOrig },
+      mmPerPx: best.fit.s / toOrig,
+    },
+    clusterSize: best.fit.rho,
+    overhang: best.fit.overhang,
+    lampMoved: best.lamp.x !== scene.lamp.x || best.lamp.y !== scene.lamp.y,
+  };
+}
+
+/** Rasterise B onto the grid under a placement. */
+export function placeSilhouette(grid: GridSpec, silhouette: Mask, p: SilhouettePlacement): Mask {
+  const out = createMask(grid.width, grid.height);
+  for (let py = 0; py < grid.height; py++) {
+    for (let px = 0; px < grid.width; px++) {
+      const w = pixelToWorld(grid, px, py);
+      const u = Math.floor(p.anchor.x + (w.x - p.lamp.x) / p.mmPerPx);
+      const v = Math.floor(p.anchor.y - (w.y - p.lamp.y) / p.mmPerPx);
+      if (u < 0 || v < 0 || u >= silhouette.width || v >= silhouette.height) continue;
+      // The board's own edge is B's edge too: a tile cannot hang off it.
+      if (px === 0 || py === 0 || px === grid.width - 1 || py === grid.height - 1) continue;
+      if (silhouette.data[v * silhouette.width + u] === 1) out.data[py * grid.width + px] = 1;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Heights
+// ---------------------------------------------------------------------------
+
+/** Every ray's crossings with a ring; the largest is where the ray leaves it. */
+function exitRadius(ring: Ring, ox: number, oy: number, ux: number, uy: number): number {
+  let best = -1;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (!a || !b) continue;
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    const den = ux * ey - uy * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((a.x - ox) * ey - (a.y - oy) * ex) / den;
+    const u = ((a.x - ox) * uy - (a.y - oy) * ux) / den;
+    if (u >= 0 && u < 1 && t >= 0 && t > best) best = t;
+  }
+  return best;
+}
+
+/**
+ * Rays per profile bin when looking for each ray's outermost tile. Odd, so
+ * the bin-centre ray — the one the profile and the tests are judged on — is
+ * one of them.
+ */
+const RIM_SUBRAYS = 5;
+
+interface RimScan {
+  /** Per tile: is it the outermost on some ray? */
+  readonly rim: boolean[];
+  /** Per tile: the largest cone height at the points where it is outermost. */
+  readonly exitCone: number[];
+  /** First-run bins whose centre ray meets no tile. */
+  readonly bare: number;
+  /** Per first-run bin: its centre ray has an outermost tile (1) or not (0). */
+  readonly covered: Int32Array;
+}
+
+function scanRim(scene: Scene, profile: PolarProfile, rings: readonly Ring[]): RimScan {
+  const rim = rings.map(() => false);
+  const exitCone = rings.map(() => 0);
+  const covered = new Int32Array(profile.bins);
+  const { x: ox, y: oy } = profile.center;
+  let bare = 0;
+  const n = profile.bins * RIM_SUBRAYS;
+  for (let k = 0; k < n; k++) {
+    const th = ((k + 0.5) * 2 * Math.PI) / n;
+    const ux = Math.cos(th);
+    const uy = Math.sin(th);
+    let bestT = -1;
+    let bestI = -1;
+    rings.forEach((ring, i) => {
+      const t = exitRadius(ring, ox, oy, ux, uy);
+      if (t > bestT) {
+        bestT = t;
+        bestI = i;
+      }
+    });
+    const isCentre = k % RIM_SUBRAYS === RIM_SUBRAYS >> 1;
+    if (bestI < 0) {
+      const bin = Math.floor(k / RIM_SUBRAYS);
+      if (isCentre && (profile.runs[bin]?.length ?? 0) > 0) bare++;
+      continue;
+    }
+    rim[bestI] = true;
+    if (isCentre) covered[Math.floor(k / RIM_SUBRAYS)] = 1;
+    const cone = coneHeight(scene, profile, ox + (bestT - 1e-3) * ux, oy + (bestT - 1e-3) * uy);
+    exitCone[bestI] = Math.max(exitCone[bestI] ?? 0, cone);
+  }
+  return { rim, exitCone, bare, covered };
+}
+
+function maxTop(scene: Scene, profile: PolarProfile, piece: Piece): number {
+  let h = 0;
+  for (const p of footprintSamples(piece, 1)) h = Math.max(h, pieceTopHeight(scene, profile, piece, p.x, p.y));
+  return h;
+}
+
+/** The narrowest dimension `h ≤ 3·w` is judged against — the same as `rules.ts`. */
+function ruleWidth(ring: Ring): number {
+  return footprintWidth(ring, isConvex(ring) ? 0 : inradius(ring));
+}
+
+function flat(z0: number): TopPlane {
+  return { z0, gx: 0, gy: 0 };
+}
+
+/** A plane through `c` at height `h`, tilted `tiltDeg` towards `dir`. */
+function tilted(c: Vec2, h: number, tiltDeg: number, dir: number): TopPlane {
+  const g = Math.tan((tiltDeg * Math.PI) / 180);
+  const gx = g * Math.cos(dir);
+  const gy = g * Math.sin(dir);
+  return { z0: h - gx * c.x - gy * c.y, gx, gy };
+}
+
+// ---------------------------------------------------------------------------
+// Solve
+// ---------------------------------------------------------------------------
+
+/**
+ * Solve mosaic mode. `target`/`grid` are the filtered picture and solver
+ * raster the profile was built from; `silhouette` is B in its own image
+ * coordinates, any size or aspect.
+ */
+export function solveMosaic(
+  scene: Scene,
+  grid: GridSpec,
+  target: Mask,
+  profile: PolarProfile,
+  silhouette: Mask,
+  options: MosaicOptions,
+  rng: Rng,
+): MosaicResult {
+  const notes: string[] = [];
+  const placement =
+    options.placement ??
+    fitSilhouette(scene, grid, target, silhouette, {
+      ...(options.clusterSize !== undefined ? { clusterSize: options.clusterSize } : {}),
+      moveLamp: false,
+    }).placement;
+  const lamp = { x: profile.center.x, y: profile.center.y };
+  const placed = placeSilhouette(grid, silhouette, { ...placement, lamp });
+  const mm = mmPerPixel(grid);
+
+  let bCount = 0;
+  let bOut = 0;
+  for (let i = 0; i < placed.data.length; i++) {
+    if (placed.data[i] !== 1) continue;
+    bCount++;
+    if (target.data[i] !== 1) bOut++;
+  }
+  const overhang = bCount > 0 ? bOut / bCount : 0;
+  if (overhang > 0.002) notes.push(`silhouette overhangs the picture: ${(100 * overhang).toFixed(1)} % of it`);
+
+  // Achieved ρ: B's outer radius over the outline's, per bin.
+  const ratios: number[] = [];
+  for (let k = 0; k < profile.bins; k++) {
+    const b = profile.runs[k]?.[0]?.b;
+    if (b === undefined) continue;
+    const th = binAngle(profile.bins, k);
+    let last = 0;
+    for (let r = 0; r < b + 20; r += mm / 2) {
+      const px = Math.floor((lamp.x + r * Math.cos(th) + grid.board.width / 2) / mm);
+      const py = Math.floor((grid.board.height / 2 - lamp.y - r * Math.sin(th)) / mm);
+      if (px < 0 || py < 0 || px >= grid.width || py >= grid.height) break;
+      if (placed.data[py * grid.width + px] === 1) last = r;
+    }
+    if (last > 0) ratios.push(last / b);
+  }
+  const rhoAchieved = ratios.length > 0 ? percentile(ratios, 50) : (options.clusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE);
+
+  const scale = Math.max(scene.board.width, scene.board.height) / 400;
+  const tiling = tileSilhouette({
+    grid,
+    silhouette: placed,
+    lamp,
+    gapMm: options.gapMm,
+    style: options.tileStyle,
+    tileCount: tileBudget(options.pieces),
+    scale,
+    rng,
+    coneAt: (x, y) => coneHeight(scene, profile, x, y),
+  });
+  if (tiling.dropped > 0) notes.push(`${String(tiling.dropped)} tile offcuts too small to print were left out`);
+
+  // Heights. Rim first: the outermost tile on every ray draws.
+  const scan = scanRim(scene, profile, tiling.rings);
+  const cap = maxSolidHeight(scene);
+  const nearLamp = 1.5 * (scene.lamp.glassDiameterMm / 2);
+  const tileOf = (i: number, plane: TopPlane): Piece => ({
+    id: i,
+    footprint: tiling.rings[i] ?? [],
+    role: 'tile',
+    plane,
+    minHeightMm: MIN_PIECE_HEIGHT_MM,
+  });
+  const n = tiling.rings.length;
+  const planes: TopPlane[] = new Array<TopPlane>(n).fill(null);
+  const levels = new Float64Array(n);
+  const limits = new Float64Array(n);
+  const centres = tiling.rings.map((ring) => centroid(ring));
+  const near = centres.map((c) => Math.hypot(c.x - lamp.x, c.y - lamp.y) < nearLamp);
+  /** A fresh low top for inner tile `i`: spec §6.3 relief, or the flat disc round the lamp. */
+  const innerTop = (i: number): void => {
+    const c = centres[i] ?? lamp;
+    const limit = limits[i] ?? 0;
+    if (near[i]) {
+      levels[i] = uniform(rng, 3, 5);
+      planes[i] = flat(levels[i] ?? 3);
+      return;
+    }
+    const level = Math.min(uniform(rng, 8, 15), limit);
+    levels[i] = level;
+    planes[i] = flat(level);
+    if (rng() < 0.2) {
+      const t = tilted(c, level, uniform(rng, 8, 20), uniform(rng, 0, 2 * Math.PI));
+      if (maxTop(scene, profile, tileOf(i, t)) <= limit) planes[i] = t;
+    }
+  };
+  for (let i = 0; i < n; i++) {
+    const ring = tiling.rings[i] ?? [];
+    limits[i] = Math.min(cap, MAX_HEIGHT_TO_WIDTH * ruleWidth(ring)) - 0.2;
+    if (scan.rim[i]) {
+      // Cone-topped. If its inner part would rise past a build limit, cap it
+      // flat, no lower than the cone where it is outermost — all the drawing
+      // needs.
+      if (maxTop(scene, profile, tileOf(i, null)) > (limits[i] ?? 0)) {
+        planes[i] = flat(Math.max(MIN_PIECE_HEIGHT_MM, Math.min(limits[i] ?? 0, (scan.exitCone[i] ?? 0) + 0.05)));
+      }
+      const c = centres[i] ?? lamp;
+      levels[i] = Math.min(coneHeight(scene, profile, c.x, c.y), planes[i]?.z0 ?? Number.POSITIVE_INFINITY);
+    } else innerTop(i);
+  }
+  // No two neighbours at the same height: a flush pair reads as one tile.
+  const boxes = tiling.rings.map((r) => bounds(r));
+  const reachNb = options.gapMm + 1;
+  for (let i = 0; i < n; i++) {
+    if (scan.rim[i]) continue;
+    for (let j = 0; j < n; j++) {
+      const bi = boxes[i];
+      const bj = boxes[j];
+      const ri = tiling.rings[i];
+      const rj = tiling.rings[j];
+      if (i === j || !bi || !bj || !ri || !rj || !boundsOverlap(bi, bj, reachNb)) continue;
+      if (ringDistance(ri, rj) > reachNb) continue;
+      for (let tries = 0; tries < 12 && Math.abs((levels[i] ?? 0) - (levels[j] ?? 0)) < 1; tries++) innerTop(i);
+    }
+  }
+  const pieces = planes.map((plane, i) => tileOf(i, plane));
+
+  // Re-check every build rule independently and leave out what still fails.
+  const out: Piece[] = [];
+  let ruleDrops = 0;
+  for (const p of pieces) {
+    const leaves = footprintSamples(p, 1).some((s) => !runAt(profile, s.x, s.y));
+    const v = buildRuleViolations(scene, profile, p, { allowOverhang: leaves || overhang > 0.002 });
+    if (v.length > 0) {
+      ruleDrops++;
+      continue;
+    }
+    out.push({ ...p, id: out.length });
+  }
+  if (ruleDrops > 0) notes.push(`${String(ruleDrops)} tiles broke a build rule and were left out`);
+
+  // Coverage of B outside the socket disc.
+  const cov = coverage(grid, tiling.inB, out, lamp, tiling.keepOutMm, options.gapMm / 2 + 0.75);
+  notes.push(
+    `${String(out.length)} tiles (${options.tileStyle}), B covered ${(100 * cov.tiled).toFixed(0)} % (${(100 * cov.exceptGaps).toFixed(1)} % except gaps)`,
+  );
+
+  // What a mosaic cannot draw: the picture past B's own outline on later runs.
+  const dropped: DroppedFeature[] = [];
+  let stride = 1;
+  for (const runs of profile.runs) stride = Math.max(stride, runs.length);
+  for (let k = 1; k < stride; k++) {
+    let n = 0;
+    for (const runs of profile.runs) if (runs[k]) n++;
+    if (n > 0) dropped.push({ run: k + 1, bins: n, uncoveredBins: n, reason: 'a mosaic draws only the outline round B' });
+  }
+  if (scan.bare > 0) notes.push(`${String(scan.bare)} outline bins have no tile on their ray`);
+  const counts = new Int32Array(profile.bins * stride);
+  for (let k = 0; k < profile.bins; k++) counts[k * stride] = scan.covered[k] ?? 0;
+
+  return {
+    pieces: out,
+    report: {
+      infeasibleBins: scan.bare,
+      droppedFeatures: dropped,
+      silhouetteOverhang: overhang,
+      notes,
+    },
+    clusterSize: rhoAchieved,
+    silhouette: placed,
+    coverage: cov,
+    binCoverage: { runStride: stride, counts },
+  };
+}
+
+/**
+ * Coverage of B by footprints, on the grid: plain, and counting pixels within
+ * `reach` mm of a footprint as covered (so gaps and the edge margin count).
+ */
+function coverage(
+  grid: GridSpec,
+  inB: Uint8Array,
+  pieces: readonly Piece[],
+  lamp: Vec2,
+  keepOut: number,
+  reach: number,
+): MosaicCoverage {
+  const m = createMask(grid.width, grid.height);
+  for (const p of pieces) {
+    forEachPixelInRing(grid, p.footprint, (i) => {
+      m.data[i] = 1;
+      return true;
+    });
+  }
+  const inv = createMask(grid.width, grid.height);
+  for (let i = 0; i < inv.data.length; i++) inv.data[i] = m.data[i] === 1 ? 0 : 1;
+  const dist = distanceTransform(inv);
+  const mm = mmPerPixel(grid);
+  let total = 0;
+  let tiled = 0;
+  let near = 0;
+  for (let i = 0; i < inB.length; i++) {
+    if (inB[i] !== 1) continue;
+    const w = pixelToWorld(grid, i % grid.width, Math.floor(i / grid.width));
+    if (Math.hypot(w.x - lamp.x, w.y - lamp.y) < keepOut) continue;
+    total++;
+    if (m.data[i] === 1) tiled++;
+    if ((dist.data[i] ?? 0) * mm <= reach) near++;
+  }
+  return { tiled: total > 0 ? tiled / total : 0, exceptGaps: total > 0 ? near / total : 0 };
+}
+
+
