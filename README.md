@@ -1,81 +1,69 @@
 # shadow-picture
 
-Turns a picture into a buildable wall piece: small 3D-printed solids standing on
-a backboard, lit by one bulb, whose collective shadow forms the picture. Runs
-entirely in the browser.
+Turns a picture into a buildable wall piece: a cluster of small 3D-printed
+blocks round a bare bulb that pokes up through a board. Lit, the blocks' shadow
+draws the picture on the board. Unlit, they read as a heap of offcuts, or as a
+tiled second picture if you give one. Runs entirely in the browser.
 
-Two things make it different from the usual shadow-art generator:
-
-- **The bulb has a size.** A real 25 mm bulb blurs a shadow edge by
-  `2·R·(m − 1)` mm, which at typical magnifications is tens of millimetres. The
-  preview shows that blur, the solver optimises against it, and the readout
-  states the limits it cannot get around.
-- **The output is a build kit**, not a mesh. Stones nested on print plates, a
-  1:1 placement template to glue them onto, a manifest and a build guide.
-
-See [`CONCEPT.md`](./CONCEPT.md) for the geometry, the physics, and §9 for
-everything that was tried and rejected along the way, with the measurements.
+Each block on the outer edge has its top cut by the light cone from the bulb to
+the picture's outline, so its shadow ends exactly on the outline; inner blocks
+stay low. The bulb's filament is simulated in 3D, so the preview shows the real
+soft edge. See [`CONCEPT.md`](./CONCEPT.md) for the geometry, measured results,
+limits, and the approaches that were tried and dropped.
 
 ## Quick start
 
 ```sh
 npm install
-npm run dev
+npm run dev      # Vite dev server
+npm run check    # typecheck, lint, test, build (stop the dev server first)
+npm run render   # solve the sample pictures, print metrics, PNGs to tools/out/
 ```
 
-Drop a picture on the left. Dark areas become shadow.
+## Using the app
 
-## Scripts
+- **Picture**: the shadow you want, dark shape on light. Drop a file or click
+  one of the examples ("head", "head + heart").
+- **Silhouette** (optional): a second picture for the blocks themselves to
+  form. With one, the app switches from scatter mode to mosaic mode: the
+  silhouette is fitted round the lamp and cut into tiles.
+- **Pieces**: few ↔ many. Scatter: about 30–60 chips; mosaic: smaller tiles.
+- **Cluster size** (scatter only): compact ↔ spread. How far the picture is
+  shrunk about the lamp to form the cluster (0.45–0.70, default 0.55).
+  Compact crowds the bulb; spread makes the rim taller with softer edges.
+- **Shuffle**: a new random layout with the same settings.
+- **Lamp off / Lamp on**: the 3D view unlit (room light) or lit (dark room,
+  simulated soft shadow on the board). Picture and silhouette outlines can be
+  overlaid.
+- **Advanced**: board size, black threshold, lamp height, filament (emitter)
+  width and height, glass diameter, lamp position (automatic or manual; click
+  the board to place it), gnomon calibration, gap between pieces, tile style
+  (shards or masonry).
+- **Download build kit**: saves the kit files one by one.
 
-| Command             | What it does                                    |
-| ------------------- | ----------------------------------------------- |
-| `npm run dev`       | Vite dev server                                 |
-| `npm run check`     | typecheck → lint → test → build (stop the dev server first) |
-| `npm run render`    | Solve a few sample targets, write PNGs to `tools/out/` |
-| `npm run test`      | Vitest                                          |
+The readout reports how well the shadow matches the picture beyond the blocks,
+outline accuracy, lit gaps, coverage of detached parts, piece count, tallest
+piece and filament, plus solver notes (lamp position, warnings).
 
-## Using it
+## The build kit
 
-1. **Target picture** — the shadow you want. Dark = shadow.
-2. **Face-on silhouette** *(optional)* — a shape the unlit cluster should fill.
-   Only partly reachable; see CONCEPT.md §6 for why.
-3. **Bulb diameter** is the control that matters most. It sets the blur floor
-   and therefore how much magnification — and so how little material — you can
-   get away with.
-4. **Pieces** (few↔many) and **Look** (faithful↔abstract). Look is the
-   interesting one: faithful lays the picture out almost flat on the board,
-   sharp and cheap and giving itself away; abstract lifts it into tall stones
-   near the bulb that tell you nothing.
-5. **Download build kit** for `plate-*.stl`, `template.svg`, `assembly.json`,
-   `assembly.md`.
+| file                         | what it is                                                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plate-N.stl`, `plate-N.svg` | parts nested on 220 mm print beds, base down, no supports; map of ids on each bed                                                                 |
+| `template.svg`               | 1:1 board template: footprints with ids, lamp hole, gnomon outline, scale bar. Print at 100 %, mark the board through it, glue parts to the board |
+| `gnomon.stl`                 | calibration post: stand it 40 mm from the lamp axis, measure its shadow tip, enter it under Advanced to set the lamp height                       |
+| `assembly.json`              | full manifest                                                                                                                                     |
+| `assembly.md`                | bill of materials, step-by-step build, tolerances                                                                                                 |
 
-### What the readout is telling you
+Each part has a small groove on the side that faces the lamp, matched by a tick
+on the template, so it cannot be glued the wrong way round. Print in opaque
+filament with at least 3 walls.
 
-- **Contrast** is the number that decides whether the picture reads at all. A
-  heavily blurred result can score a respectable IoU while being invisible;
-  contrast catches that.
-- **Gives away** is how much of the shadow the unlit object sits on top of.
-  Low means you cannot read the picture off it, which is the point of building
-  it this way.
-- **Magnification band** is the usable range of piece heights. A bigger bulb
-  squeezes it toward 1, which means wider bases and more filament.
+## The bulb
 
-## Layout
-
-```
-src/
-├── core/                Pure geometry and physics, fully unit-tested
-│   ├── types.ts         Piece, Assembly, SceneConfig
-│   ├── scene.ts         Magnification, penumbra, feasible bands
-│   ├── polygon.ts       Ring maths: area, clipping tests, smoothing, hulls
-│   ├── raster.ts        Masks, grids, distance transforms, disc convolution
-│   ├── polar.ts         Target → annular sectors about the bulb axis
-│   ├── shadow.ts        Soft-shadow simulation, two paths that must agree
-│   ├── solve.ts         Sectors → stones: choosing each one's size and height
-│   └── mesh.ts          Extrusion with chamfers, cylinders, triangulation
-├── export/              Print plates, placement template, manifest, build guide
-├── worker/              Solving off the main thread
-├── ui/                  React components
-└── io/                  STL encoding, image loading
-tools/                   Diagnostic renderer (`npm run render`)
-```
+A **clear** (not frosted) bulb with a **compact, short filament** and a
+**crown-silvered (mirrored) top**, in an E14 holder (30 mm hole). The defaults
+assume a 45 mm glass and an emitter about 8 mm wide by 4 mm tall, centred 40 mm
+above the board; change them under Advanced if yours differs. Avoid long LED
+filament strips: they smear the picture. The lamp height matters most: set it
+to ± 1 mm, using the gnomon.
