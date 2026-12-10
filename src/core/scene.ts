@@ -1,219 +1,135 @@
 /**
- * Scene physics.
+ * The physical scene: board, lamp, glass keep-out and the emitter.
  *
- * Every relation in this module follows from one number: the magnification
- *
- *     m = Lz / (Lz - z)
- *
- * of a tile whose mid-plane sits at height `z` under a bulb centred at height
- * `Lz`. A tile's shadow is its own outline scaled by `m` about the bulb axis,
- * softened by a disc of radius `(m - 1) · R_bulb`.
- *
- * See CONCEPT.md §1–§2 for the derivation.
+ * Everything here is closed-form. The solver and the simulator both lean on
+ * these numbers, so they live in one place to keep the two honest with each
+ * other.
  */
 
-import { type Bulb, type SceneConfig, type Vec2, type Vec3 } from './types';
+import { type Scene, type Vec3 } from './types';
 
-/** Default bulb: a 25 mm LED globe. */
-export const DEFAULT_BULB_DIAMETER_MM = 25;
-/** Default blur budget: how soft a shadow edge the user accepts, in mm. */
-export const DEFAULT_BLUR_BUDGET_MM = 30;
-/** Shortest piece worth printing. */
-export const DEFAULT_MIN_PIECE_HEIGHT_MM = 3;
-/** Keep-out between a piece and the bulb's glass. */
-export const DEFAULT_BULB_CLEARANCE_MM = 6;
-
+/** Solid stays this far from the glass sphere — heat and fingers. */
+export const GLASS_CLEARANCE_MM = 6;
 /**
- * Magnification of a tile at height `z`.
- *
- * Returns `Infinity` at or above the bulb plane — callers must treat that as
- * infeasible rather than propagating it.
+ * No footprint inside this radius of the axis: the hole the lamp pokes through
+ * plus its socket collar. `glassClearHeight` handles everything above it.
  */
-export function magnificationAt(bulbZ: number, z: number): number {
-  const gap = bulbZ - z;
-  if (gap <= 0) return Number.POSITIVE_INFINITY;
-  return bulbZ / gap;
-}
+export const SOCKET_KEEP_OUT_MM = 15;
+/** Shortest top worth printing; also the floor of every piece's heightfield. */
+export const MIN_PIECE_HEIGHT_MM = 1.5;
+/** A piece's top stays this far below the emitter centre (build rule). */
+export const LAMP_HEADROOM_MM = 8;
 
-/** Inverse of {@link magnificationAt}: the height that produces magnification `m`. */
-export function heightForMagnification(bulbZ: number, m: number): number {
-  if (m <= 1) return 0;
-  return bulbZ * (1 - 1 / m);
-}
+export const DEFAULT_LAMP_HEIGHT_MM = 40;
+export const DEFAULT_GLASS_DIAMETER_MM = 45;
+export const DEFAULT_EMITTER_LATERAL_MM = 8;
+export const DEFAULT_EMITTER_AXIAL_MM = 4;
 
-/**
- * Radius of the penumbra disc a tile at magnification `m` produces, in mm on
- * the wall. The soft shadow is the hard shadow convolved with this disc, which
- * is exact for a uniform disc source.
- */
-export function penumbraRadius(bulbRadius: number, m: number): number {
-  return Math.max(0, bulbRadius * (m - 1));
-}
-
-/** Full 0–100 % width of a shadow edge's blur, in mm. Twice the disc radius. */
-export function penumbraWidth(bulbRadius: number, m: number): number {
-  return 2 * penumbraRadius(bulbRadius, m);
-}
-
-/**
- * Largest magnification whose blur still fits the budget.
- *
- * Inverting `blur = 2·R·(m - 1)`. Never returns less than 1 — a tile lying on
- * the board has `m = 1` and casts a perfectly sharp shadow of its own size.
- */
-export function maxMagnificationForBlur(bulbRadius: number, blurBudgetMm: number): number {
-  if (bulbRadius <= 0) return Number.POSITIVE_INFINITY;
-  return 1 + Math.max(0, blurBudgetMm) / (2 * bulbRadius);
-}
-
-/**
- * The feasible band of *top* magnifications for a piece standing on the board.
- *
- * The lower bound is the shortest piece worth printing — effectively a flat
- * plate, whose shadow is its own footprint. The upper bound is whichever bites
- * first: the blur budget, the frame depth, or the bulb keep-out.
- */
-export function magnificationBand(
-  scene: SceneConfig,
-  blurBudgetMm: number,
-): { readonly min: number; readonly max: number } {
-  const bulbZ = scene.bulb.center.z;
-  const min = magnificationAt(bulbZ, Math.min(scene.minPieceHeight, bulbZ * 0.5));
-  const ceiling = Math.min(scene.frameDepth, bulbZ - scene.bulb.radius - scene.bulbClearance);
-  const byDepth = magnificationAt(bulbZ, Math.max(scene.minPieceHeight, ceiling));
-  const byBlur = maxMagnificationForBlur(scene.bulb.radius, blurBudgetMm);
-  return { min, max: Math.max(min, Math.min(byDepth, byBlur)) };
-}
-
-/**
- * Radius of the bright disc around the bulb axis that nothing can shadow.
- *
- * For pieces standing on the board this is essentially zero, and that is worth
- * stating: a piece at the board casts its own footprint, so even the area right
- * under the bulb can be darkened by laying something flat there. The bright
- * halo was a consequence of floating tiles, which had to sit at `ρ/m` and so
- * could never reach inward past the glass.
- *
- * What remains is the radius within which a piece of usable height would foul
- * the bulb.
- */
-export function unshadeableRadius(scene: SceneConfig): number {
-  const keepOut = scene.bulb.radius + scene.bulbClearance;
-  const gap = scene.bulb.center.z - scene.minPieceHeight;
-  if (gap >= keepOut) return 0;
-  return Math.sqrt(Math.max(0, keepOut * keepOut - gap * gap));
-}
-
-/**
- * Tallest piece allowed at this distance from the bulb axis, in mm.
- *
- * Near the axis the bulb is directly overhead, so a piece has to stay short to
- * clear the glass; further out it can rise to the full frame depth.
- */
-export function maxHeightAtRadius(scene: SceneConfig, radius: number): number {
-  const keepOut = scene.bulb.radius + scene.bulbClearance;
-  const ceiling = Math.min(scene.frameDepth, scene.bulb.center.z - 1);
-  if (radius >= keepOut) return ceiling;
-  // The piece's top corner must stay outside a sphere of `keepOut` about the bulb.
-  return Math.min(ceiling, scene.bulb.center.z - Math.sqrt(keepOut * keepOut - radius * radius));
-}
-
-/**
- * Project a point onto the wall through the bulb's centre.
- *
- * Returns `null` when the point is at or above the bulb plane, where the ray
- * never reaches the wall going forward.
- */
-export function projectToWall(bulb: Bulb, p: Vec3): Vec2 | null {
-  const gap = bulb.center.z - p.z;
-  if (gap <= 1e-9) return null;
-  const m = bulb.center.z / gap;
+/** A board of the given aspect (width / height) with the lamp at its centre. */
+export function defaultScene(aspect: number, boardLongSideMm = 400): Scene {
+  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const width = a >= 1 ? boardLongSideMm : boardLongSideMm * a;
+  const height = a >= 1 ? boardLongSideMm / a : boardLongSideMm;
   return {
-    x: bulb.center.x + m * (p.x - bulb.center.x),
-    y: bulb.center.y + m * (p.y - bulb.center.y),
+    board: { width, height },
+    lamp: {
+      x: 0,
+      y: 0,
+      heightMm: DEFAULT_LAMP_HEIGHT_MM,
+      glassDiameterMm: DEFAULT_GLASS_DIAMETER_MM,
+      emitterLateralMm: DEFAULT_EMITTER_LATERAL_MM,
+      emitterAxialMm: DEFAULT_EMITTER_AXIAL_MM,
+    },
   };
 }
 
-/** Scale a wall-parallel point about the bulb axis — the shadow of a tile point. */
-export function scaleAboutAxis(bulb: Bulb, p: Vec2, m: number): Vec2 {
-  return {
-    x: bulb.center.x + m * (p.x - bulb.center.x),
-    y: bulb.center.y + m * (p.y - bulb.center.y),
-  };
-}
-
-/**
- * Inverse of {@link scaleAboutAxis}: where a tile must sit for its shadow to
- * land on `wallPoint`.
- */
-export function unscaleAboutAxis(bulb: Bulb, wallPoint: Vec2, m: number): Vec2 {
-  return {
-    x: bulb.center.x + (wallPoint.x - bulb.center.x) / m,
-    y: bulb.center.y + (wallPoint.y - bulb.center.y) / m,
-  };
-}
-
-/** Distance from the bulb axis, in the wall plane. */
-export function radiusFromAxis(bulb: Bulb, p: Vec2): number {
-  return Math.hypot(p.x - bulb.center.x, p.y - bulb.center.y);
-}
-
-/**
- * Build a scene for a target of the given aspect ratio.
- *
- * The bulb sits at the centre by default; callers reposition it once they know
- * where the target is light. Its height is chosen so the frame depth is usable:
- * deep enough that the feasible magnification band is not pinched shut by the
- * bulb keep-out.
- */
-export function defaultScene(
-  aspect: number,
-  maxWallSizeMm = 400,
-  bulbDiameterMm: number = DEFAULT_BULB_DIAMETER_MM,
-): SceneConfig {
-  const width = aspect >= 1 ? maxWallSizeMm : maxWallSizeMm * aspect;
-  const height = aspect >= 1 ? maxWallSizeMm / aspect : maxWallSizeMm;
-  const radius = Math.max(0.5, bulbDiameterMm / 2);
-  // The bulb needs room for its own radius, the keep-out, and a usable band of
-  // tile heights below that. 4× the radius plus a fixed margin gives a band
-  // that stays open for bulbs from a 5 mm chip up to a 60 mm globe.
-  const bulbZ = Math.round(Math.max(60, 4 * radius + 40));
-  return {
-    wall: { width, height },
-    bulb: { center: { x: 0, y: 0, z: bulbZ }, radius },
-    frameDepth: bulbZ - radius - DEFAULT_BULB_CLEARANCE_MM,
-    minPieceHeight: DEFAULT_MIN_PIECE_HEIGHT_MM,
-    bulbClearance: DEFAULT_BULB_CLEARANCE_MM,
-  };
-}
-
-export function validateScene(s: SceneConfig): void {
-  if (s.wall.width <= 0 || s.wall.height <= 0) {
-    throw new Error('wall extents must be positive');
+/** Human-readable problems with a scene; empty when it is usable. */
+export function validateScene(scene: Scene): string[] {
+  const errors: string[] = [];
+  const { board, lamp } = scene;
+  if (!(board.width > 0 && board.height > 0)) errors.push('board must have positive size');
+  if (Math.abs(lamp.x) > board.width / 2 || Math.abs(lamp.y) > board.height / 2) {
+    errors.push('lamp axis must be on the board');
   }
-  if (s.bulb.radius <= 0) throw new Error('bulb radius must be > 0');
-  if (s.bulb.center.z <= 0) throw new Error('bulb must sit above the wall');
-  if (s.minPieceHeight <= 0) throw new Error('minPieceHeight must be > 0');
-  if (s.frameDepth <= s.minPieceHeight) {
-    throw new Error('frameDepth must leave room above minPieceHeight');
+  if (!(lamp.glassDiameterMm > 0)) errors.push('glass diameter must be positive');
+  if (!(lamp.heightMm > LAMP_HEADROOM_MM + MIN_PIECE_HEIGHT_MM)) {
+    errors.push(`lamp height must exceed ${String(LAMP_HEADROOM_MM + MIN_PIECE_HEIGHT_MM)} mm`);
   }
-  if (s.bulb.center.z <= s.bulb.radius + s.bulbClearance + s.minPieceHeight) {
-    throw new Error('bulb sits too low for any piece to clear it');
+  if (lamp.emitterLateralMm < 0 || lamp.emitterAxialMm < 0) {
+    errors.push('emitter size cannot be negative');
   }
+  if (lamp.emitterLateralMm > lamp.glassDiameterMm || lamp.emitterAxialMm > lamp.glassDiameterMm) {
+    errors.push('emitter cannot be larger than the glass');
+  }
+  return errors;
 }
 
-/** Convert a world wall point to image UV. `v` runs top-down. */
-export function wallToUv(wall: { width: number; height: number }, p: Vec2): Vec2 {
-  return {
-    x: (p.x + wall.width / 2) / wall.width,
-    y: 1 - (p.y + wall.height / 2) / wall.height,
-  };
+/** Radius of the keep-out sphere round the emitter centre. */
+export function keepOutRadius(scene: Scene): number {
+  return scene.lamp.glassDiameterMm / 2 + GLASS_CLEARANCE_MM;
 }
 
-/** Convert image UV (v top-down) to a world wall point. */
-export function uvToWall(wall: { width: number; height: number }, uv: Vec2): Vec2 {
-  return {
-    x: (uv.x - 0.5) * wall.width,
-    y: (0.5 - uv.y) * wall.height,
-  };
+/**
+ * Tallest solid allowed at radius `r` from the lamp axis such that it stays
+ * ≥ 6 mm from the glass. `+∞` outside the keep-out sphere's shadow on the
+ * board, `0` where even the board is too close.
+ */
+export function glassClearHeight(scene: Scene, r: number): number {
+  const rg = keepOutRadius(scene);
+  if (r >= rg) return Number.POSITIVE_INFINITY;
+  return Math.max(0, scene.lamp.heightMm - Math.sqrt(rg * rg - r * r));
+}
+
+/** Global height cap of the build rules: `h ≤ Lz − 8`. */
+export function maxSolidHeight(scene: Scene): number {
+  return scene.lamp.heightMm - LAMP_HEADROOM_MM;
+}
+
+/** Radical inverse in `base` — the Halton sequence's building block. */
+function radicalInverse(i: number, base: number): number {
+  let f = 1;
+  let r = 0;
+  let k = i;
+  while (k > 0) {
+    f /= base;
+    r += f * (k % base);
+    k = Math.floor(k / base);
+  }
+  return r;
+}
+
+/**
+ * `n` deterministic points spread through the emitter ellipsoid, in world mm.
+ *
+ * Halton points rejected to the unit ball: low-discrepancy, so 32 samples give
+ * a smoother penumbra than 32 random ones, and identical on every run. A zero
+ * emitter collapses to its centre — one sample is exact for a point source.
+ */
+export function emitterSamples(scene: Scene, n: number): Vec3[] {
+  const { lamp } = scene;
+  const centre = { x: lamp.x, y: lamp.y, z: lamp.heightMm };
+  if ((lamp.emitterLateralMm <= 0 && lamp.emitterAxialMm <= 0) || n <= 1) return [centre];
+  const out: Vec3[] = [];
+  for (let i = 1; out.length < n && i < n * 100; i++) {
+    const u = 2 * radicalInverse(i, 2) - 1;
+    const v = 2 * radicalInverse(i, 3) - 1;
+    const w = 2 * radicalInverse(i, 5) - 1;
+    if (u * u + v * v + w * w > 1) continue;
+    out.push({
+      x: centre.x + (u * lamp.emitterLateralMm) / 2,
+      y: centre.y + (v * lamp.emitterLateralMm) / 2,
+      z: centre.z + (w * lamp.emitterAxialMm) / 2,
+    });
+  }
+  return out;
+}
+
+/**
+ * Width of the shadow edge cast by a rim piece at `r ≈ ρ·b` onto `b`
+ * (amendment 4): the lateral term is the emitter seen through magnification
+ * `1/ρ − 1`; the axial term is how far `b` moves per mm of emitter height.
+ */
+export function penumbraMm(scene: Scene, rho: number, b: number): number {
+  const { emitterLateralMm: lat, emitterAxialMm: ax, heightMm: lz } = scene.lamp;
+  return lat * (1 / rho - 1) + (ax * b * (1 - rho)) / (rho * lz);
 }

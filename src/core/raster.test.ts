@@ -9,7 +9,7 @@ import {
   discBlur,
   distanceTransform,
   erode,
-  gridForWall,
+  gridForBoard,
   labelToMask,
   maskGet,
   maskToField,
@@ -49,7 +49,7 @@ describe('binarize', () => {
 });
 
 describe('grid mapping', () => {
-  const spec = gridForWall({ width: 400, height: 200 }, 256);
+  const spec = gridForBoard({ width: 400, height: 200 }, 256);
 
   it('keeps pixels square', () => {
     expect(spec.width).toBe(256);
@@ -77,7 +77,7 @@ describe('grid mapping', () => {
 });
 
 describe('rasterizeRing', () => {
-  const spec = gridForWall({ width: 100, height: 100 }, 100);
+  const spec = gridForBoard({ width: 100, height: 100 }, 100);
 
   it('fills a square with the right area', () => {
     const ring: Ring = [
@@ -226,7 +226,7 @@ describe('discBlur', () => {
 });
 
 describe('nearestSeedLabels', () => {
-  const spec = gridForWall({ width: 100, height: 100 }, 50);
+  const spec = gridForBoard({ width: 100, height: 100 }, 50);
 
   it('partitions a mask between seeds and leaves outside unlabelled', () => {
     const mask = createMask(spec.width, spec.height);

@@ -143,7 +143,7 @@ export function pointInRing(ring: Ring, p: Vec2): boolean {
 }
 
 /** Perpendicular distance from `p` to the segment `a`–`b`. */
-function distanceToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+export function distanceToSegment(p: Vec2, a: Vec2, b: Vec2): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lenSq = dx * dx + dy * dy;
@@ -399,4 +399,175 @@ export function ringsOverlap(a: Ring, b: Ring): boolean {
   if (pa && pointInRing(b, pa)) return true;
   if (pb && pointInRing(a, pb)) return true;
   return false;
+}
+
+/**
+ * Smallest distance between two simple rings, `0` when they overlap.
+ *
+ * For disjoint polygons the closest pair always involves a vertex of one and
+ * an edge of the other, so vertex–segment distances both ways are exact.
+ */
+export function ringDistance(a: Ring, b: Ring): number {
+  if (ringsOverlap(a, b)) return 0;
+  let best = Number.POSITIVE_INFINITY;
+  const pass = (p: Ring, q: Ring): void => {
+    for (const v of p) {
+      for (let j = 0; j < q.length; j++) {
+        const q1 = q[j];
+        const q2 = q[(j + 1) % q.length];
+        if (!q1 || !q2) continue;
+        const d = distanceToSegment(v, q1, q2);
+        if (d < best) best = d;
+      }
+    }
+  };
+  pass(a, b);
+  pass(b, a);
+  return best;
+}
+
+/** True when every turn of the ring goes the same way (collinear allowed). */
+export function isConvex(ring: Ring): boolean {
+  const n = ring.length;
+  if (n < 3) return false;
+  let sign = 0;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % n];
+    const c = ring[(i + 2) % n];
+    if (!a || !b || !c) return false;
+    const o = orientation(a, b, c);
+    if (Math.abs(o) < 1e-12) continue;
+    const s = Math.sign(o);
+    if (sign === 0) sign = s;
+    else if (s !== sign) return false;
+  }
+  return sign !== 0;
+}
+
+/**
+ * Minimum caliper width of a convex ring: the narrowest slot it fits through.
+ * For a convex polygon the narrowest direction is always normal to an edge.
+ */
+export function minWidth(ring: Ring): number {
+  const n = ring.length;
+  if (n < 3) return 0;
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % n];
+    if (!a || !b) continue;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1e-12) continue;
+    const nx = -(b.y - a.y) / len;
+    const ny = (b.x - a.x) / len;
+    let far = 0;
+    for (const p of ring) far = Math.max(far, Math.abs((p.x - a.x) * nx + (p.y - a.y) * ny));
+    if (far < best) best = far;
+  }
+  return Number.isFinite(best) ? best : 0;
+}
+
+/** Signed distance from `p` to the nearest edge line of a CCW convex ring; positive inside. */
+function convexDepth(ring: Ring, p: Vec2): number {
+  let depth = Number.POSITIVE_INFINITY;
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % n];
+    if (!a || !b) continue;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1e-12) continue;
+    const d = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / len;
+    if (d < depth) depth = d;
+  }
+  return depth;
+}
+
+/**
+ * Radius of the largest inscribed circle of a CCW convex ring.
+ *
+ * The depth function is concave over a convex polygon, so a coarse grid
+ * followed by a shrinking pattern search converges on the true maximum.
+ */
+export function convexInradius(ring: Ring): number {
+  if (ring.length < 3) return 0;
+  const ccw = toCounterClockwise(ring);
+  const bb = bounds(ccw);
+  let best = centroid(ccw);
+  let bestD = convexDepth(ccw, best);
+  const steps = 8;
+  for (let i = 0; i <= steps; i++) {
+    for (let j = 0; j <= steps; j++) {
+      const p = {
+        x: bb.minX + ((bb.maxX - bb.minX) * i) / steps,
+        y: bb.minY + ((bb.maxY - bb.minY) * j) / steps,
+      };
+      const d = convexDepth(ccw, p);
+      if (d > bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+  }
+  let step = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) / steps;
+  while (step > 1e-3) {
+    let moved = false;
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ] as const) {
+      const p = { x: best.x + dx * step, y: best.y + dy * step };
+      const d = convexDepth(ccw, p);
+      if (d > bestD) {
+        bestD = d;
+        best = p;
+        moved = true;
+      }
+    }
+    if (!moved) step /= 2;
+  }
+  return Math.max(0, bestD);
+}
+
+/**
+ * Clip the ray `origin + t·dir` (t ≥ 0) against a CCW convex ring shrunk by
+ * `inset`. Returns the parameter interval inside, or `null`.
+ */
+export function clipRayConvex(
+  ring: Ring,
+  origin: Vec2,
+  dir: Vec2,
+  inset = 0,
+): { t0: number; t1: number } | null {
+  let t0 = 0;
+  let t1 = Number.POSITIVE_INFINITY;
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % n];
+    if (!a || !b) continue;
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    const len = Math.hypot(ex, ey);
+    if (len < 1e-12) continue;
+    // Inside means (e × (p − a)) / |e| ≥ inset, which is linear in t.
+    const c0 = (ex * (origin.y - a.y) - ey * (origin.x - a.x)) / len - inset;
+    const c1 = (ex * dir.y - ey * dir.x) / len;
+    if (Math.abs(c1) < 1e-15) {
+      if (c0 < 0) return null;
+      continue;
+    }
+    const t = -c0 / c1;
+    if (c1 > 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return null;
+  }
+  return Number.isFinite(t1) ? { t0, t1 } : null;
 }

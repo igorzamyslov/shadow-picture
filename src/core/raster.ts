@@ -7,7 +7,7 @@
  * grid resolution costs accuracy, never blockiness.
  */
 
-import { type Ring, type Vec2, type WallExtents } from './types';
+import { type Ring, type Vec2, type BoardExtents } from './types';
 
 export interface RasterImage {
   readonly width: number;
@@ -31,7 +31,7 @@ export interface Field {
 }
 
 /**
- * Maps a pixel grid onto a region of the wall plane.
+ * Maps a pixel grid onto a region of the board plane.
  *
  * Pixel `(0, 0)` is the top-left corner of the region, so `v` runs top-down to
  * match image conventions while world `+y` runs up.
@@ -39,7 +39,7 @@ export interface Field {
 export interface GridSpec {
   readonly width: number;
   readonly height: number;
-  readonly wall: WallExtents;
+  readonly board: BoardExtents;
 }
 
 const REC_709_R = 0.2126;
@@ -103,37 +103,37 @@ export function resampleMask(mask: Mask, width: number, height: number): Mask {
 }
 
 /**
- * A grid covering the wall at roughly `targetLongSide` pixels on its longer
+ * A grid covering the board at roughly `targetLongSide` pixels on its longer
  * axis, with pixels kept square so distances in pixels are isotropic.
  */
-export function gridForWall(wall: WallExtents, targetLongSide: number): GridSpec {
-  const long = Math.max(wall.width, wall.height);
+export function gridForBoard(board: BoardExtents, targetLongSide: number): GridSpec {
+  const long = Math.max(board.width, board.height);
   const scale = targetLongSide / long;
   return {
-    width: Math.max(4, Math.round(wall.width * scale)),
-    height: Math.max(4, Math.round(wall.height * scale)),
-    wall,
+    width: Math.max(4, Math.round(board.width * scale)),
+    height: Math.max(4, Math.round(board.height * scale)),
+    board,
   };
 }
 
-/** Millimetres per pixel. Pixels are square by construction of {@link gridForWall}. */
+/** Millimetres per pixel. Pixels are square by construction of {@link gridForBoard}. */
 export function mmPerPixel(spec: GridSpec): number {
-  return spec.wall.width / spec.width;
+  return spec.board.width / spec.width;
 }
 
 /** World point → fractional pixel coordinates. */
 export function worldToPixel(spec: GridSpec, p: Vec2): Vec2 {
   return {
-    x: ((p.x + spec.wall.width / 2) / spec.wall.width) * spec.width,
-    y: ((spec.wall.height / 2 - p.y) / spec.wall.height) * spec.height,
+    x: ((p.x + spec.board.width / 2) / spec.board.width) * spec.width,
+    y: ((spec.board.height / 2 - p.y) / spec.board.height) * spec.height,
   };
 }
 
 /** Pixel centre → world point. */
 export function pixelToWorld(spec: GridSpec, px: number, py: number): Vec2 {
   return {
-    x: ((px + 0.5) / spec.width - 0.5) * spec.wall.width,
-    y: (0.5 - (py + 0.5) / spec.height) * spec.wall.height,
+    x: ((px + 0.5) / spec.width - 0.5) * spec.board.width,
+    y: (0.5 - (py + 0.5) / spec.height) * spec.board.height,
   };
 }
 
@@ -186,6 +186,65 @@ export function rasterizeRing(spec: GridSpec, ring: Ring, out: Mask): void {
       for (let x = from; x <= to; x++) out.data[row + x] = 1;
     }
   }
+}
+
+/**
+ * Visit every pixel whose centre lies inside `ring` (even-odd), without
+ * allocating a full-size mask. The visitor returns `false` to stop early, which
+ * is what makes rejecting thousands of candidate footprints cheap.
+ *
+ * Returns `false` if the visitor stopped the walk.
+ */
+export function forEachPixelInRing(
+  spec: GridSpec,
+  ring: Ring,
+  visit: (index: number, px: number, py: number) => boolean,
+): boolean {
+  const n = ring.length;
+  if (n < 3) return true;
+  const px: number[] = [];
+  const py: number[] = [];
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const p of ring) {
+    const q = worldToPixel(spec, p);
+    px.push(q.x);
+    py.push(q.y);
+    if (q.y < minY) minY = q.y;
+    if (q.y > maxY) maxY = q.y;
+  }
+  const yStart = Math.max(0, Math.floor(minY));
+  const yEnd = Math.min(spec.height - 1, Math.ceil(maxY));
+  const crossings: number[] = [];
+  for (let y = yStart; y <= yEnd; y++) {
+    const sampleY = y + 0.5;
+    crossings.length = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const ay = py[i] ?? 0;
+      const by = py[j] ?? 0;
+      if (ay > sampleY === by > sampleY) continue;
+      const ax = px[i] ?? 0;
+      const bx = px[j] ?? 0;
+      crossings.push(ax + ((sampleY - ay) / (by - ay)) * (bx - ax));
+    }
+    if (crossings.length < 2) continue;
+    crossings.sort((a, b) => a - b);
+    for (let c = 0; c + 1 < crossings.length; c += 2) {
+      const from = Math.max(0, Math.ceil((crossings[c] ?? 0) - 0.5));
+      const to = Math.min(spec.width - 1, Math.floor((crossings[c + 1] ?? 0) - 0.5));
+      const row = y * spec.width;
+      for (let x = from; x <= to; x++) {
+        if (!visit(row + x, x, y)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** A grid over the board at (very nearly) `mmPerPx` millimetres per pixel. */
+export function gridAtResolution(board: BoardExtents, mmPerPx: number): GridSpec {
+  return gridForBoard(board, Math.max(board.width, board.height) / mmPerPx);
 }
 
 /** Rasterise a ring into a fresh mask of the grid's size. */
@@ -334,7 +393,7 @@ export function discBlur(field: Field, radiusPx: number): Field {
       for (let dy = -rInt; dy <= rInt; dy++) {
         const hw = halfWidths[dy + rInt] ?? -1;
         if (hw < 0) continue;
-        // Clamp the sampled row to the edge so the wall's border does not act
+        // Clamp the sampled row to the edge so the board's border does not act
         // as an artificial light source.
         const sy = Math.min(height - 1, Math.max(0, y + dy));
         const base = sy * stride;

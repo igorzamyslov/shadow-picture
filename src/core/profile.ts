@@ -1,0 +1,347 @@
+/**
+ * The target in polar form about the lamp axis, and the choice of that axis.
+ *
+ * Every later stage reasons per ray: a board point at radius p on ray θ is dark
+ * iff some solid nearer the lamp on that ray reaches past p. So the target is
+ * reduced to its dark runs `[a_k, b_k]` along 720 rays, and everything the
+ * solver builds is judged against those runs.
+ */
+
+import {
+  type GridSpec,
+  type Mask,
+  dilate,
+  distanceTransform,
+  erode,
+  gridAtResolution,
+  mmPerPixel,
+  resampleMask,
+} from './raster';
+import { keepOutRadius } from './scene';
+import { type PolarProfile, type Run, type Scene, type Vec2 } from './types';
+
+export type { PolarProfile, Run } from './types';
+
+export const PROFILE_BINS = 720;
+/** Runs shorter than this along a ray are sampling noise, not picture. */
+const MIN_RUN_MM = 1;
+
+export interface ProfileOptions {
+  readonly bins?: number;
+  /** Open/close radius applied to the target first; 0 skips filtering. */
+  readonly filterRadiusMm?: number;
+  /** Runs on one ray separated by at most this much are merged (amendment 3). */
+  readonly mergeGapMm?: number;
+  readonly rStepMm?: number;
+}
+
+/**
+ * Remove detail the penumbra cannot reproduce: opening deletes slivers and
+ * specks, closing fills nicks and pinholes. Solving for detail that will be
+ * blurred away only buys pieces that do nothing.
+ */
+export function prefilterTarget(grid: GridSpec, target: Mask, radiusMm: number): Mask {
+  const rPx = radiusMm / mmPerPixel(grid);
+  if (rPx < 0.5) return target;
+  const opened = dilate(erode(target, rPx), rPx);
+  return erode(dilate(opened, rPx), rPx);
+}
+
+/** Centre angle of bin `i`. */
+export function binAngle(bins: number, i: number): number {
+  return ((i + 0.5) * 2 * Math.PI) / bins;
+}
+
+/** Bin containing direction `(dx, dy)` from the axis. */
+export function binOfDirection(bins: number, dx: number, dy: number): number {
+  let t = Math.atan2(dy, dx);
+  if (t < 0) t += 2 * Math.PI;
+  const i = Math.floor((t / (2 * Math.PI)) * bins);
+  return i >= bins ? bins - 1 : i;
+}
+
+/** Distance along direction `(ux, uy)` from `(cx, cy)` to the board rectangle's edge. */
+function rayExit(grid: GridSpec, cx: number, cy: number, ux: number, uy: number): number {
+  const hw = grid.board.width / 2;
+  const hh = grid.board.height / 2;
+  let t = Number.POSITIVE_INFINITY;
+  if (ux > 1e-12) t = Math.min(t, (hw - cx) / ux);
+  else if (ux < -1e-12) t = Math.min(t, (-hw - cx) / ux);
+  if (uy > 1e-12) t = Math.min(t, (hh - cy) / uy);
+  else if (uy < -1e-12) t = Math.min(t, (-hh - cy) / uy);
+  return Math.max(0, t);
+}
+
+/** Dark runs along one ray, unmerged. Sampled at pixel centres, nearest. */
+function marchRay(
+  grid: GridSpec,
+  target: Mask,
+  cx: number,
+  cy: number,
+  theta: number,
+  step: number,
+  rLimit = Number.POSITIVE_INFINITY,
+): Run[] {
+  const ux = Math.cos(theta);
+  const uy = Math.sin(theta);
+  const rEnd = Math.min(rayExit(grid, cx, cy, ux, uy), rLimit);
+  const sx = grid.width / grid.board.width;
+  const sy = grid.height / grid.board.height;
+  const ox = grid.board.width / 2;
+  const oy = grid.board.height / 2;
+  const runs: Run[] = [];
+  let start = -1;
+  let prevR = 0;
+  for (let r = 0; r < rEnd; r += step) {
+    const ix = Math.floor((cx + r * ux + ox) * sx);
+    const iy = Math.floor((oy - (cy + r * uy)) * sy);
+    const inside =
+      ix >= 0 && iy >= 0 && ix < grid.width && iy < grid.height
+        ? target.data[iy * grid.width + ix] === 1
+        : false;
+    if (inside && start < 0) start = r === 0 ? 0 : (prevR + r) / 2;
+    else if (!inside && start >= 0) {
+      runs.push({ a: start, b: (prevR + r) / 2 });
+      start = -1;
+    }
+    prevR = r;
+  }
+  // A run still open at the board edge ends at the edge: the picture cannot
+  // extend past the board, so neither should the cone.
+  if (start >= 0) runs.push({ a: start, b: rEnd });
+  return runs;
+}
+
+function mergeRuns(runs: readonly Run[], gap: number): Run[] {
+  const out: Run[] = [];
+  for (const r of runs) {
+    if (r.b - r.a < MIN_RUN_MM) continue;
+    const last = out[out.length - 1];
+    if (last && r.a - last.b <= gap) out[out.length - 1] = { a: last.a, b: r.b };
+    else out.push(r);
+  }
+  return out;
+}
+
+/**
+ * Polar profile of `target` about `axis`: per bin, the dark runs along the ray
+ * through the bin centre. Filters first (unless `filterRadiusMm` is 0), clamps
+ * runs at the board edge and merges near-touching runs.
+ */
+export function buildProfile(
+  grid: GridSpec,
+  target: Mask,
+  axis: Vec2,
+  options: ProfileOptions = {},
+): PolarProfile {
+  const bins = options.bins ?? PROFILE_BINS;
+  const filtered = prefilterTarget(grid, target, options.filterRadiusMm ?? 1.5);
+  const step = options.rStepMm ?? Math.min(0.25, mmPerPixel(grid) / 2);
+  const gap = options.mergeGapMm ?? 10;
+  const runs: Run[][] = [];
+  for (let i = 0; i < bins; i++) {
+    runs.push(mergeRuns(marchRay(grid, filtered, axis.x, axis.y, binAngle(bins, i), step), gap));
+  }
+  return { bins, center: axis, runs };
+}
+
+export interface RunHit {
+  /** 0-based run index on the ray. */
+  readonly index: number;
+  readonly run: Run;
+  readonly bin: number;
+  readonly r: number;
+}
+
+/** The run containing board point `(x, y)`, or `null` outside the target. */
+export function runAt(profile: PolarProfile, x: number, y: number): RunHit | null {
+  const dx = x - profile.center.x;
+  const dy = y - profile.center.y;
+  const r = Math.sqrt(dx * dx + dy * dy);
+  const bin = binOfDirection(profile.bins, dx, dy);
+  const runs = profile.runs[bin] ?? [];
+  for (let k = 0; k < runs.length; k++) {
+    const run = runs[k];
+    if (run && r >= run.a && r <= run.b) return { index: k, run, bin, r };
+  }
+  return null;
+}
+
+/** `b_1` per bin, `NaN` where the ray has no first run starting at the axis. */
+export function firstRunRadii(profile: PolarProfile): Float64Array {
+  const out = new Float64Array(profile.bins).fill(Number.NaN);
+  for (let i = 0; i < profile.bins; i++) {
+    const r = profile.runs[i]?.[0];
+    if (r) out[i] = r.b;
+  }
+  return out;
+}
+
+export function percentile(values: readonly number[], p: number): number {
+  if (values.length === 0) return Number.NaN;
+  const s = [...values].sort((a, b) => a - b);
+  const pos = (p / 100) * (s.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  const vl = s[lo] ?? 0;
+  const vh = s[hi] ?? vl;
+  return vl + (vh - vl) * (pos - lo);
+}
+
+export interface LampGate {
+  readonly pass: boolean;
+  readonly p10: number;
+  readonly needed: number;
+  /** Enlarge the picture about the lamp by this factor to pass. */
+  readonly scaleNeeded: number;
+}
+
+/**
+ * Amendment 6: a rim chip must sit clear of the glass at r ≈ ρ·b, so if a
+ * tenth of the outline is nearer than `(r_glass + 14)/ρ` the cluster would
+ * collide with the lamp. Refuse rather than produce a wrecked rim.
+ */
+export function lampGate(profile: PolarProfile, scene: Scene, rho: number): LampGate {
+  const b1: number[] = [];
+  for (const v of firstRunRadii(profile)) if (!Number.isNaN(v)) b1.push(v);
+  const needed = (scene.lamp.glassDiameterMm / 2 + 14) / rho;
+  const p10 = b1.length > 0 ? percentile(b1, 10) : 0;
+  const pass = b1.length > 0 && p10 >= needed;
+  return { pass, p10, needed, scaleNeeded: p10 > 0 ? needed / p10 : Number.POSITIVE_INFINITY };
+}
+
+export interface LampChoice {
+  readonly x: number;
+  readonly y: number;
+  readonly score: number;
+  /** Share of target area in the first run seen from the lamp (star-shapedness). */
+  readonly visibleFraction: number;
+  /** Share of bins with a second run. */
+  readonly laterBins: number;
+  /** Coefficient of variation of `b_1`. */
+  readonly b1Spread: number;
+  readonly candidates: number;
+  readonly rejected: number;
+}
+
+interface LampScore {
+  readonly score: number;
+  readonly visibleFraction: number;
+  readonly laterBins: number;
+  readonly b1Spread: number;
+}
+
+const LAMP_BINS = 180;
+
+function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, rLimit: number): LampScore | null {
+  const dth = (2 * Math.PI) / LAMP_BINS;
+  let total = 0;
+  let first = 0;
+  let later = 0;
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0; i < LAMP_BINS; i++) {
+    const runs = marchRay(grid, mask, x, y, binAngle(LAMP_BINS, i), 1, rLimit);
+    const r0 = runs[0];
+    if (!r0 || r0.a > 0) return null;
+    for (const r of runs) total += ((r.b * r.b - r.a * r.a) / 2) * dth;
+    first += ((r0.b * r0.b) / 2) * dth;
+    if (runs.length > 1) later++;
+    sum += r0.b;
+    sumSq += r0.b * r0.b;
+  }
+  const mean = sum / LAMP_BINS;
+  const cv = Math.sqrt(Math.max(0, sumSq / LAMP_BINS - mean * mean)) / Math.max(mean, 1e-9);
+  const visibleFraction = first / Math.max(total, 1e-9);
+  const laterBins = later / LAMP_BINS;
+  return {
+    score: visibleFraction - 0.3 * laterBins - 0.2 * cv,
+    visibleFraction,
+    laterBins,
+    b1Spread: cv,
+  };
+}
+
+/**
+ * Spec §4: among target points at least the keep-out radius from the edge,
+ * take the one from which the target is most star-shaped, with fewest later
+ * runs and the roundest first run. A coarse lattice then a local refinement;
+ * deterministic (first best in scan order wins ties). `null` if no point
+ * qualifies — the caller must report that, not guess.
+ */
+export function chooseLamp(grid: GridSpec, target: Mask, scene: Scene): LampChoice | null {
+  const coarse = gridAtResolution(grid.board, 2);
+  const mask = resampleMask(target, coarse.width, coarse.height);
+  const px = mmPerPixel(coarse);
+  const dt = distanceTransform(mask);
+  const need = keepOutRadius(scene) / px;
+  const ok = (ix: number, iy: number): boolean =>
+    ix >= 0 && iy >= 0 && ix < coarse.width && iy < coarse.height && (dt.data[iy * coarse.width + ix] ?? 0) >= need;
+
+  // Rays need only reach the far side of the target, not the board.
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (let iy = 0; iy < coarse.height; iy++) {
+    for (let ix = 0; ix < coarse.width; ix++) {
+      if (mask.data[iy * coarse.width + ix] !== 1) continue;
+      minX = Math.min(minX, ix);
+      maxX = Math.max(maxX, ix + 1);
+      minY = Math.min(minY, iy);
+      maxY = Math.max(maxY, iy + 1);
+    }
+  }
+  const worldX = (ix: number): number => (ix + 0.5) * px - coarse.board.width / 2;
+  const worldY = (iy: number): number => coarse.board.height / 2 - (iy + 0.5) * px;
+  const reachOf = (ix: number, iy: number): number =>
+    px * Math.hypot(Math.max(ix - minX, maxX - ix), Math.max(iy - minY, maxY - iy)) + 2;
+
+  interface Best {
+    readonly ix: number;
+    readonly iy: number;
+    readonly s: LampScore;
+  }
+  const state: { best: Best | null; candidates: number; rejected: number } = {
+    best: null,
+    candidates: 0,
+    rejected: 0,
+  };
+  const consider = (ix: number, iy: number): void => {
+    if (!ok(ix, iy)) return;
+    state.candidates++;
+    const s = scoreLamp(coarse, mask, worldX(ix), worldY(iy), reachOf(ix, iy));
+    if (!s) {
+      state.rejected++;
+      return;
+    }
+    if (!state.best || s.score > state.best.s.score) state.best = { ix, iy, s };
+  };
+
+  const lattice = Math.max(1, Math.round(10 / px));
+  for (let iy = lattice >> 1; iy < coarse.height; iy += lattice) {
+    for (let ix = lattice >> 1; ix < coarse.width; ix += lattice) consider(ix, iy);
+  }
+  // A thin target may have qualifying pixels the lattice stepped over.
+  if (state.candidates === 0) {
+    for (let iy = 0; iy < coarse.height; iy++) {
+      for (let ix = 0; ix < coarse.width; ix++) consider(ix, iy);
+    }
+  }
+  const coarseBest = state.best;
+  if (!coarseBest) return null;
+  for (let dy = -lattice; dy <= lattice; dy++) {
+    for (let dx = -lattice; dx <= lattice; dx++) {
+      if ((dx === 0 && dy === 0) || (dx + dy) % 2 !== 0) continue;
+      consider(coarseBest.ix + dx, coarseBest.iy + dy);
+    }
+  }
+  const final = state.best ?? coarseBest;
+  return {
+    x: worldX(final.ix),
+    y: worldY(final.iy),
+    ...final.s,
+    candidates: state.candidates,
+    rejected: state.rejected,
+  };
+}

@@ -1,10 +1,10 @@
 /**
  * Shared geometry and assembly types.
  *
- * World coordinates are millimetres. The backboard ("wall") lies in the plane
- * `z = 0`, spanning `x ∈ [-width/2, width/2]` and `y ∈ [-height/2, height/2]`,
- * with `+y` up. Everything the viewer sees lives at `z > 0`, between the
- * backboard and the bulb.
+ * World coordinates are millimetres. The board lies in the plane `z = 0`,
+ * spanning `x ∈ [-width/2, width/2]` and `y ∈ [-height/2, height/2]`, with `+y`
+ * up. The lamp stands on its axis through a hole in the board; every piece
+ * stands on the board at `z ≥ 0`.
  */
 
 export interface Vec2 {
@@ -22,124 +22,154 @@ export interface Vec3 {
  * A closed polyline. The closing edge from the last vertex back to the first
  * is implicit — do not repeat the first vertex at the end.
  *
- * Outer boundaries wind counter-clockwise (positive signed area), holes wind
- * clockwise.
+ * Outer boundaries wind counter-clockwise (positive signed area).
  */
 export type Ring = readonly Vec2[];
 
-/** A region with one outer boundary and any number of holes. */
-export interface Contour {
-  readonly outer: Ring;
-  readonly holes: readonly Ring[];
-}
-
-export interface WallExtents {
+export interface BoardExtents {
   readonly width: number;
   readonly height: number;
 }
 
 /**
- * The light. A real bulb is 25–60 mm across and its radius drives the whole
- * design, so it is never modelled as a point.
+ * The lamp: a bulb whose axis is normal to the board at `(x, y)`.
+ *
+ * The emitter is an ellipsoid, not a point and not the whole glass. Its axial
+ * extent matters ~R/Lz times more than its lateral one, so both are kept.
  */
-export interface Bulb {
-  readonly center: Vec3;
-  /** Radius in mm. A 25 mm bulb has `radius = 12.5`. */
-  readonly radius: number;
+export interface Lamp {
+  readonly x: number;
+  readonly y: number;
+  /** Emitter centre above the board, `Lz`. */
+  readonly heightMm: number;
+  /** Glass envelope; used only for keep-out. */
+  readonly glassDiameterMm: number;
+  readonly emitterLateralMm: number;
+  readonly emitterAxialMm: number;
 }
 
-export interface SceneConfig {
-  readonly wall: WallExtents;
-  readonly bulb: Bulb;
-  /** Usable depth in front of the board, in mm. Pieces are kept inside it. */
-  readonly frameDepth: number;
-  /** Shortest piece worth printing, in mm. */
-  readonly minPieceHeight: number;
-  /** Keep-out distance between any piece and the bulb's surface, in mm. */
-  readonly bulbClearance: number;
+export interface Scene {
+  readonly board: BoardExtents;
+  readonly lamp: Lamp;
 }
 
 /**
- * One printed piece: a solid standing on the board.
+ * A tilted plane capping a piece's top: `z = z0 + gx·x + gy·y` in world
+ * coordinates. `null` means no cap — the top is the pure cone.
+ */
+export type TopPlane = {
+  readonly z0: number;
+  readonly gx: number;
+  readonly gy: number;
+} | null;
+
+export type PieceRole = 'rim' | 'inner' | 'stray' | 'tile';
+
+/**
+ * One printed piece: a z-graph prism standing on the board.
  *
- * This is the whole model in one type. A piece occupies `z ∈ [0, top]`, so it
- * blocks light across a *range* of heights and its shadow is the union of its
- * cross-section scaled from `m = 1` at the board up to `topMagnification` — a
- * radial sweep, not a single scaled copy. That sweep is what fills the seams
- * between neighbouring pieces, and it lets one piece do the work of several.
- *
- * Because scaling about the bulb axis preserves angles, a piece whose base is
- * an arc sector sweeps *exactly* an annular sector. That is why the target is
- * cut up in polar coordinates rather than into pebbles.
- *
- * Standing on the board means no pegs and no drilled holes: the build is N
- * solids glued to their outlines on a printed template.
+ * Its top is `h = max(minHeightMm, min(cone, plane, glassClear))` over the
+ * footprint (see `cone.ts`), so the footprint, the plane and the scene's
+ * profile are all an exporter needs to rebuild the exact solid.
  */
 export interface Piece {
   readonly id: number;
-  /** Cross-section where the piece meets the board, in world mm. */
-  readonly base: Ring;
-  /** Height of the top face above the board, in mm. */
-  readonly top: number;
-  /**
-   * Top cross-section relative to the base: scaled about the base centroid by
-   * `taper` and shifted by `lean`. `taper = 1`, `lean = (0,0)` is a straight
-   * prism. Both exist for looks — a field of identical upright slabs reads as
-   * machinery, and a lean also breaks the concentric rings the polar
-   * decomposition would otherwise produce.
-   */
-  readonly taper: number;
-  readonly lean: Vec2;
-  /** `Lz / (Lz - top)` — how far this piece's shadow sweeps outward. */
-  readonly topMagnification: number;
-  /**
-   * True when the piece exists only to fill the face-on silhouette and its
-   * shadow lands inside already-dark area.
-   */
-  readonly decorative: boolean;
+  /** Convex or simple polygon, counter-clockwise, world mm. */
+  readonly footprint: Ring;
+  readonly role: PieceRole;
+  readonly plane: TopPlane;
+  readonly minHeightMm: number;
 }
 
-export interface AssemblyMetrics {
-  /** Intersection-over-union of the soft shadow against the target. */
-  readonly softIou: number;
-  /** Fraction of target area that ends up at least half-shadowed. */
-  readonly coverage: number;
-  /** Fraction of at-least-half-shadowed area that lies inside the target. */
-  readonly precision: number;
-  /**
-   * Mean illumination outside the target minus mean illumination inside it, in
-   * `[0, 1]`. A blurred picture can score a fine IoU while being invisible;
-   * this is what catches that.
-   */
-  readonly contrast: number;
-  readonly pieceCount: number;
-  readonly decorativeCount: number;
-  /** Enclosed volume of all pieces, in mm³. */
-  readonly volumeMm3: number;
-  /**
-   * Estimated filament actually used, in mm³ — walls plus sparse infill, not
-   * the solid volume. Reporting the solid figure overstates a hollow print by
-   * roughly five times and makes every result look unaffordable.
-   */
-  readonly filamentMm3: number;
-  /** Radius of the bright disc around the bulb that cannot be shadowed. */
-  readonly unshadeableRadius: number;
-  /** Widest penumbra any piece produces, in mm on the wall. */
-  readonly maxBlur: number;
-  /**
-   * How much the piece gives away, in `[0, 1]`: the overlap between the
-   * footprints seen face-on and the shadow they cast. Low means you cannot read
-   * the picture off the unlit object, which is the point of the whole exercise.
-   */
-  readonly tellTale: number;
-  /** Fraction of `B` filled by piece footprints, or 1 when no `B` was given. */
-  readonly silhouetteFill: number;
-  /** Fraction of piece footprints lying inside `B`. 1 when no `B` was given. */
-  readonly silhouetteContainment: number;
+export interface Run {
+  /** Inner radius of a dark run on a ray from the lamp axis. */
+  readonly a: number;
+  /** Outer radius. The cone on this run reaches the board exactly here. */
+  readonly b: number;
 }
+
+/**
+ * The target in polar form about the lamp axis: per angular bin, the dark runs
+ * along the ray through the bin centre, innermost first.
+ */
+export interface PolarProfile {
+  readonly bins: number;
+  /** Lamp axis the profile is taken about. */
+  readonly center: Vec2;
+  readonly runs: readonly (readonly Run[])[];
+}
+
+export interface DroppedFeature {
+  /** 1-based run index on the ray (2 = first run beyond the main one). */
+  readonly run: number;
+  readonly bins: number;
+  readonly uncoveredBins: number;
+  readonly reason: string;
+}
+
+export interface SolveReport {
+  readonly infeasibleBins: number;
+  /** The (bin, run) pairs behind `infeasibleBins`, for overlays and tests. */
+  readonly infeasible?: readonly { readonly bin: number; readonly run: number }[];
+  readonly droppedFeatures: readonly DroppedFeature[];
+  /** Set when the picture is too small round the lamp to solve at all. */
+  readonly lampGate?: { readonly scaleNeeded: number };
+  /** Mosaic only: how far the silhouette had to overhang the target, mm². */
+  readonly silhouetteOverhang?: number;
+  readonly notes: readonly string[];
+}
+
+export interface RunCoverage {
+  /** 1-based run index. */
+  readonly run: number;
+  /** Bins on which this run exists. */
+  readonly bins: number;
+  /** Of those, bins the solver covered with a piece on the cone. */
+  readonly binsCovered: number;
+  /** Target area of this run scored by the simulation, mm². */
+  readonly targetMm2: number;
+  /** Fraction of that area the simulated shadow darkens (≥ 50 %). */
+  readonly darkFraction: number;
+}
+
+export interface Metrics {
+  /** Headline: lit target area beyond the cluster zone, mm². */
+  readonly litBeyondClusterMm2: number;
+  /** Headline: the same as a percentage of the target beyond the cluster. */
+  readonly litBeyondClusterPct: number;
+  readonly runCoverage: readonly RunCoverage[];
+  /** |R_shadow(θ) − b(θ)| over first-run bins, mm. */
+  readonly outlineErrorMeanMm: number;
+  readonly outlineErrorP95Mm: number;
+  /** Dark area outside the target, as a fraction of the target beyond the cluster. */
+  readonly spill: number;
+  readonly iouBeyondCluster: number;
+  readonly coverageBeyondCluster: number;
+  /** Lit fraction of the target inside the cluster zone. Expected; reported. */
+  readonly innerLeak: number;
+  readonly pieces: number;
+  readonly tallestMm: number;
+  readonly volumeMm3: number;
+  /** Printed filament estimate (walls + sparse infill), mm³. */
+  readonly filamentMm3: number;
+  readonly filamentGrams: number;
+  readonly infeasibleBins: number;
+  readonly droppedFeatures: number;
+}
+
+export type SolveMode = 'scatter' | 'mosaic';
 
 export interface Assembly {
-  readonly scene: SceneConfig;
+  readonly scene: Scene;
   readonly pieces: readonly Piece[];
-  readonly metrics: AssemblyMetrics;
+  readonly mode: SolveMode;
+  readonly metrics: Metrics;
+  readonly report: SolveReport;
+  /**
+   * The (filtered, merged) profile the pieces were cut against. Needed to
+   * evaluate any piece's top surface, so exporters and viewers must keep it.
+   */
+  readonly profile: PolarProfile;
+  /** Cluster size ρ the assembly was solved at. */
+  readonly clusterSize: number;
 }
