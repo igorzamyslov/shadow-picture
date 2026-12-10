@@ -1,0 +1,18 @@
+head base 1.0 2.8 pen10-90 median/p90 (10.0, 14.2)
+head Lz-2 move mean 9.1 p95 14.5 | scale 1.074 resid p95 11.1 | vs target err 9.8/17.5 cov 1.000
+head Lz+2 move mean 3.7 p95 7.1 | scale 0.967 resid p95 2.1 | vs target err 3.6/9.2 cov 0.898
+head x+2 move mean 2.1 p95 5.0 | scale 1.006 resid p95 5.8 | vs target err 2.0/5.2 cov 0.987
+head y+2 move mean 1.2 p95 3.0 | scale 1.005 resid p95 2.9 | vs target err 2.2/5.2 cov 0.984
+head xy-2 move mean 1.7 p95 3.5 | scale 0.999 resid p95 3.6 | vs target err 1.9/6.8 cov 0.988
+blob base 0.8 2.2 pen10-90 median/p90 (9.0, 13.3)
+blob Lz-2 move mean 8.3 p95 13.5 | scale 1.070 resid p95 4.8 | vs target err 8.5/14.8 cov 1.000
+blob Lz+2 move mean 3.5 p95 5.0 | scale 0.971 resid p95 2.0 | vs target err 3.3/5.8 cov 0.911
+blob x+2 move mean 1.2 p95 2.5 | scale 1.001 resid p95 2.6 | vs target err 1.2/2.8 cov 0.990
+blob y+2 move mean 1.3 p95 3.5 | scale 1.004 resid p95 3.0 | vs target err 2.1/5.0 cov 0.982
+blob xy-2 move mean 1.1 p95 2.5 | scale 1.000 resid p95 2.5 | vs target err 1.0/2.8 cov 0.993
+bird base 2.1 4.2 pen10-90 median/p90 (15.2, 36.1)
+bird Lz-2 move mean 4.9 p95 18.0 | scale 1.083 resid p95 8.1 | vs target err 6.5/23.3 cov 0.861
+bird Lz+2 move mean 2.2 p95 7.5 | scale 0.963 resid p95 2.5 | vs target err 3.2/11.8 cov 0.750
+bird x+2 move mean 1.6 p95 5.5 | scale 1.002 resid p95 5.3 | vs target err 2.4/6.8 cov 0.823
+bird y+2 move mean 2.1 p95 6.0 | scale 0.999 resid p95 6.1 | vs target err 4.4/14.0 cov 0.819
+bird xy-2 move mean 1.9 p95 7.5 | scale 1.012 resid p95 5.9 | vs target err 3.4/12.8 cov 0.826
