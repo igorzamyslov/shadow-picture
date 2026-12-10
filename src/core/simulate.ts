@@ -15,7 +15,7 @@ import { type Heightfield } from './heightfield';
 import { pieceTopHeight } from './cone';
 import { type Field, type GridSpec, type Mask, type RasterImage, createField, erode, worldToPixel } from './raster';
 import { emitterSamples } from './scene';
-import { type Piece, type PieceRole, type PolarProfile, type Scene } from './types';
+import { type Piece, type PieceRole, type PolarProfile, type Scene, type Vec3 } from './types';
 
 export interface ShadowOptions {
   /** Emitter samples; amendment 9 asks for at least 32 when scoring. */
@@ -80,6 +80,67 @@ export function renderShadow(
   const oLeft = -outGrid.board.width / 2 + opx / 2;
   const oTop = outGrid.board.height / 2 - opx / 2;
 
+  const { ids } = hf;
+  const W = grid.width;
+  const H = grid.height;
+  /**
+   * How far the solid at ray point (x, y), radius `r` from emitter point `e`,
+   * throws its shadow (0 on bare board). Inside a piece the height is
+   * bilinear between the four surrounding pixel centres, so a sloped top is
+   * read where the ray actually is — the nearest centre is up to half a pixel
+   * nearer the lamp, and the running maximum keeps whichever read overshoots
+   * most. Where those centres are not all this piece's (its rim, a gap),
+   * interpolating would invent or drop solid, so the containing pixel stands
+   * in as a solid point at its own centre, where its height was evaluated.
+   * `floor` is the reach so far; a result at or below it is not refined.
+   */
+  const reachOf = (x: number, y: number, r: number, e: Vec3, floor: number): number => {
+    const gx = (x + hw) * sx;
+    const gy = (hh - y) * sy;
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    if (ix < 0 || iy < 0 || ix >= W || iy >= H) return 0;
+    const k = iy * W + ix;
+    const own = ids[k] ?? -1;
+    if (own < 0) return 0;
+    const fx = gx - 0.5;
+    const fy = gy - 0.5;
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const j = y0 * W + x0;
+    let h: number;
+    let rr = r;
+    if (
+      x0 >= 0 &&
+      y0 >= 0 &&
+      x0 + 1 < W &&
+      y0 + 1 < H &&
+      ids[j] === own &&
+      ids[j + 1] === own &&
+      ids[j + W] === own &&
+      ids[j + W + 1] === own
+    ) {
+      const tx = fx - x0;
+      const ty = fy - y0;
+      h =
+        (1 - ty) * ((1 - tx) * (heights[j] ?? 0) + tx * (heights[j + 1] ?? 0)) +
+        ty * ((1 - tx) * (heights[j + W] ?? 0) + tx * (heights[j + W + 1] ?? 0));
+    } else {
+      h = heights[k] ?? 0;
+      rr = Math.hypot((ix + 0.5) / sx - hw - e.x, hh - (iy + 0.5) / sy - e.y);
+    }
+    if (h <= 0) return 0;
+    const q = h >= e.z ? Number.POSITIVE_INFINITY : (rr * e.z) / (e.z - h);
+    // The bound below can only lower q: skip it when q cannot raise the reach.
+    if (rr !== r || q <= floor) return q;
+    // The containing pixel as a point solid at its centre bounds the read:
+    // where the top steps between angular bins finer than a pixel, the
+    // bilinear mix borrows the taller neighbour and the running max keeps it.
+    const hc = heights[k] ?? 0;
+    const rc = Math.hypot((ix + 0.5) / sx - hw - e.x, hh - (iy + 0.5) / sy - e.y);
+    return Math.min(q, hc >= e.z ? Number.POSITIVE_INFINITY : (rc * e.z) / (e.z - hc));
+  };
+
   for (const s of samples) {
     const corners = [
       [solid.minX, solid.minY],
@@ -92,7 +153,10 @@ export function renderShadow(
     rSolid += 2 * step;
     const nR = Math.ceil(rSolid / step) + 1;
     const nT = Math.max(720, Math.ceil((2 * Math.PI * rSolid) / step));
-    const dark = new Uint8Array(nT * nR);
+    // Running reach along each ray: the farthest shadow cast by any solid at
+    // radius ≤ i·step. A board point at exact radius r is dark iff the solid
+    // nearer than it reaches r, so it reads the entry at ⌊r/step⌋.
+    const reachTo = new Float32Array(nT * nR);
     const finalReach = new Float64Array(nT);
     let globalReach = 0;
     for (let t = 0; t < nT; t++) {
@@ -103,16 +167,9 @@ export function renderShadow(
       const row = t * nR;
       for (let i = 0; i < nR; i++) {
         const r = i * step;
-        if (reach >= r) dark[row + i] = 1;
-        const x = s.x + r * ux;
-        const y = s.y + r * uy;
-        const ix = Math.floor((x + hw) * sx);
-        const iy = Math.floor((hh - y) * sy);
-        if (ix < 0 || iy < 0 || ix >= grid.width || iy >= grid.height) continue;
-        const h = heights[iy * grid.width + ix] ?? 0;
-        if (h <= 0) continue;
-        const q = h >= s.z ? Number.POSITIVE_INFINITY : (r * s.z) / (s.z - h);
+        const q = reachOf(s.x + r * ux, s.y + r * uy, r, s, reach);
         if (q > reach) reach = q;
+        reachTo[row + i] = reach;
       }
       finalReach[t] = reach;
       if (reach > globalReach) globalReach = reach;
@@ -130,9 +187,10 @@ export function renderShadow(
         let th = Math.atan2(dy, dx);
         if (th < 0) th += 2 * Math.PI;
         const t = Math.round(th * tScale) % nT;
-        const i = Math.round(r / step);
-        const isDark = i < nR ? dark[t * nR + i] === 1 : (finalReach[t] ?? 0) >= r;
-        if (isDark) {
+        // Solids strictly nearer the emitter than this point.
+        const i = Math.ceil(r / step) - 1;
+        const reach = i < 0 ? 0 : i < nR ? (reachTo[t * nR + i] ?? 0) : (finalReach[t] ?? 0);
+        if (reach >= r) {
           const k = py * outGrid.width + px;
           out.data[k] = (out.data[k] ?? 0) + weight;
         }

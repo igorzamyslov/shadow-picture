@@ -20,11 +20,15 @@ const WARM: readonly [number, number, number] = [1.0, 0.8, 0.56];
  */
 const FALLOFF_GAMMA = 0.3;
 /** Display level at the reference radius (30 % of the board's long side). */
-const LEVEL_AT_REF = 0.72;
-/** Light bounced back by the room keeps the umbra brown, not black. */
-const UMBRA_FLOOR = 0.1;
-const UMBRA_BOUNCE = 0.16;
-
+const LEVEL_AT_REF = 0.8;
+/**
+ * The umbra as a share of the lit level at the same spot. In the reference
+ * photos (4, 6, 8) the shadow is nearly black-brown against a bright board:
+ * the only light reaching it is the room's faint bounce, which falls off with
+ * the lamp like everything else, so it scales with the lit level rather than
+ * sitting on a fixed floor (a floor read as pale grey on screen).
+ */
+const UMBRA_RATIO = 0.08;
 export function litBoardRgba(scene: Scene, field: Field): RasterImage {
   const { width, height } = field;
   const { board, lamp } = scene;
@@ -42,7 +46,7 @@ export function litBoardRgba(scene: Scene, field: Field): RasterImage {
       const e = (lz / d) ** 3 / eRef;
       const v = LEVEL_AT_REF * e ** FALLOFF_GAMMA;
       const lit = 1 - Math.min(1, Math.max(0, field.data[i] ?? 0));
-      const umbra = UMBRA_FLOOR + UMBRA_BOUNCE * Math.min(1, v);
+      const umbra = UMBRA_RATIO * Math.min(1, v);
       const level = umbra + (v - umbra) * lit;
       // Above 1 the light burns toward white: that is the halo round the lamp.
       const over = Math.min(1, Math.max(0, level - 1));

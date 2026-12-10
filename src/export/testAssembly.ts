@@ -3,7 +3,8 @@
  * synthetic assembly whose report carries every kind of problem.
  */
 
-import { fixtureMask } from '../core/fixtures';
+import { fixtureMask, silhouetteMask } from '../core/fixtures';
+import { DEFAULT_MOSAIC_GAP_MM } from '../core/mosaic';
 import { gridAtResolution } from '../core/raster';
 import { defaultScene } from '../core/scene';
 import { defaultSolveOptions, solve } from '../core/solve';
@@ -19,6 +20,27 @@ export function headAssembly(): Assembly {
     cached = solve({ ...defaultSolveOptions(scene, fixtureMask('head', grid)), solverMmPerPx: 1, metricsMmPerPx: 2 });
   }
   return cached;
+}
+
+let cachedMosaic: Assembly | null = null;
+
+/**
+ * Heart → head mosaic at the app's own settings: its curved tiles have short
+ * edges all round, the case the orientation groove must still handle.
+ */
+export function heartHeadMosaic(): Assembly {
+  if (!cachedMosaic) {
+    const scene = defaultScene(1, 400);
+    const grid = gridAtResolution(scene.board, 0.5);
+    cachedMosaic = solve({
+      ...defaultSolveOptions(scene, fixtureMask('head', grid)),
+      silhouette: silhouetteMask('heart', 300, 270),
+      tileStyle: 'shards',
+      gapMm: DEFAULT_MOSAIC_GAP_MM,
+      metricsMmPerPx: 2,
+    });
+  }
+  return cachedMosaic;
 }
 
 const zeroMetrics: Metrics = {
@@ -51,7 +73,7 @@ export function troubledAssembly(): Assembly {
       infeasible: [{ bin: 3, run: 0 }],
       droppedFeatures: [{ run: 2, bins: 40, uncoveredBins: 40, reason: 'no chip fits this feature' }],
       lampGate: { scaleNeeded: 1.37 },
-      silhouetteOverhang: 420,
+      silhouetteOverhang: 0.042,
       notes: ['a <note> & "quotes"'],
     },
   };

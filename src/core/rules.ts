@@ -5,7 +5,7 @@
  * piece independently so tests and exporters do not have to trust the solver.
  */
 
-import { coneHeight, footprintSamples, pieceTopHeight } from './cone';
+import { coneHeight, footprintSamples, pieceMaxHeight, pieceTopHeight } from './cone';
 import {
   area,
   bounds,
@@ -33,8 +33,8 @@ export const MIN_GAP_MM = 1;
 /** Numerical slack for exact checks. */
 const EPS = 1e-6;
 /**
- * Heights here are sampled on a different lattice from the solver's, so the
- * maxima can differ by a hair; this is far below print resolution.
+ * The solvers size pieces from their own sampled heights, which can sit a
+ * hair under the exact peak checked here; this is far below print resolution.
  */
 const HEIGHT_SLACK_MM = 0.05;
 
@@ -44,17 +44,48 @@ export interface RuleCheckOptions {
 }
 
 /**
- * The width `h ≤ 3·w` is judged against. Caliper width for a convex ring. A
- * non-convex one (a mosaic tile following B's outline) that is nearly convex —
- * its area ≥ 90 % of its hull's — stands like its hull; a genuinely bent one
- * is judged by its inscribed circle, which never overstates. `inr` is the
- * ring's inradius, needed only when it is not convex.
+ * A height-free width for sizing a footprint before its top is known: caliper
+ * width for a convex ring; for a non-convex one, the smaller of its hull's
+ * caliper width and its inscribed diameter. `inr` is the ring's inradius,
+ * needed only when it is not convex. The rule itself judges a non-convex ring
+ * by its local width where it is tall (`localWidthExcess`), which this can
+ * overstate (a thin neck between two wide parts).
  */
 export function footprintWidth(ring: Ring, inr: number): number {
   if (isConvex(ring)) return minWidth(ring);
-  const hull = convexHull(ring);
-  const w = minWidth(hull);
-  return area(ring) >= 0.9 * area(hull) ? w : Math.min(w, 2 * inr);
+  return Math.min(minWidth(convexHull(ring)), 2 * inr);
+}
+
+/**
+ * `h ≤ 3·w` for a non-convex footprint, judged where the height is. At each
+ * point p of height h the width is the caliper width of the footprint within
+ * h of p: a wall is braced by whatever it joins within about its own height,
+ * so a stub shorter than it is tall stands with its body while a long thin arm
+ * stands alone. A convex ring gives its caliper width wherever the disc covers
+ * it, and a sharp corner is judged with the body behind it, not as a fin.
+ * Returns the worst `h − 3·w` (≤ 0 passes) and the height and width there.
+ */
+export function localWidthExcess(
+  scene: Scene,
+  profile: PolarProfile,
+  piece: Piece,
+): { excess: number; heightMm: number; widthMm: number } {
+  const ring = piece.footprint;
+  const pts = footprintSamples(piece, 0.5);
+  const whole = minWidth(convexHull(ring));
+  let worst = { excess: Number.NEGATIVE_INFINITY, heightMm: 0, widthMm: whole };
+  for (const p of footprintSamples(piece, 1)) {
+    const h = pieceTopHeight(scene, profile, piece, p.x, p.y);
+    // Width is never negative, so a point no taller than the worst excess cannot beat it.
+    if (h <= worst.excess) continue;
+    const r2 = h * h;
+    let all = true;
+    for (const v of ring) if ((v.x - p.x) ** 2 + (v.y - p.y) ** 2 > r2) all = false;
+    const w = all ? whole : minWidth(convexHull(pts.filter((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 <= r2)));
+    const excess = h - MAX_HEIGHT_TO_WIDTH * w;
+    if (excess > worst.excess) worst = { excess, heightMm: h, widthMm: w };
+  }
+  return worst;
 }
 
 /** Every build rule a single piece breaks; empty when it is printable and placeable. */
@@ -91,9 +122,18 @@ export function buildRuleViolations(
     if (!runAt(profile, p.x, p.y)) outside = true;
     else if (coneHeight(scene, profile, p.x, p.y) < piece.minHeightMm - 1e-3) belowMin = true;
   }
-  const w = footprintWidth(ring, convex ? 0 : inr);
-  if (hMax > MAX_HEIGHT_TO_WIDTH * w + HEIGHT_SLACK_MM) {
-    out.push(`height ${hMax.toFixed(1)} > 3 × min width ${w.toFixed(1)}`);
+  // The exact peak: the lattice above can miss the cone–glass ridge.
+  hMax = Math.max(hMax, pieceMaxHeight(scene, profile, piece));
+  if (convex) {
+    const w = minWidth(ring);
+    if (hMax > MAX_HEIGHT_TO_WIDTH * w + HEIGHT_SLACK_MM) {
+      out.push(`height ${hMax.toFixed(1)} > 3 × min width ${w.toFixed(1)}`);
+    }
+  } else {
+    const local = localWidthExcess(scene, profile, piece);
+    if (local.excess > HEIGHT_SLACK_MM) {
+      out.push(`height ${local.heightMm.toFixed(1)} > 3 × local width ${local.widthMm.toFixed(1)}`);
+    }
   }
   if (hMax > maxSolidHeight(scene) + HEIGHT_SLACK_MM) out.push(`height ${hMax.toFixed(1)} > Lz − 8`);
   if (tooNearAxis) out.push('inside the lamp socket keep-out');

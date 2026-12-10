@@ -49,3 +49,34 @@ describe('cone', () => {
     expect(pieceMaxHeight(scene, profile, rim)).toBeGreaterThan(40 * (1 - 40.2 / b));
   });
 });
+
+describe('pieceMaxHeight', () => {
+  /** Densest practical lattice over the footprint: a lower bound on the true peak. */
+  function dense(piece: Piece, step = 0.02): number {
+    const xs = piece.footprint.map((p) => p.x);
+    const ys = piece.footprint.map((p) => p.y);
+    let best = 0;
+    for (let y = Math.min(...ys); y <= Math.max(...ys); y += step) {
+      for (let x = Math.min(...xs); x <= Math.max(...xs); x += step) best = Math.max(best, pieceHeight(scene, profile, piece, x, y));
+    }
+    return best;
+  }
+  // Skewed quads across the cone–glass ridge (r* ≈ 26 mm for b ≈ 80), where
+  // the peak is a crease the old 0.5 mm lattice missed by up to 0.2 mm.
+  const skew: Ring = [
+    { x: 17, y: -3 },
+    { x: 34, y: -6.3 },
+    { x: 31, y: 7.1 },
+    { x: 19.4, y: 4.2 },
+  ];
+  const cases: [string, Piece][] = [
+    ['cone and glass', { id: 1, footprint: skew, role: 'rim', plane: null, minHeightMm: 1.5 }],
+    ['tilted plane too', { id: 2, footprint: skew, role: 'inner', plane: { z0: 30, gx: -0.25, gy: 0.4 }, minHeightMm: 1.5 }],
+  ];
+  it.each(cases)('%s: never below the true peak, within 0.02 mm of it', (_, piece) => {
+    const exact = pieceMaxHeight(scene, profile, piece);
+    const lattice = dense(piece);
+    expect(exact).toBeGreaterThanOrEqual(lattice - 1e-9);
+    expect(exact - lattice).toBeLessThan(0.02);
+  });
+});

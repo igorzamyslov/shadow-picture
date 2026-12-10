@@ -27,8 +27,9 @@ import {
   resampleMask,
 } from './raster';
 import { type Rng, uniform } from './random';
+import { analyticPointShadow } from './simulate';
 import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, footprintWidth } from './rules';
-import { MIN_PIECE_HEIGHT_MM, keepOutRadius, maxSolidHeight } from './scene';
+import { MIN_PIECE_HEIGHT_MM, SOCKET_KEEP_OUT_MM, keepOutRadius, maxSolidHeight } from './scene';
 import { type TileStyle, tileSilhouette } from './tiling';
 import {
   type DroppedFeature,
@@ -50,7 +51,8 @@ export type { SilhouettePlacement } from './types';
  * are low (cone height Lz·(1 − ρ) ≈ 14 mm) and an Lz error moves little.
  */
 export const DEFAULT_MOSAIC_CLUSTER_SIZE = 0.65;
-export const DEFAULT_MOSAIC_GAP_MM = 1.2;
+/** Photo 3's hairline cracks; the build rules' 1 mm minimum plus a little for print tolerance. */
+export const DEFAULT_MOSAIC_GAP_MM = 1.1;
 /** Spec §6.1: B stays this far inside the picture's outline. */
 const FIT_MARGIN_MM = 5;
 /** Spec §6.1: `b₁/ρ_B` beyond this makes rim tiles tall and the picture far from B. */
@@ -59,6 +61,10 @@ const FIT_BINS = 180;
 /** Silhouettes are searched at this many pixels on their long side. */
 const FIT_PX = 200;
 const LAMP_LATTICE_MM = 10;
+/** Lamp positions kept for the fine pass of the fit. */
+const FIT_SHORTLIST = 12;
+/** A bin whose point-source shadow ends further than this inside b₁ is reported short. */
+const COVER_TOLERANCE_MM = 0.5;
 
 export interface MosaicOptions {
   /** Few (0) ↔ many (1) tiles. */
@@ -116,11 +122,30 @@ export type MosaicSolver = (
   rng: Rng,
 ) => MosaicResult;
 
-/** Few↔many onto 40–100 tiles: photo 3 has about 65. */
+/** Few↔many onto 40–100 tiles: photo 3 has about 65. An upper bound; see {@link tileCountFor}. */
 export function tileBudget(pieces: number): number {
   const p = Math.min(1, Math.max(0, pieces));
   return Math.round(40 + 60 * p);
 }
+
+/**
+ * Typical tile side, mm at a 400 mm board, for the few↔many dial. Photo 3's
+ * tiles are 15–50 mm; a fixed count spread over a small B gave 13 mm tiles
+ * that read as crazy paving, and with a 1.2 mm crack every tile edge costs
+ * area (a square of side s loses ≈ 2g/s of itself), so tiles are sized, not
+ * counted.
+ */
+export function tileSideMm(pieces: number): number {
+  const p = Math.min(1, Math.max(0, pieces));
+  return 28 - 10 * p;
+}
+
+/** Tiles to cut from `areaMm2` of B at the dial: area over the typical tile, within the budget. */
+export function tileCountFor(areaMm2: number, pieces: number, scale = 1): number {
+  const side = tileSideMm(pieces) * scale;
+  return Math.max(MIN_TILES, Math.min(tileBudget(pieces), Math.round(areaMm2 / (side * side))));
+}
+const MIN_TILES = 8;
 
 // ---------------------------------------------------------------------------
 // Fit
@@ -185,24 +210,71 @@ interface FitScore {
   readonly rho: number;
 }
 
+/**
+ * The p-th percentile (linear interpolation, as `profile.percentile`) of the
+ * first `n` entries of `a`, which it reorders. Quickselect, no allocation: the
+ * fit scores tens of thousands of lamp × anchor pairs, and two sorted copies
+ * per pair were 90 % of the solve time.
+ */
+function selectPercentile(a: Float64Array, n: number, p: number): number {
+  if (n === 0) return Number.NaN;
+  const pos = (p / 100) * (n - 1);
+  const lo = Math.floor(pos);
+  const vl = select(a, n, lo);
+  if (pos === lo) return vl;
+  // After selecting `lo`, everything above it is ≥ it: the next order
+  // statistic is the smallest of that part.
+  let vh = Number.POSITIVE_INFINITY;
+  for (let i = lo + 1; i < n; i++) vh = Math.min(vh, a[i] ?? vh);
+  return vl + (vh - vl) * (pos - lo);
+}
+
+/** k-th smallest of a[0..n), partially reordering `a` (Hoare quickselect). */
+function select(a: Float64Array, n: number, k: number): number {
+  let l = 0;
+  let r = n - 1;
+  while (l < r) {
+    const pivot = a[(l + r) >> 1] ?? 0;
+    let i = l;
+    let j = r;
+    while (i <= j) {
+      while ((a[i] ?? 0) < pivot) i++;
+      while ((a[j] ?? 0) > pivot) j--;
+      if (i <= j) {
+        const t = a[i] ?? 0;
+        a[i] = a[j] ?? 0;
+        a[j] = t;
+        i++;
+        j--;
+      }
+    }
+    if (k <= j) r = j;
+    else if (k >= i) l = i;
+    else break;
+  }
+  return a[k] ?? 0;
+}
+
+const fitScratchQ = new Float64Array(FIT_BINS);
+const fitScratchR = new Float64Array(FIT_BINS);
+
 function scoreFit(lamp: LampCandidate, anchor: Anchor, rho: number, keepOut: number, lz: number): FitScore | null {
-  const q: number[] = [];
+  const q = fitScratchQ;
+  let nq = 0;
   let sContain = Number.POSITIVE_INFINITY;
-  let maxQ = 0;
   for (let k = 0; k < FIT_BINS; k++) {
     const rb = anchor.rho[k] ?? 0;
     if (rb <= 0) continue;
     const b = lamp.b[k] ?? Number.NaN;
     const bb = Number.isNaN(b) ? 0 : b;
-    q.push(bb / rb);
-    maxQ = Math.max(maxQ, bb / rb);
+    q[nq++] = bb / rb;
     // Margin, and keep the cone at B's edge above h_min so no tile stands
     // where it cannot be printed.
     const lim = Math.min(bb - FIT_MARGIN_MM, bb * (1 - (MIN_PIECE_HEIGHT_MM + 0.5) / lz));
     sContain = Math.min(sContain, lim / rb);
   }
-  if (q.length < FIT_BINS / 2) return null;
-  const sTarget = rho * percentile(q, 50);
+  if (nq < FIT_BINS / 2) return null;
+  const sTarget = rho * selectPercentile(q, nq, 50);
   const sLamp = keepOut / Math.max(anchor.depth, 1e-9);
   if (!(sTarget > 0)) return null;
   let s: number;
@@ -216,7 +288,8 @@ function scoreFit(lamp: LampCandidate, anchor: Anchor, rho: number, keepOut: num
   let over = 0;
   let tot = 0;
   let far = 0;
-  const ratios: number[] = [];
+  const ratios = fitScratchR;
+  let nr = 0;
   for (let k = 0; k < FIT_BINS; k++) {
     const rb = (anchor.rho[k] ?? 0) * s;
     if (rb <= 0) continue;
@@ -225,12 +298,12 @@ function scoreFit(lamp: LampCandidate, anchor: Anchor, rho: number, keepOut: num
     tot += rb * rb;
     over += Math.max(0, rb * rb - Math.max(0, bb) ** 2);
     if (bb / rb > MAX_FIT_RATIO) far++;
-    ratios.push(rb / Math.max(bb, 1e-9));
+    ratios[nr++] = rb / Math.max(bb, 1e-9);
   }
   const overhang = over / Math.max(tot, 1e-9);
   const score =
     -Math.abs(Math.log(s / sTarget)) - 4 * overhang - penalty - (2 * far) / FIT_BINS - 1.5 * (1 - lamp.visible);
-  return { score, s, overhang, rho: percentile(ratios, 50) };
+  return { score, s, overhang, rho: selectPercentile(ratios, nr, 50) };
 }
 
 /**
@@ -271,16 +344,20 @@ export function fitSilhouette(
   const depthAt = (x: number, y: number): number => dtPad.data[(y + 1) * padded.width + x + 1] ?? 0;
   let maxDepth = 0;
   for (const v of dtPad.data) maxDepth = Math.max(maxDepth, v);
+  if (maxDepth <= 0) throw new Error('silhouette is empty: the mosaic needs a dark shape to tile');
   const anchors: Anchor[] = [];
-  const stepA = Math.max(1, Math.round(Math.max(small.width, small.height) / 24));
-  for (let y = stepA >> 1; y < small.height; y += stepA) {
-    for (let x = stepA >> 1; x < small.width; x += stepA) {
+  // A lattice of about 24 steps along each side — per axis, so a thin strip
+  // (300 × 3 px) still gets a row of anchors instead of none.
+  const stepX = Math.max(1, Math.round(small.width / 24));
+  const stepY = Math.max(1, Math.round(small.height / 24));
+  for (let y = Math.min(stepY >> 1, small.height - 1); y < small.height; y += stepY) {
+    for (let x = Math.min(stepX >> 1, small.width - 1); x < small.width; x += stepX) {
       const depth = depthAt(x, y);
       if (depth < 0.2 * maxDepth) continue;
       anchors.push({ x: x + 0.5, y: y + 0.5, depth, rho: outerRadii(small, x + 0.5, y + 0.5) });
     }
   }
-  if (anchors.length === 0) throw new Error('silhouette is empty');
+  if (anchors.length === 0) throw new Error('silhouette is empty: the mosaic needs a dark shape to tile');
 
   // Lamp candidates on a coarse copy of the picture.
   const coarse = gridAtResolution(grid.board, 2);
@@ -302,17 +379,38 @@ export function fitSilhouette(
     }
   }
 
-  let best: { lamp: LampCandidate; anchor: Anchor; fit: FitScore; score: number } | null = null;
-  for (const lamp of lamps) {
-    // A small pull towards the lamp the caller chose, so ties stay put.
-    const pull = 0.002 * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y);
-    for (const anchor of anchors) {
-      const fit = scoreFit(lamp, anchor, rho, keepOut, lz);
-      if (!fit) continue;
-      const score = fit.score - pull;
-      if (!best || score > best.score) best = { lamp, anchor, fit, score };
+  type Best = { lamp: LampCandidate; anchor: Anchor; fit: FitScore; score: number } | null;
+  const search = (ls: readonly LampCandidate[], as: readonly Anchor[]): Best => {
+    let best: Best = null;
+    for (const lamp of ls) {
+      // A small pull towards the lamp the caller chose, so ties stay put.
+      const pull = 0.002 * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y);
+      for (const anchor of as) {
+        const fit = scoreFit(lamp, anchor, rho, keepOut, lz);
+        if (!fit) continue;
+        const score = fit.score - pull;
+        if (!best || score > best.score) best = { lamp, anchor, fit, score };
+      }
     }
-  }
+    return best;
+  };
+  let best: Best;
+  if (lamps.length > FIT_SHORTLIST) {
+    // Coarse to fine: every lamp against every fourth anchor, then the most
+    // promising lamps against all of them. The score is smooth in the
+    // anchor, so the shortlist holds the winner.
+    const coarse = anchors.filter((_, i) => i % 4 === 0);
+    const ranked = lamps
+      .map((lamp) => {
+        let top = Number.NEGATIVE_INFINITY;
+        for (const anchor of coarse) top = Math.max(top, scoreFit(lamp, anchor, rho, keepOut, lz)?.score ?? top);
+        return { lamp, top: top - 0.002 * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y) };
+      })
+      .sort((a, b) => b.top - a.top)
+      .slice(0, FIT_SHORTLIST)
+      .map((x) => x.lamp);
+    best = search(ranked, anchors);
+  } else best = search(lamps, anchors);
   if (!best) {
     // No lamp position sees the picture all round: centre B on the scene's lamp.
     const anchor = anchors.reduce((a, b) => (b.depth > a.depth ? b : a));
@@ -510,13 +608,20 @@ export function solveMosaic(
   const rhoAchieved = ratios.length > 0 ? percentile(ratios, 50) : (options.clusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE);
 
   const scale = Math.max(scene.board.width, scene.board.height) / 400;
+  // B's area outside the socket disc: what the tiles share.
+  let bArea = 0;
+  for (let i = 0; i < placed.data.length; i++) {
+    if (placed.data[i] !== 1) continue;
+    const w = pixelToWorld(grid, i % grid.width, Math.floor(i / grid.width));
+    if (Math.hypot(w.x - lamp.x, w.y - lamp.y) >= SOCKET_KEEP_OUT_MM) bArea += mm * mm;
+  }
   const tiling = tileSilhouette({
     grid,
     silhouette: placed,
     lamp,
     gapMm: options.gapMm,
     style: options.tileStyle,
-    tileCount: tileBudget(options.pieces),
+    tileCount: tileCountFor(bArea, options.pieces, scale),
     scale,
     rng,
     coneAt: (x, y) => coneHeight(scene, profile, x, y),
@@ -617,14 +722,28 @@ export function solveMosaic(
     for (const runs of profile.runs) if (runs[k]) n++;
     if (n > 0) dropped.push({ run: k + 1, bins: n, uncoveredBins: n, reason: 'a mosaic draws only the outline round B' });
   }
-  if (scan.bare > 0) notes.push(`${String(scan.bare)} outline bins have no tile on their ray`);
+  // Coverage from the finished pieces, not from the scan: a rim tile capped
+  // by a build rule, or one dropped by the re-check, falls short of the cone
+  // and its bins must say so. Under a point source a bin is drawn when some
+  // tile's shadow reaches b₁ on its centre ray.
+  const shadow = analyticPointShadow(scene, profile, out);
   const counts = new Int32Array(profile.bins * stride);
-  for (let k = 0; k < profile.bins; k++) counts[k * stride] = scan.covered[k] ?? 0;
+  let short = 0;
+  let bare = 0;
+  for (let k = 0; k < profile.bins; k++) {
+    const b = profile.runs[k]?.[0]?.b;
+    if (b === undefined) continue;
+    if ((shadow.reach[k * shadow.runStride] ?? 0) >= b - COVER_TOLERANCE_MM) counts[k * stride] = 1;
+    else if ((scan.covered[k] ?? 0) > 0) short++;
+    else bare++;
+  }
+  if (bare > 0) notes.push(`${String(bare)} outline bins have no tile on their ray`);
+  if (short > 0) notes.push(`${String(short)} outline bins fall short: their rim tile could not stand to the cone`);
 
   return {
     pieces: out,
     report: {
-      infeasibleBins: scan.bare,
+      infeasibleBins: short + bare,
       droppedFeatures: dropped,
       silhouetteOverhang: overhang,
       notes,

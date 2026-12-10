@@ -53,12 +53,6 @@ export const MIN_RIM_CUT_ANGLE_DEG = 22;
 const EDGE_MARGIN_MM = 0.5;
 /** Douglas–Peucker tolerance for traced tile outlines, after smoothing. */
 const TRACE_TOLERANCE_MM = 0.1;
-/**
- * Extra clearance either side of an interface that is *not* a straight cut
- * (masonry's rim course against the courses inside it): a traced outline can
- * sit up to half a pixel plus the simplification tolerance outside its pixels.
- */
-const TRACE_SLACK_MM = 0.55;
 /** Spec §6.2: a cut may not leave a piece thinner than this (inradius). */
 const MIN_CUT_INRADIUS_MM = 4;
 const SPLIT_CANDIDATES = 40;
@@ -190,11 +184,32 @@ function windowMask(r: Raster, pix: readonly number[]): { mask: Mask; x0: number
 function pixelInradius(r: Raster, pix: readonly number[]): number {
   if (pix.length === 0) return 0;
   const { mask } = windowMask(r, pix);
+  // Big sets — the early cuts of shards, whole courses — are judged on a
+  // half-resolution copy that keeps a block only if all four pixels are set:
+  // never larger than the truth, within a pixel of it, and a quarter of the
+  // distance-transform work that dominated the tiling time.
+  if (pix.length > COARSE_INRADIUS_PX) {
+    const w = Math.ceil(mask.width / 2);
+    const h = Math.ceil(mask.height / 2);
+    const half = createMask(w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const at = (xx: number, yy: number): number => (xx < mask.width && yy < mask.height ? mask.data[yy * mask.width + xx] ?? 0 : 0);
+        half.data[y * w + x] = at(2 * x, 2 * y) & at(2 * x + 1, 2 * y) & at(2 * x, 2 * y + 1) & at(2 * x + 1, 2 * y + 1);
+      }
+    }
+    const dt = distanceTransform(half);
+    let m = 0;
+    for (const v of dt.data) if (v > m) m = v;
+    return Math.max(0, (m - 0.5) * 2 * r.mm);
+  }
   const dt = distanceTransform(mask);
   let m = 0;
   for (const v of dt.data) if (v > m) m = v;
   return (m - 0.5) * r.mm;
 }
+/** Pixel sets above this size get their inradius from a half-resolution copy. */
+const COARSE_INRADIUS_PX = 6000;
 
 /** Parameter interval of the line `p + t·d` inside a convex CCW ring. */
 function lineInConvex(poly: Ring, p: Vec2, d: Vec2): [number, number] | null {
@@ -344,9 +359,8 @@ class Cutter {
   }
 
   /**
-   * Turn finished cells into tile outlines. Pixels against a traced interface
-   * (masonry's rim course) were already given their extra clearance when the
-   * cell was built.
+   * Turn finished cells into tile outlines: exact where a cell is clear of
+   * B's edge and the socket, traced (and clipped to the inset cell) where not.
    */
   tiles(cells: readonly Cell[]): Draft[] {
     const out: Draft[] = [];
@@ -363,13 +377,42 @@ class Cutter {
         out.push({ ring: inset, pix: keep, clip: inset });
         continue;
       }
+      const own = new Set(cell.pix);
       for (const comp of this.components(keep)) {
-        const ring = this.trace(comp, inset);
+        // Traced from its pixels the tile would stop up to half a pixel short
+        // of the cut, and smoothing pulls it in further — cracks of 1.5 mm
+        // where 1.2 was asked for. Traced from its pixels grown two pixels
+        // into the rest of the cell instead, the outline overshoots every
+        // straight cut, and clipping to the inset cell puts each cut exactly
+        // g/2 in: the crack is the gap, no wider. Only B's edge and the
+        // socket stay traced.
+        const ring = this.trace(this.spread(comp, own, 2), inset) ?? this.trace(comp, inset);
         if (ring) out.push({ ring, pix: comp, clip: inset });
         else this.dropped++;
       }
     }
     return out;
+  }
+
+  /** `pix` grown by `steps` pixels (8-neighbourhood), staying inside `within`. */
+  private spread(pix: readonly number[], within: ReadonlySet<number>, steps: number): number[] {
+    const set = new Set(pix);
+    let front = [...pix];
+    const w = this.r.w;
+    for (let s = 0; s < steps; s++) {
+      const next: number[] = [];
+      for (const i of front) {
+        for (const d of [-1, 1, -w, w, -w - 1, -w + 1, w - 1, w + 1]) {
+          const j = i + d;
+          if (!set.has(j) && within.has(j)) {
+            set.add(j);
+            next.push(j);
+          }
+        }
+      }
+      front = next;
+    }
+    return [...set];
   }
 
   /**
@@ -408,61 +451,6 @@ class Cutter {
       if (this.inside(lamp.x + t * ux, lamp.y + t * uy)) return false;
     }
     return true;
-  }
-
-  /**
-   * Per pixel, distance (pixels) to the nearest point outside B *beyond its
-   * outer edge* along the ray from the lamp — not to a hole or trench that
-   * more of B lies behind.
-   */
-  outerDistance(): Float32Array {
-    const { lamp } = this.input;
-    const bins = 1440;
-    const reach = Math.hypot(this.input.grid.board.width, this.input.grid.board.height);
-    const rho = new Float64Array(bins);
-    for (let k = 0; k < bins; k++) {
-      const th = ((k + 0.5) * 2 * Math.PI) / bins;
-      const ux = Math.cos(th);
-      const uy = Math.sin(th);
-      let last = 0;
-      for (let t = 0; t < reach; t += this.r.mm / 2) {
-        const i = this.r.index(lamp.x + t * ux, lamp.y + t * uy);
-        if (i < 0) break;
-        if (this.inB[i] === 1) last = t;
-      }
-      rho[k] = last;
-    }
-    const keep = createMask(this.r.w, this.r.h);
-    for (let i = 0; i < keep.data.length; i++) {
-      if (this.inB[i] === 1) {
-        keep.data[i] = 1;
-        continue;
-      }
-      const dx = this.r.x(i) - lamp.x;
-      const dy = this.r.y(i) - lamp.y;
-      let th = Math.atan2(dy, dx);
-      if (th < 0) th += 2 * Math.PI;
-      const k = Math.min(bins - 1, Math.floor((th / (2 * Math.PI)) * bins));
-      // Inside the outer edge but not in B: a trench or hole, not "outside".
-      keep.data[i] = Math.hypot(dx, dy) < (rho[k] ?? 0) ? 1 : 0;
-    }
-    // The board's own edge counts as outside.
-    for (let x = 0; x < this.r.w; x++) {
-      keep.data[x] = 0;
-      keep.data[(this.r.h - 1) * this.r.w + x] = 0;
-    }
-    for (let y = 0; y < this.r.h; y++) {
-      keep.data[y * this.r.w] = 0;
-      keep.data[y * this.r.w + this.r.w - 1] = 0;
-    }
-    return distanceTransform(keep).data;
-  }
-
-  /** Tallest cone on B's outline: what the rim must be able to stand. */
-  maxEdgeCone(): number {
-    let h = 0;
-    if (this.edgeCone) for (const v of this.edgeCone) h = Math.max(h, v);
-    return h;
   }
 
   /** A pixel set less its boundary pixels (4-neighbourhood erosion by one). */
@@ -610,7 +598,19 @@ function shardCells(cut: Cutter, input: TilingInput): Cell[] {
     for (let k = 0; k < SPLIT_CANDIDATES; k++) {
       let p: Vec2;
       let nrm: Vec2;
-      if (holdsLamp(cell) && k % 2 === 0) {
+      const lampCell = holdsLamp(cell);
+      if (lampCell && k % 4 >= 2) {
+        // Across the lamp's ray at some point of the cell. While the cell
+        // still reaches B's edge all round the lamp, a cut through the disc
+        // meets that edge along a ray wherever it goes (a convex B round the
+        // lamp got no cut at all), so the lamp is first fenced in by cuts
+        // that pass it by.
+        const i = cell.pix[Math.floor(rng() * cell.pix.length)] ?? 0;
+        p = { x: cut.r.x(i), y: cut.r.y(i) };
+        const rr = Math.hypot(p.x - lamp.x, p.y - lamp.y);
+        const radial = rr > 1e-9 ? { x: (p.x - lamp.x) / rr, y: (p.y - lamp.y) / rr } : m.e1;
+        nrm = rot(radial, uniform(rng, -0.4, 0.4));
+      } else if (lampCell && k % 4 === 0) {
         // A cell wrapped round the socket would make a tile with a hole: cut
         // through the disc, off-centre, so neither side encloses it.
         const u = rot({ x: 1, y: 0 }, uniform(rng, 0, 2 * Math.PI));
@@ -679,77 +679,29 @@ function shardCells(cut: Cutter, input: TilingInput): Cell[] {
 }
 
 /**
- * Masonry (photo 5): a course of bricks round the whole outline, its joints
- * slanted off the lamp's rays, and coursed bricks inside with staggered joints
- * and a few degrees of wobble.
+ * Masonry (photo 5): coursed bricks laid over the whole of B — a few degrees
+ * off level, joints staggered with ±5° wobble — and simply cut off by B's
+ * round edge, ragged, the way the photo's bricks run out to the rim. There is
+ * no separate rim course: an even ring of slanted bricks round the outline
+ * read as a rosette.
+ *
+ * Only one thing is adjusted for the light: a crack that meets B's *outer*
+ * edge nearly along a ray from the lamp would let a spoke of light through
+ * the rim into the picture. A course line doing that (they all do, near the
+ * lamp's height at the sides) is skewed for its last brick: it kinks 28–38°
+ * at a joint about a course from the edge. A joint doing that (near the top
+ * and bottom) is shifted, or failing that slanted.
  */
 function masonryCells(cut: Cutter, input: TilingInput): Cell[] {
-  const { rng, lamp } = input;
-  const { r } = cut;
   const all = cut.availPixels();
-  const mm2 = r.mm * r.mm;
+  const mm2 = cut.r.mm * cut.r.mm;
   const target = (all.length * mm2) / Math.max(1, input.tileCount);
   // A brick about 2.2 courses long: course height from the area per tile.
-  const course = Math.min(22 * input.scale, Math.max(9 * input.scale, Math.sqrt(target / 2.2)));
-  // The rim course stands at the cone height on B's outline, so it must be
-  // thick enough for `h ≤ 3·w` there; elsewhere it is one course.
-  // Thick enough that a brick's pixels pass `needInradius` after the gap,
-  // the traced-interface slack and the edge margin are taken off.
-  const need = Math.max(MIN_CUT_INRADIUS_MM, cut.maxEdgeCone() / (2 * MAX_HEIGHT_TO_WIDTH) + 0.5) + input.gapMm / 2;
-  const band = Math.max(course, 2 * need + TRACE_SLACK_MM + EDGE_MARGIN_MM + 1.5);
-  const half = input.gapMm / 2;
-  const bandEdge = (band - half - TRACE_SLACK_MM) / r.mm + 0.5;
-  const innerEdge = (band + half + TRACE_SLACK_MM) / r.mm + 0.5;
-  // The rim course runs along B's *outer* edge only — the edge rays from the
-  // lamp leave B by. Inner edges (the trench) take the courses directly, as
-  // in photo 5. Distances are to the outside beyond that outer edge, so the
-  // gap between rim course and courses holds wherever the two meet.
-  const dOut = cut.outerDistance();
-  const bandPix = all.filter((i) => (dOut[i] ?? 0) <= bandEdge);
-  const innerPix = all.filter((i) => (dOut[i] ?? 0) >= innerEdge);
+  const course = Math.min(24 * input.scale, Math.max(9 * input.scale, Math.sqrt(target / 2.2)));
   const cells: Cell[] = [];
-
-  // Rim course: walk each outline of B, dropping a joint every brick length.
-  const outlines = traceRings(
-    { width: r.w, height: r.h, data: cut.inB },
-    (x, y) => pixelToWorld(input.grid, x, y),
-  )
-    .map((ring) => toCounterClockwise(simplify(ring, 0.4)))
-    .filter((ring) => area(ring) > 4 * band * band);
-  const claimed = new Uint8Array(r.w * r.h);
-  for (const outline of outlines) {
-    const rim = rimJoints(outline, lamp, course, rng, (p) => cut.isOuterEdge(p));
-    let joints = rim.joints;
-    // A brick of the rim course stands at the cone height, so one too thin
-    // for that (a corner, a short stretch of outline) is merged with its
-    // smaller neighbour by dropping the joint between them.
-    let bricks = rimBricks(cut, rim, joints, bandPix, claimed, band);
-    for (let guard = 0; guard < rim.joints.length && joints.length > 3; guard++) {
-      const thin = bricks.findIndex((c) => c.pix.length > 0 && pixelInradius(r, c.pix) < cut.needInradius(c.pix));
-      if (thin < 0) break;
-      const prev = bricks[(thin + bricks.length - 1) % bricks.length]?.pix.length ?? 0;
-      const next = bricks[(thin + 1) % bricks.length]?.pix.length ?? 0;
-      // Brick k lies between joint k and joint k+1. Merging is for stubs: a
-      // brick that would grow past four courses round a bend is left as is.
-      const drop = prev <= next ? thin : (thin + 1) % joints.length;
-      const before = joints[(drop + joints.length - 1) % joints.length];
-      const after = joints[(drop + 1) % joints.length];
-      if (!before || !after) break;
-      const span = (after.s - before.s + rim.total) % rim.total;
-      if (span > 4 * course) break;
-      joints = joints.filter((_, k) => k !== drop);
-      bricks = rimBricks(cut, rim, joints, bandPix, claimed, band);
-    }
-    for (const c of bricks) {
-      for (const i of c.pix) claimed[i] = 1;
-      if (c.pix.length > 0) cells.push(c);
-    }
-  }
-
-  // Courses inside the rim course, laid separately on each piece of B so
-  // each starts with a whole course against its own straight edge (the
-  // trench), not a sliver.
-  for (const comp of cut.components(innerPix)) cells.push(...courses(cut, comp, course, lamp, rng));
+  // Courses laid separately on each piece of B, so each starts with a whole
+  // course against its own straight edge (the trench), not a sliver.
+  for (const comp of cut.components(all)) cells.push(...courses(cut, comp, course, input));
   return cells;
 }
 
@@ -764,13 +716,44 @@ function side(l: Line, x: number, y: number): number {
 }
 
 /**
- * Split `pix` into consecutive bands between `lines` (sorted, each with its
- * normal pointing to the next) and merge any band too thin to print into its
- * fuller neighbour by dropping the line between them. Returns the surviving
- * lines and, per band between line i and i+1, its pixels.
+ * The last stretch of a course line, from `x0` outwards (`dir` = ±1 in x),
+ * replaced by `line`. The course on the side the skew bends towards loses
+ * that corner; the other gains it as the end of its own end brick, which
+ * starts at a joint at exactly `x0`.
  */
-function bands(r: Raster, pix: readonly number[], lines: Line[], need: number): { lines: Line[]; parts: number[][] } {
+interface EndSkew {
+  readonly x0: number;
+  readonly dir: number;
+  readonly line: Line;
+}
+
+/** A course line: its normal points into the course above it. */
+interface Boundary {
+  readonly base: Line;
+  readonly ends: readonly EndSkew[];
+}
+
+function aboveBoundary(b: Boundary, x: number, y: number): boolean {
+  for (const e of b.ends) if ((x - e.x0) * e.dir > 0) return side(e.line, x, y) >= 0;
+  return side(b.base, x, y) >= 0;
+}
+
+/**
+ * Split `pix` into consecutive bands between `lines` (sorted, each "above"
+ * the last) and merge any band too thin to print into its fuller neighbour by
+ * dropping the line between them — never a `fixed` one. Returns the
+ * surviving lines and, per band between line i and i+1, its pixels.
+ */
+function bands<T>(
+  r: Raster,
+  pix: readonly number[],
+  lines: T[],
+  above: (l: T, x: number, y: number) => boolean,
+  need: (part: readonly number[]) => number,
+  fixed: (l: T) => boolean = () => false,
+): { lines: T[]; parts: number[][] } {
   let ls = [...lines];
+  const stuck = new Set<number>();
   // Each pass either stops or drops a line, so this ends.
   for (;;) {
     const parts: number[][] = ls.slice(1).map(() => []);
@@ -780,38 +763,70 @@ function bands(r: Raster, pix: readonly number[], lines: Line[], need: number): 
       let k = 0;
       for (;;) {
         const next = ls[k + 1];
-        if (k + 2 >= ls.length || !next || side(next, x, y) < 0) break;
+        if (k + 2 >= ls.length || next === undefined || !above(next, x, y)) break;
         k++;
       }
       parts[k]?.push(i);
     }
     let worst = -1;
-    let worstR = need;
+    let worstGap = 0;
     parts.forEach((part, k) => {
-      if (part.length === 0) return;
-      const ir = pixelInradius(r, part);
-      if (ir < worstR) {
-        worstR = ir;
+      if (part.length === 0 || stuck.has(k)) return;
+      const short = need(part) - pixelInradius(r, part);
+      if (short > worstGap) {
+        worstGap = short;
         worst = k;
       }
     });
     if (worst < 0 || ls.length <= 2) return { lines: ls, parts };
-    // Drop the band's line shared with its fuller neighbour.
+    // Drop the band's line shared with its fuller neighbour, if it may go.
     const below = parts[worst - 1]?.length ?? -1;
-    const above = parts[worst + 1]?.length ?? -1;
-    const drop = above >= below ? worst + 1 : worst;
-    if (drop <= 0 || drop >= ls.length - 1) return { lines: ls, parts };
+    const aboveN = parts[worst + 1]?.length ?? -1;
+    const order = aboveN >= below ? [worst + 1, worst] : [worst, worst + 1];
+    const drop = order.find((d) => {
+      const l = ls[d];
+      return d > 0 && d < ls.length - 1 && l !== undefined && !fixed(l);
+    });
+    if (drop === undefined) {
+      stuck.add(worst);
+      continue;
+    }
     ls = ls.filter((_, k) => k !== drop);
+    stuck.clear();
   }
+}
+
+/** Where a line leaves or enters B, walking it across `span` in steps of half a pixel. */
+function crossings(cut: Cutter, p: Vec2, d: Vec2, t0: number, t1: number): { q: Vec2; t: number; entering: boolean }[] {
+  const out: { q: Vec2; t: number; entering: boolean }[] = [];
+  const step = cut.r.mm / 2;
+  let prev: boolean | null = null;
+  for (let t = t0; t <= t1; t += step) {
+    const q = { x: p.x + t * d.x, y: p.y + t * d.y };
+    const now = cut.inside(q.x, q.y);
+    if (prev !== null && now !== prev) out.push({ q, t, entering: now });
+    prev = now;
+  }
+  return out;
+}
+
+/** Does a crack along `d` at `q` run within the rim-cut angle of the lamp's ray? */
+function alongRay(lamp: Vec2, q: Vec2, d: Vec2): boolean {
+  const dx = q.x - lamp.x;
+  const dy = q.y - lamp.y;
+  const rr = Math.hypot(dx, dy);
+  return rr > 1e-9 && Math.abs(d.x * dy - d.y * dx) / rr < SIN_RIM;
 }
 
 /**
  * Coursed bricks over one connected pixel set: courses a little off level,
- * joints staggered with a few degrees of wobble, and any course or brick that
- * would come out a sliver against the rim course merged into its neighbour.
+ * joints staggered with a few degrees of wobble, any course or brick too
+ * thin to print (B's edge cuts slivers) merged into its neighbour, and every
+ * crack kept off the lamp's rays where it meets B's outer edge.
  */
-function courses(cut: Cutter, pix: readonly number[], course: number, lamp: Vec2, rng: Rng): Cell[] {
+function courses(cut: Cutter, pix: readonly number[], course: number, input: TilingInput): Cell[] {
   const { r } = cut;
+  const { rng, lamp } = input;
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   let minX = Number.POSITIVE_INFINITY;
@@ -824,59 +839,172 @@ function courses(cut: Cutter, pix: readonly number[], course: number, lamp: Vec2
   }
   const big = boxRing(minX - 5, minY - 5, maxX + 5, maxY + 5);
   const cx = (minX + maxX) / 2;
-  const need = MIN_CUT_INRADIUS_MM + cut.half;
-  // Course lines, bottom up, tilted ≤ 2.5° so neighbours never meet inside B.
-  // The first sits just under the lowest pixel.
+  const need = (part: readonly number[]): number => cut.needInradius(part);
   const level = (y0: number, deg: number): Line => {
     const t = Math.tan((deg * Math.PI) / 180);
     return { p: { x: cx, y: y0 }, n: normalise({ x: -t, y: 1 }) };
   };
-  const raw: Line[] = [level(minY - 2 * r.mm, 0)];
-  let y = minY - 2 * r.mm;
-  while (y < maxY + 2 * r.mm) {
-    y += course * uniform(rng, 0.8, 1.2);
-    raw.push(level(y, uniform(rng, -2.5, 2.5)));
+  // Course lines tilted ≤ 2.5° so neighbours never meet inside B, laid from
+  // whichever end of the piece is a long straight edge (the trench) so a
+  // whole course sits against it, not a sliver merged into a slab.
+  let rowLo = 0;
+  let rowHi = 0;
+  for (const i of pix) {
+    if (r.y(i) < minY + r.mm / 2) rowLo++;
+    if (r.y(i) > maxY - r.mm / 2) rowHi++;
   }
-  const { lines, parts } = bands(r, pix, raw, need);
+  const down = rowHi > rowLo;
+  const ys: number[] = [];
+  let y = down ? maxY + 2 * r.mm : minY - 2 * r.mm;
+  ys.push(y);
+  while (down ? y > minY - 2 * r.mm : y < maxY + 2 * r.mm) {
+    y += (down ? -1 : 1) * course * uniform(rng, 0.8, 1.2);
+    ys.push(y);
+  }
+  ys.sort((a, b) => a - b);
+  const raw: Line[] = ys.map((yy, k) => level(yy, k === 0 || k === ys.length - 1 ? 0 : uniform(rng, -2.5, 2.5)));
+  // Merge thin courses on the plain lines first, then skew the survivors.
+  const merged = bands(r, pix, raw, (l, x, yy) => side(l, x, yy) >= 0, need);
+  /** Joints a course must have at exactly x (the start of a gained end brick). */
+  const gains = new Map<number, number[]>();
+  const boundaries: Boundary[] = merged.lines.map((base, k) => {
+    if (k === 0 || k === merged.lines.length - 1) return { base, ends: [] };
+    const d = { x: base.n.y, y: -base.n.x };
+    const ends: EndSkew[] = [];
+    for (const c of crossings(cut, base.p, d, minX - 6 - base.p.x, maxX + 6 - base.p.x)) {
+      if (!cut.isOuterEdge(c.q) || !alongRay(lamp, c.q, d)) continue;
+      const dir = c.entering ? -1 : 1;
+      const len = course * uniform(rng, 0.75, 0.95);
+      const x0 = c.q.x - dir * len;
+      const k0 = { x: x0, y: base.p.y + ((x0 - base.p.x) * -base.n.x) / base.n.y };
+      // Bend towards whichever course leaves the skew clear of the rays.
+      const beta = uniform(rng, 28, 38) * (Math.PI / 180);
+      const first = rng() < 0.5 ? 1 : -1;
+      for (const bend of [first, -first]) {
+        const sd = rot({ x: dir * d.x, y: dir * d.y }, bend * dir * beta);
+        const exit = crossings(cut, k0, sd, 0, 3 * course).find((e) => !e.entering);
+        if (exit && alongRay(lamp, exit.q, sd)) continue;
+        let n = { x: -sd.y, y: sd.x };
+        if (n.y < 0) n = { x: -n.x, y: -n.y };
+        ends.push({ x0, dir, line: { p: k0, n } });
+        // Bending up, the course below gains the corner; bending down, above.
+        const gainer = bend > 0 ? k - 1 : k;
+        gains.set(gainer, [...(gains.get(gainer) ?? []), x0]);
+        break;
+      }
+    }
+    return { base, ends };
+  });
+
+  // Pixels to courses, through the skewed boundaries.
+  const layer: number[][] = boundaries.slice(1).map(() => []);
+  for (const i of pix) {
+    const x = r.x(i);
+    const yy = r.y(i);
+    let k = 0;
+    for (;;) {
+      const next = boundaries[k + 1];
+      if (k + 2 >= boundaries.length || next === undefined || !aboveBoundary(next, x, yy)) break;
+      k++;
+    }
+    layer[k]?.push(i);
+  }
 
   const ko = cut.keepOut;
   const out: Cell[] = [];
-  for (let k = 0; k + 1 < lines.length; k++) {
-    const lo = lines[k];
-    const hi = lines[k + 1];
-    const part = parts[k] ?? [];
+  for (let k = 0; k + 1 < boundaries.length; k++) {
+    const lo = boundaries[k];
+    const hi = boundaries[k + 1];
+    const part = layer[k] ?? [];
     if (!lo || !hi || part.length === 0) continue;
-    let strip = clipHalfPlane(big, lo.p, lo.n);
-    strip = clipHalfPlane(strip, hi.p, { x: -hi.n.x, y: -hi.n.y });
-    if (strip.length < 3) continue;
-    const midY = (lo.p.y + hi.p.y) / 2;
+    const midY = (lo.base.p.y + hi.base.p.y) / 2;
     // No joint across the socket disc: the brick there is long and the disc
     // bites it in two, rather than leaving offcuts too small to print.
     const nearDisc = Math.abs(midY - lamp.y) < ko + course;
     const banLo = lamp.x - ko - 0.6 * course;
     const banHi = lamp.x + ko + 0.6 * course;
-    // Joints, left to right; neighbouring bricks share each one exactly.
-    const joints: Line[] = [];
+    const fixedX = gains.get(k) ?? [];
+    const strip = clipHalfPlane(clipHalfPlane(big, lo.base.p, lo.base.n), hi.base.p, neg(hi.base.n));
+    const joints: (Line & { fixed?: boolean })[] = fixedX.map((x) => ({
+      p: { x, y: midY },
+      n: { x: 1, y: 0 },
+      fixed: true,
+    }));
     let x = minX - 5 - uniform(rng, 0, 2.5 * course);
     while (x < maxX + 5) {
       x += course * uniform(rng, 1.2, 3.2);
       if (nearDisc && x > banLo && x < banHi) x = banHi + uniform(rng, 0, 0.5 * course);
-      joints.push({ p: { x, y: midY }, n: rot({ x: 1, y: 0 }, uniform(rng, -5, 5) * (Math.PI / 180)) });
+      if (fixedX.some((f) => Math.abs(f - x) < 0.7 * course)) continue;
+      // Shift a joint that meets the outer edge along a ray; slant it if
+      // shifting does not help.
+      let joint: Line | null = null;
+      for (let tries = 0; tries < 8 && !joint; tries++) {
+        const xx = tries < 6 ? x + (tries === 0 ? 0 : uniform(rng, -0.4, 0.4) * course) : x;
+        const deg = tries < 6 ? uniform(rng, -5, 5) : (tries === 6 ? 1 : -1) * uniform(rng, 25, 32);
+        const cand = { p: { x: xx, y: midY }, n: rot({ x: 1, y: 0 }, deg * (Math.PI / 180)) };
+        const d = { x: -cand.n.y, y: cand.n.x };
+        const span = lineSpan(strip, cand.p, d);
+        const bad = span
+          ? crossings(cut, cand.p, d, span[0], span[1]).some((c) => cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d))
+          : false;
+        if (!bad) joint = cand;
+      }
+      if (joint) joints.push(joint);
     }
+    joints.sort((a, b) => a.p.x - b.p.x);
     const left: Line = { p: { x: minX - 10, y: midY }, n: { x: 1, y: 0 } };
     const right: Line = { p: { x: maxX + 10, y: midY }, n: { x: 1, y: 0 } };
-    const res = bands(r, part, [left, ...joints, right], need);
+    const res = bands(
+      r,
+      part,
+      [left, ...joints, right],
+      (l, px, py) => side(l, px, py) >= 0,
+      need,
+      (l) => (l as { fixed?: boolean }).fixed === true,
+    );
     for (let j = 0; j + 1 < res.lines.length; j++) {
       const a = res.lines[j];
       const b = res.lines[j + 1];
       const own = res.parts[j] ?? [];
       if (!a || !b || own.length === 0) continue;
-      let poly = clipHalfPlane(strip, a.p, a.n);
-      poly = clipHalfPlane(poly, b.p, { x: -b.n.x, y: -b.n.y });
+      let poly = clipHalfPlane(big, a.p, a.n);
+      poly = clipHalfPlane(poly, b.p, neg(b.n));
+      poly = clipCourseSide(poly, r, own, lo, false);
+      poly = clipCourseSide(poly, r, own, hi, true);
       if (poly.length >= 3) out.push({ poly: toCounterClockwise(poly), pix: own });
     }
   }
   return out;
+}
+
+function neg(v: Vec2): Vec2 {
+  return { x: -v.x, y: -v.y };
+}
+
+/**
+ * Clip a brick by the course line on one side of it (`upper`: the line above
+ * it). The straight line, unless the brick lies wholly past a skew's kink;
+ * and the skew too, if any of it lies past the kink — for the course that
+ * loses the corner that is both half-planes, for the one that gains it (its
+ * end brick starts at the kink) the skew alone. Both are convex.
+ */
+function clipCourseSide(poly: Ring, r: Raster, own: readonly number[], b: Boundary, upper: boolean): Ring {
+  const flip = (n: Vec2): Vec2 => (upper ? neg(n) : n);
+  let out = poly;
+  let wholly = false;
+  for (const e of b.ends) {
+    let past = 0;
+    for (const i of own) if ((r.x(i) - e.x0) * e.dir > 0) past++;
+    if (past === 0) continue;
+    out = clipHalfPlane(out, e.line.p, flip(e.line.n));
+    if (past === own.length) wholly = true;
+  }
+  return wholly ? out : clipHalfPlane(out, b.base.p, flip(b.base.n));
+}
+
+/** Parameter interval of the line `p + t·d` inside a convex ring (any winding). */
+function lineSpan(poly: Ring, p: Vec2, d: Vec2): [number, number] | null {
+  return lineInConvex(toCounterClockwise(poly), p, d);
 }
 
 /**
@@ -915,168 +1043,9 @@ function normalise(v: Vec2): Vec2 {
   return { x: v.x / l, y: v.y / l };
 }
 
-function distanceToPolyline(pts: readonly Vec2[], x: number, y: number): number {
-  let best = Number.POSITIVE_INFINITY;
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i];
-    const b = pts[i + 1];
-    if (!a || !b) continue;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const l2 = dx * dx + dy * dy;
-    const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
-    best = Math.min(best, Math.hypot(x - a.x - t * dx, y - a.y - t * dy));
-  }
-  return best;
-}
-
 /**
- * The rim-course bricks of one outline between consecutive `joints`: each the
- * band pixels between its two joint lines whose nearest edge is its own
- * stretch of outline. Pixels already `claimed` (another outline) are skipped.
- */
-function rimBricks(
-  cut: Cutter,
-  rim: RimJoints,
-  joints: readonly Joint[],
-  bandPix: readonly number[],
-  claimed: Uint8Array,
-  band: number,
-): Cell[] {
-  const { r } = cut;
-  const local = new Uint8Array(claimed.length);
-  const out: Cell[] = [];
-  for (let j = 0; j < joints.length; j++) {
-    const a = joints[j];
-    const b = joints[(j + 1) % joints.length];
-    if (!a || !b || joints.length < 2) continue;
-    // Between joint a (keep its forward side) and joint b (keep its back side).
-    const na = { x: -a.d.y, y: a.d.x };
-    const nb = { x: b.d.y, y: -b.d.x };
-    const sa = (a.ahead.x - a.p.x) * na.x + (a.ahead.y - a.p.y) * na.y >= 0 ? 1 : -1;
-    const sb = (b.behind.x - b.p.x) * nb.x + (b.behind.y - b.p.y) * nb.y >= 0 ? 1 : -1;
-    const nA = { x: na.x * sa, y: na.y * sa };
-    const nB = { x: nb.x * sb, y: nb.y * sb };
-    // Past both joints by a course: a slanted joint leaves band pixels on this
-    // brick's side whose nearest outline point lies beyond it.
-    const arc = rim.arc(a.s, b.s, band);
-    const pad = band + 6;
-    const bb = bounds(arc);
-    let poly = boxRing(bb.minX - pad, bb.minY - pad, bb.maxX + pad, bb.maxY + pad);
-    poly = clipHalfPlane(poly, a.p, nA);
-    poly = clipHalfPlane(poly, b.p, nB);
-    const pix: number[] = [];
-    if (poly.length >= 3) {
-      const box = bounds(poly);
-      for (const i of bandPix) {
-        if (claimed[i] === 1 || local[i] === 1) continue;
-        const x = r.x(i);
-        const y = r.y(i);
-        if (x < box.minX || x > box.maxX || y < box.minY || y > box.maxY) continue;
-        if ((x - a.p.x) * nA.x + (y - a.p.y) * nA.y < 0) continue;
-        if ((x - b.p.x) * nB.x + (y - b.p.y) * nB.y < 0) continue;
-        // Only band pixels whose nearest edge is this stretch of outline — not
-        // the band across a thin part of B or across the trench.
-        if (distanceToPolyline(arc, x, y) > (cut.dtB[i] ?? 0) * r.mm + 1) continue;
-        pix.push(i);
-      }
-      for (const i of pix) local[i] = 1;
-    }
-    out.push({ poly: poly.length >= 3 ? toCounterClockwise(poly) : poly, pix });
-  }
-  return out;
-}
-
-interface Joint {
-  readonly p: Vec2;
-  /** Cut direction, pointing into B. */
-  readonly d: Vec2;
-  /** A point just ahead along the outline and one just behind: fix the sides. */
-  readonly ahead: Vec2;
-  readonly behind: Vec2;
-  /** Arc-length position along the outline. */
-  readonly s: number;
-}
-
-interface RimJoints {
-  readonly joints: Joint[];
-  /** The outline from position `s0` to `s1` (wrapping), padded either side by `pad`. */
-  readonly arc: (s0: number, s1: number, pad: number) => Vec2[];
-  readonly total: number;
-}
-
-/**
- * Joints of the rim course along one outline. Each is the inward normal
- * turned 25–45° (either way, whichever is farther off the lamp's ray), so a
- * gap never meets the outline along a ray.
- */
-function rimJoints(
-  outline: Ring,
-  lamp: Vec2,
-  course: number,
-  rng: Rng,
-  outer: (p: Vec2) => boolean,
-): RimJoints {
-  const n = outline.length;
-  const cum: number[] = [0];
-  for (let i = 0; i < n; i++) {
-    const a = outline[i];
-    const b = outline[(i + 1) % n];
-    if (!a || !b) continue;
-    cum.push((cum[cum.length - 1] ?? 0) + Math.hypot(b.x - a.x, b.y - a.y));
-  }
-  const total = cum[cum.length - 1] ?? 0;
-  const at = (s: number): { p: Vec2; t: Vec2; i: number } => {
-    const ss = ((s % total) + total) % total;
-    let i = 0;
-    while (i < n - 1 && (cum[i + 1] ?? 0) < ss) i++;
-    const a = outline[i] ?? { x: 0, y: 0 };
-    const b = outline[(i + 1) % n] ?? a;
-    const len = Math.max(1e-9, (cum[i + 1] ?? 0) - (cum[i] ?? 0));
-    const f = (ss - (cum[i] ?? 0)) / len;
-    return { p: { x: a.x + f * (b.x - a.x), y: a.y + f * (b.y - a.y) }, t: normalise({ x: b.x - a.x, y: b.y - a.y }), i };
-  };
-  const count = Math.max(3, Math.round(total / (course * 2)));
-  const step = total / count;
-  const start = uniform(rng, 0, step);
-  const joints: Joint[] = [];
-  const positions: number[] = [];
-  for (let k = 0; k < count; k++) positions.push(start + k * step + uniform(rng, -0.3, 0.3) * step);
-  // On B's outer edge — the last edge a ray from the lamp crosses — a joint
-  // is the lamp's ray turned by one slant for the whole outline: the gap then
-  // meets the edge 28–38° off the ray by construction, and neighbouring
-  // joints (turned alike) meet only far inside the rim course, so bricks are
-  // parallelograms, not wedges. On an inner edge (the trench) light through a
-  // joint lands on B's own floor and the outer rim still blocks it, so there
-  // the joint is just the edge's normal turned by the same slant. Where that
-  // would lie nearly along the edge, the other slant is used.
-  const slant = rng() < 0.5 ? 1 : -1;
-  for (const s of positions) {
-    const { p } = at(s);
-    const a = at(s - 3).p;
-    const b = at(s + 3).p;
-    const t = normalise({ x: b.x - a.x, y: b.y - a.y });
-    const inward = { x: -t.y, y: t.x };
-    const rr = Math.max(1e-9, Math.hypot(p.x - lamp.x, p.y - lamp.y));
-    const toLamp = { x: (lamp.x - p.x) / rr, y: (lamp.y - p.y) / rr };
-    const base = outer(p) ? toLamp : inward;
-    const beta = uniform(rng, 28, 38) * (Math.PI / 180);
-    let d = rot(base, slant * beta);
-    if (d.x * inward.x + d.y * inward.y < Math.cos((60 * Math.PI) / 180)) d = rot(base, -slant * beta);
-    joints.push({ p, d, ahead: at(s + 1).p, behind: at(s - 1).p, s });
-  }
-  const arc = (s0: number, s1: number, pad: number): Vec2[] => {
-    const end = s1 > s0 ? s1 : s1 + total;
-    const out: Vec2[] = [];
-    for (let s = s0 - pad; s <= end + pad; s += 1) out.push(at(s).p);
-    return out;
-  };
-  return { joints, arc, total };
-}
-
-/**
- * Two traced interfaces (masonry's rim course against its courses, smoothed
- * curves near each other) can come out a hair closer than the gap. Shave the
+ * Two traced outlines near each other (round the socket, say) can come out a
+ * hair closer than the gap. Shave the
  * smaller tile of such a pair a pixel at a time and re-trace it; drop it only
  * if that does not open the gap.
  */
@@ -1087,7 +1056,10 @@ function enforceGaps(cut: Cutter, drafts: Draft[], gap: number): { rings: Ring[]
     const a = tiles[i];
     const b = tiles[j];
     if (!a || !b || !a.alive || !b.alive || !boundsOverlap(a.box, b.box, gap)) return false;
-    return ringDistance(a.ring, b.ring) < gap + 1e-9;
+    // Strictly closer than the gap, less rounding: two straight cuts sit at
+    // exactly the gap, and counting that as "too close" shaved and re-traced
+    // nearly every tile, widening every crack by a pixel or two.
+    return ringDistance(a.ring, b.ring) < gap - 1e-6;
   };
   for (let i = 0; i < tiles.length; i++) {
     for (let j = i + 1; j < tiles.length; j++) {

@@ -52,9 +52,12 @@ export function makeChip(
   length: number,
   width?: number,
 ): Ring {
-  const aspect = uniform(rng, 1.5, 3);
+  // Aspect 1.5–3 as specified, but weighted towards the stubby end: photos 1
+  // and 7 are chunky blocks, and a uniform draw gave too many slivers (median
+  // √area 11 mm where 25 mm-long offcuts should give ~16).
+  const aspect = 1.5 + 1.5 * rng() ** 2;
   const w = width ?? Math.max(length / aspect, CHIP_MIN_WIDTH_MM);
-  const top = length * uniform(rng, 0.55, 1);
+  const top = length * uniform(rng, 0.65, 1);
   const off = uniform(rng, -(length - top) / 2, (length - top) / 2);
   const jb = uniform(rng, -0.75, 0.75);
   const jt = uniform(rng, -0.75, 0.75);

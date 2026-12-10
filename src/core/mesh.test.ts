@@ -18,7 +18,7 @@ import {
 } from './mesh';
 import { area, centroid } from './polygon';
 import { gridAtResolution } from './raster';
-import { defaultScene } from './scene';
+import { defaultScene, keepOutRadius } from './scene';
 import { defaultSolveOptions, solve } from './solve';
 import { type Assembly, type Piece, type PolarProfile, type Ring, type Scene, type Vec2 } from './types';
 
@@ -181,6 +181,21 @@ describe('heightfieldPrism', () => {
     expect(fine).toBeGreaterThan(coarse * 8);
   });
 
+  it('stays closed when a slab narrows to a point beside a collinear row (V groove)', () => {
+    // A printed footprint with its orientation groove: the slab above the
+    // groove's corner is a triangle whose base row carries a grid point.
+    const grooved: Ring = [
+      { x: 18.268675882467875, y: -98.80867601356911 },
+      { x: 17.608704812344698, y: -98.05738500031228 },
+      { x: 15.285366427217742, y: -107.81381967720304 },
+      { x: 22.625055967277195, y: -116.16909923591554 },
+      { x: 28.901467405957874, y: -110.91272281056047 },
+      { x: 19.324629594664955, y: -100.01074163478003 },
+      { x: 18.195619927960955, y: -99.93768568027312 },
+    ];
+    for (const pitchMm of [0.5, 1, 3]) expect(meshOpenEdges(heightfieldPrism(grooved, () => 5, { pitchMm }))).toBe(0);
+  });
+
   it('is empty for a degenerate ring', () => {
     expect(triangleCount(heightfieldPrism([{ x: 0, y: 0 }, { x: 1, y: 0 }], () => 1))).toBe(0);
   });
@@ -253,26 +268,68 @@ function integratedVolume(piece: Piece, step = 0.1): number {
   return v * step * step;
 }
 
-function checkPieceMesh(sc: Scene, pr: PolarProfile, piece: Piece, pitch?: number): void {
+/** Checks one piece's mesh; returns the summed vertex lowering and the top vertex count. */
+function checkPieceMesh(sc: Scene, pr: PolarProfile, piece: Piece, pitch?: number): { lowered: number; top: number } {
   const mesh = pieceMesh(sc, pr, piece, pitch === undefined ? {} : { pitchMm: pitch });
   expect(meshOpenEdges(mesh), `piece ${String(piece.id)}`).toBe(0);
   expect(meshVolume(mesh)).toBeGreaterThan(0);
   const b = meshBounds(mesh);
   expect(b.min.z).toBe(0);
-  // pieceMaxHeight samples every 0.5 mm, so the true peak can sit a hair above it.
-  expect(b.max.z).toBeLessThanOrEqual(pieceMaxHeight(sc, pr, piece) + 0.05);
-  // Every top vertex is the analytic height at its own (x, y).
+  // pieceMaxHeight is exact; the slack is the mesher snapping footprint
+  // corners to 2⁻¹⁰ mm, times the top's slope, plus float32 rounding.
+  expect(b.max.z).toBeLessThanOrEqual(pieceMaxHeight(sc, pr, piece) + 2e-3);
+  // Every top vertex is at most the analytic height at its own (x, y). Only
+  // corners beside a step of the cone or under the glass are lowered, so
+  // their facets stay under the true top; on average that costs little.
   const p = mesh.positions;
+  let top = 0;
+  let lowered = 0;
   for (let i = 0; i < p.length; i += 3) {
     const z = p[i + 2] ?? 0;
     if (z === 0) continue;
-    expect(Math.abs(z - pieceTopHeight(sc, pr, piece, p[i] ?? 0, p[i + 1] ?? 0))).toBeLessThan(1e-3);
+    const h = pieceTopHeight(sc, pr, piece, p[i] ?? 0, p[i + 1] ?? 0);
+    expect(z).toBeLessThanOrEqual(h + 1e-3);
+    top++;
+    lowered += h - z;
   }
+  return { lowered, top };
+}
+
+/**
+ * Worst excess of any top facet's centroid or edge midpoint over the analytic
+ * top, and its least clearance from the glass keep-out sphere.
+ */
+function facetChecks(sc: Scene, pr: PolarProfile, piece: Piece): { above: number; glass: number } {
+  const p = pieceMesh(sc, pr, piece).positions;
+  const lz = sc.lamp.heightMm;
+  const rg = keepOutRadius(sc);
+  let above = -Infinity;
+  let glass = Infinity;
+  const probes = [
+    [1 / 3, 1 / 3, 1 / 3],
+    [0.5, 0.5, 0],
+    [0, 0.5, 0.5],
+    [0.5, 0, 0.5],
+  ] as const;
+  for (let t = 0; t < p.length; t += 9) {
+    const [ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, cx = 0, cy = 0, cz = 0] = Array.from(p.subarray(t, t + 9));
+    if (az === 0 || bz === 0 || cz === 0) continue;
+    for (const [wa, wb, wc] of probes) {
+      const x = wa * ax + wb * bx + wc * cx;
+      const y = wa * ay + wb * by + wc * cy;
+      const z = wa * az + wb * bz + wc * cz;
+      above = Math.max(above, z - pieceTopHeight(sc, pr, piece, x, y));
+      glass = Math.min(glass, Math.hypot(Math.hypot(x - sc.lamp.x, y - sc.lamp.y), lz - z) - rg);
+    }
+  }
+  return { above, glass };
 }
 
 describe('pieceMesh', () => {
   it.each(pieces.map((p) => [p.id, p] as const))('piece %i is closed, outward and on the analytic top', (_, piece) => {
-    checkPieceMesh(scene, profile, piece);
+    const { lowered, top } = checkPieceMesh(scene, profile, piece);
+    // Piece 5 straddles the 3 mm cliff, chamfered over a pitch.
+    expect(lowered / top).toBeLessThan(0.25);
   });
 
   it.each(pieces.map((p) => [p.id, p] as const))('piece %i has the integrated volume within 3 %%', (_, piece) => {
@@ -328,8 +385,34 @@ describe('pieceMesh on a real solve', () => {
 
   it('every piece is closed with positive volume and top on the analytic height', () => {
     expect(assembly.pieces.length).toBeGreaterThan(5);
-    for (const piece of assembly.pieces) checkPieceMesh(assembly.scene, assembly.profile, piece);
+    let lowered = 0;
+    let top = 0;
+    for (const piece of assembly.pieces) {
+      const c = checkPieceMesh(assembly.scene, assembly.profile, piece);
+      lowered += c.lowered;
+      top += c.top;
+    }
+    // Chamfers at the cone's bin steps are local: the tops stay on the cone.
+    expect(lowered / top).toBeLessThan(0.1);
   });
+});
+
+describe('pieceMesh facets on real solves', () => {
+  // A nearly horizontal footprint edge once made a single 37 mm chord across
+  // the top; on the bird it rose 5 mm into the glass keep-out.
+  const sc = defaultScene(1, 400);
+  const grid = gridAtResolution(sc.board, 0.5);
+  const cases = (['blob', 'head', 'bird'] as const).flatMap((fx) => [1, 2].map((seed) => [fx, seed] as const));
+  it.each(cases)('%s seed %i: facets stay under the top and clear of the glass', (fx, seed) => {
+    const a = solve({ ...defaultSolveOptions(sc, fixtureMask(fx, grid)), seed });
+    for (const piece of a.pieces) {
+      expect(meshOpenEdges(pieceMesh(a.scene, a.profile, piece)), `piece ${String(piece.id)}`).toBe(0);
+      const { above, glass } = facetChecks(a.scene, a.profile, piece);
+      expect(above, `piece ${String(piece.id)} above the top`).toBeLessThanOrEqual(0.15);
+      // Float32 vertices: a micron of slack, far below the 6 mm clearance.
+      expect(glass, `piece ${String(piece.id)} into the keep-out`).toBeGreaterThan(-1e-3);
+    }
+  }, 30_000);
 });
 
 describe('mergeMeshes and translateMesh', () => {

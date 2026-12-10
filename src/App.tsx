@@ -9,6 +9,7 @@
 import { type JSX, useCallback, useEffect, useMemo, useState } from 'react';
 import { type Mask, type RasterImage, binarize, gridAtResolution } from './core/raster';
 import { defaultScene } from './core/scene';
+import { placeSilhouette } from './core/mosaic';
 import { DEFAULT_SOLVER_MM_PER_PX, type SolveOptions } from './core/solve';
 import { type Assembly, type Scene, type Vec2 } from './core/types';
 import { downloadBlob, loadImageFromFile, maskToDataUrl, rasterise } from './io/imageLoader';
@@ -106,17 +107,29 @@ export function App(): JSX.Element {
     [silhouetteMask, solverGrid],
   );
 
+  // The silhouette outline is where the solver put B, not B stretched over
+  // the board: rasterised with the solver's own mapping (placement, image and
+  // grid of the request that produced the shown assembly), so the line traces
+  // exactly the region the tiles were cut from.
+  const shownResult = solver.result;
+  const placedOutline = useMemo((): Float32Array | null => {
+    const placement = shownResult?.assembly.placement;
+    const image = shownResult?.options.silhouette;
+    if (!shownResult || !placement || !image) return null;
+    const { board } = shownResult.assembly.scene;
+    const grid = gridAtResolution(board, shownResult.options.solverMmPerPx ?? DEFAULT_SOLVER_MM_PER_PX);
+    return maskOutline(placeSilhouette(grid, image, placement), board);
+  }, [shownResult]);
+
   const outlines = useMemo((): ViewerOutlines => {
     const board = { width: boardW, height: boardH };
     return {
       target: pictureMask ? maskOutline(boardMask(pictureMask, outlineGrid), board) : null,
-      silhouette: silhouetteMask
-        ? maskOutline(fitMask(silhouetteMask, outlineGrid.width, outlineGrid.height), board)
-        : null,
+      silhouette: placedOutline,
       showTarget,
-      showSilhouette: showSilhouette && silhouetteMask !== null,
+      showSilhouette: showSilhouette && silhouetteMask !== null && placedOutline !== null,
     };
-  }, [pictureMask, silhouetteMask, outlineGrid, boardW, boardH, showTarget, showSilhouette]);
+  }, [pictureMask, silhouetteMask, placedOutline, outlineGrid, boardW, boardH, showTarget, showSilhouette]);
 
   const { pieces, clusterSize, gapMm, seed, autoLamp, tileStyle } = settings;
   const options = useMemo((): SolveOptions | null => {
@@ -171,14 +184,22 @@ export function App(): JSX.Element {
     });
   };
 
+  // Export only what the user is looking at *and* asked for: the result of the
+  // current inputs (same request object), with nothing newer in flight and no
+  // failure since. Anything else would ship a stale kit.
+  const current =
+    solver.result !== null && solver.result.options === options && !solver.busy && solver.error === null
+      ? solver.result.assembly
+      : null;
+
   const download = async (): Promise<void> => {
-    if (!lastAssembly) return;
+    if (!current) return;
     setDownloading(true);
     setNotice(null);
     try {
       // Lazy: the exporters are heavy and only needed on this click.
       const kit: KitModule = await import('./export/index');
-      const files = kit.buildKit(lastAssembly);
+      const files = kit.buildKit(current);
       for (const [i, f] of files.entries()) {
         // Browsers drop rapid-fire downloads; a short stagger keeps them all.
         if (i > 0) await new Promise((resolve) => setTimeout(resolve, 200));
@@ -225,7 +246,7 @@ export function App(): JSX.Element {
           onDownload={(): void => {
             void download();
           }}
-          canDownload={lastAssembly !== null && lastAssembly.pieces.length > 0}
+          canDownload={current !== null && current.pieces.length > 0}
           downloading={downloading}
         />
         <Readout assembly={lastAssembly} busy={solver.busy} elapsedMs={solver.result?.elapsedMs ?? null} />

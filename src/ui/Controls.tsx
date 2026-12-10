@@ -10,6 +10,13 @@ import { Slider, NumberField } from './Fields';
 import { ImageDrop } from './ImageDrop';
 import { type Settings, lampHeightFromGnomon } from './settings';
 
+/**
+ * Cluster-size range offered: below ~0.45 rim pieces crowd the lamp glass and
+ * above ~0.7 they grow tall and thin with soft, wide penumbrae.
+ */
+const CLUSTER_MIN = 0.45;
+const CLUSTER_MAX = 0.7;
+
 export interface PictureInfo {
   readonly name: string;
   /** Thumbnail of the mask the solver actually sees (threshold applied). */
@@ -85,9 +92,9 @@ export function Controls(props: ControlsProps): JSX.Element {
       {!mosaic && (
         <Slider
           label="Cluster size"
-          value={settings.clusterSize}
-          min={0.35}
-          max={0.8}
+          value={Math.min(CLUSTER_MAX, Math.max(CLUSTER_MIN, settings.clusterSize))}
+          min={CLUSTER_MIN}
+          max={CLUSTER_MAX}
           step={0.01}
           ends={['compact', 'spread']}
           onCommit={(clusterSize): void => {

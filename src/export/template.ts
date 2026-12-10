@@ -157,6 +157,12 @@ export function templateSvg(
     parts.push(
       text({ x: c.x, y: c.y + size * 0.35 }, size, String(piece.id), ' text-anchor="middle" fill="#000" stroke="none"'),
     );
+    if (!mark && options.part?.notch !== false) {
+      // No lamp-side groove could be cut: say so on the sheet, where the builder looks.
+      parts.push(
+        text({ x: c.x, y: c.y + size * 1.2 }, Math.max(1.5, size * 0.45), 'no groove: match outline', ' class="no-groove" text-anchor="middle" fill="#000" stroke="none"'),
+      );
+    }
     out.push(`<g id="piece-${String(piece.id)}" data-role="${escapeXml(piece.role)}">${parts.join('')}</g>`);
   }
   out.push('</g>');

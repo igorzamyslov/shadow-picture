@@ -14,12 +14,24 @@ import {
 } from './gnomon';
 import { buildKit, planKit } from './index';
 import { buildInstructions, toJson } from './manifest';
-import { DEFAULT_NOTCH_DEPTH_MM, DEFAULT_NOTCH_WIDTH_MM, orientationMark, partMesh, printedFootprint } from './parts';
+import {
+  DEFAULT_NOTCH_DEPTH_MM,
+  DEFAULT_NOTCH_WIDTH_MM,
+  orientationMark,
+  partMesh,
+  printedFootprint,
+} from './parts';
 import { type Placement, nestParts, plateMesh } from './plate';
 import { escapeXml, templateSvg, templateTransform } from './template';
-import { headAssembly, troubledAssembly } from './testAssembly';
+import { headAssembly, heartHeadMosaic, troubledAssembly } from './testAssembly';
 
-const rect = (id: number, x: number, y: number, w: number, d: number): { id: number; footprint: Piece['footprint'] } => ({
+const rect = (
+  id: number,
+  x: number,
+  y: number,
+  w: number,
+  d: number,
+): { id: number; footprint: Piece['footprint'] } => ({
   id,
   footprint: [
     { x, y },
@@ -30,7 +42,12 @@ const rect = (id: number, x: number, y: number, w: number, d: number): { id: num
 });
 
 function boxesOverlap(a: Placement, b: Placement, gap: number): boolean {
-  return a.min.x < b.max.x + gap - 1e-9 && b.min.x < a.max.x + gap - 1e-9 && a.min.y < b.max.y + gap - 1e-9 && b.min.y < a.max.y + gap - 1e-9;
+  return (
+    a.min.x < b.max.x + gap - 1e-9 &&
+    b.min.x < a.max.x + gap - 1e-9 &&
+    a.min.y < b.max.y + gap - 1e-9 &&
+    b.min.y < a.max.y + gap - 1e-9
+  );
 }
 
 describe('orientation groove', () => {
@@ -50,13 +67,90 @@ describe('orientation groove', () => {
   });
 
   it('keeps every part watertight and about as big as the plain piece', () => {
-    for (const piece of a.pieces) {
-      const mesh = partMesh(a.scene, a.profile, piece);
-      expect(meshOpenEdges(mesh)).toBe(0);
-      const plain = meshVolume(pieceMesh(a.scene, a.profile, piece));
-      expect(meshVolume(mesh)).toBeLessThan(plain);
-      expect(meshVolume(mesh)).toBeGreaterThan(plain * 0.97);
-    }
+    for (const m of [a, heartHeadMosaic()])
+      for (const piece of m.pieces) {
+        const mesh = partMesh(m.scene, m.profile, piece);
+        expect(meshOpenEdges(mesh)).toBe(0);
+        const plain = meshVolume(pieceMesh(m.scene, m.profile, piece));
+        expect(meshVolume(mesh)).toBeLessThan(plain);
+        expect(meshVolume(mesh)).toBeGreaterThan(plain * 0.97);
+      }
+  });
+
+  // Curved mosaic tiles have no edge long enough for the groove; it used to
+  // fall back to a wall facing away from the lamp (heart → head ids 11, 21, 42, 57).
+  for (const [name, fixture] of [
+    ['heart → head mosaic', heartHeadMosaic],
+    ['head scatter', headAssembly],
+  ] as const) {
+    it(`${name}: every groove faces the lamp and the template tick sits on it`, () => {
+      const m = fixture();
+      expect(m.pieces.length).toBeGreaterThan(5);
+      const svg = templateSvg(m, { spec: gnomonSpec(), angle: 0 });
+      const toSvg = templateTransform(m.scene, 25);
+      for (const piece of m.pieces) {
+        const id = `piece ${String(piece.id)}`;
+        const mark = orientationMark(m.scene, piece);
+        expect(mark, id).not.toBeNull();
+        if (!mark) continue;
+        const toLamp = { x: m.scene.lamp.x - mark.point.x, y: m.scene.lamp.y - mark.point.y };
+        expect(toLamp.x * mark.outward.x + toLamp.y * mark.outward.y, id).toBeGreaterThan(0);
+        // The printed outline has the V apex right behind the mouth centre…
+        const ring = printedFootprint(m.scene, piece);
+        const apex = {
+          x: mark.point.x - mark.outward.x * DEFAULT_NOTCH_DEPTH_MM,
+          y: mark.point.y - mark.outward.y * DEFAULT_NOTCH_DEPTH_MM,
+        };
+        const k = ring.findIndex((q) => Math.hypot(q.x - apex.x, q.y - apex.y) < 1e-9);
+        expect(k, id).toBeGreaterThanOrEqual(0);
+        const before = ring[(k - 1 + ring.length) % ring.length];
+        const after = ring[(k + 1) % ring.length];
+        if (!before || !after) throw new Error('ring');
+        expect(
+          Math.hypot(
+            (before.x + after.x) / 2 - mark.point.x,
+            (before.y + after.y) / 2 - mark.point.y,
+          ),
+          id,
+        ).toBeLessThan(1e-9);
+        expect(Math.hypot(after.x - before.x, after.y - before.y), id).toBeGreaterThan(
+          DEFAULT_NOTCH_WIDTH_MM / 2,
+        );
+        // …the groove takes about the nominal V and nothing else…
+        const cut = area(piece.footprint) - area(ring);
+        expect(cut, id).toBeGreaterThan(0);
+        expect(cut, id).toBeLessThan(DEFAULT_NOTCH_WIDTH_MM * DEFAULT_NOTCH_DEPTH_MM * 2);
+        // …and the template's tick starts at that mouth centre, pointing out.
+        const tick = new RegExp(
+          `id="piece-${String(piece.id)}"[^>]*><path [^>]*/><line x1="([\\d.]+)" y1="([\\d.]+)" x2="([\\d.]+)" y2="([\\d.]+)"[^>]*class="orientation"`,
+        ).exec(svg);
+        expect(tick, id).not.toBeNull();
+        const p0 = toSvg(mark.point);
+        const p1 = toSvg({ x: mark.point.x + mark.outward.x, y: mark.point.y + mark.outward.y });
+        const [x1, y1, x2, y2] = [1, 2, 3, 4].map((i) => Number(tick?.[i]));
+        expect(Math.hypot((x1 ?? NaN) - p0.x, (y1 ?? NaN) - p0.y), id).toBeLessThan(0.002);
+        expect(
+          ((x2 ?? NaN) - (x1 ?? NaN)) * (p1.x - p0.x) + ((y2 ?? NaN) - (y1 ?? NaN)) * (p1.y - p0.y),
+          id,
+        ).toBeGreaterThan(0);
+      }
+    }, 60_000);
+  }
+
+  it('flags a piece with no room for a groove in the guide and on the template', () => {
+    const base = headAssembly();
+    const first = base.pieces[0];
+    if (!first) throw new Error('fixture');
+    const c = centroid(first.footprint);
+    // A 1 mm square: too small for any groove.
+    const tiny: Piece = { ...first, id: 999, footprint: rect(999, c.x, c.y, 1, 1).footprint };
+    const m: Assembly = { ...base, pieces: [...base.pieces, tiny] };
+    expect(orientationMark(m.scene, tiny)).toBeNull();
+    const md = buildInstructions(m, planKit(m).manifest);
+    expect(md).toMatch(/^\| 999 \|.*NO GROOVE/m);
+    expect(md).toContain('without an orientation groove** (ids 999)');
+    const svg = templateSvg(m, { spec: gnomonSpec(), angle: 0 });
+    expect(svg).toMatch(/id="piece-999"[^]*?class="no-groove"[^>]*>no groove/);
   });
 
   it('can be switched off', () => {
@@ -68,7 +162,9 @@ describe('orientation groove', () => {
 
 describe('nestParts', () => {
   it('drops nothing, never overlaps, stays on the bed and spills onto more plates', () => {
-    const parts = Array.from({ length: 60 }, (_, i) => rect(i + 1, i * 7, -i * 3, 15 + (i % 7) * 6, 10 + (i % 5) * 7));
+    const parts = Array.from({ length: 60 }, (_, i) =>
+      rect(i + 1, i * 7, -i * 3, 15 + (i % 7) * 6, 10 + (i % 5) * 7),
+    );
     const n = nestParts(parts, { bedWidthMm: 120, bedDepthMm: 100, spacingMm: 4 });
     expect(n.placements.map((p) => p.id).sort((x, y) => x - y)).toEqual(parts.map((p) => p.id));
     expect(n.plateCount).toBeGreaterThan(1);
@@ -86,7 +182,8 @@ describe('nestParts', () => {
     }
     for (const p of n.placements) {
       for (const q of n.placements) {
-        if (p.id < q.id && p.plate === q.plate) expect(boxesOverlap(p, q, 4), `${String(p.id)}/${String(q.id)}`).toBe(false);
+        if (p.id < q.id && p.plate === q.plate)
+          expect(boxesOverlap(p, q, 4), `${String(p.id)}/${String(q.id)}`).toBe(false);
       }
     }
   });
@@ -123,7 +220,8 @@ describe('gnomon', () => {
   });
 
   it('Lz = h·R/(R − r) inverts the shadow tip', () => {
-    for (const lz of [35, 40, 47.5]) expect(lampHeightFromShadow(spec, shadowTipRadius(spec, lz))).toBeCloseTo(lz, 9);
+    for (const lz of [35, 40, 47.5])
+      expect(lampHeightFromShadow(spec, shadowTipRadius(spec, lz))).toBeCloseTo(lz, 9);
     // At Lz = 40: R = 40·40/15.
     expect(shadowTipRadius(spec, 40)).toBeCloseTo(1600 / 15, 9);
     expect(lampHeightFromShadow(spec, 30)).toBeNaN();
@@ -150,17 +248,27 @@ describe('template.svg', () => {
     expect(top.y).toBe(25);
     expect(bottom.y).toBe(25 + a.scene.board.height);
     // The highest piece's label lands nearest the top of the sheet.
-    const highest = [...a.pieces].sort((p, q) => centroid(q.footprint).y - centroid(p.footprint).y)[0];
+    const highest = [...a.pieces].sort(
+      (p, q) => centroid(q.footprint).y - centroid(p.footprint).y,
+    )[0];
     if (!highest) throw new Error('fixture');
-    const label = new RegExp(`<g id="piece-${String(highest.id)}"[^>]*>.*?<text x="[\\d.]+" y="([\\d.]+)"`).exec(svg);
-    const ys = [...svg.matchAll(/<g id="piece-\d+"[^>]*>.*?<text x="[\d.]+" y="([\d.]+)"/g)].map((m) => Number(m[1]));
+    const label = new RegExp(
+      `<g id="piece-${String(highest.id)}"[^>]*>.*?<text x="[\\d.]+" y="([\\d.]+)"`,
+    ).exec(svg);
+    const ys = [...svg.matchAll(/<g id="piece-\d+"[^>]*>.*?<text x="[\d.]+" y="([\d.]+)"/g)].map(
+      (m) => Number(m[1]),
+    );
     expect(Number(label?.[1])).toBe(Math.min(...ys));
   });
 
   it('draws every piece exactly once with its id, tick and outline', () => {
     for (const p of a.pieces) {
       expect(svg.split(`id="piece-${String(p.id)}"`)).toHaveLength(2);
-      expect(svg).toMatch(new RegExp(`id="piece-${String(p.id)}"[^>]*><path d="M[^"]+Z"/><line[^>]*class="orientation"[^>]*/><text[^>]*>${String(p.id)}</text>`));
+      expect(svg).toMatch(
+        new RegExp(
+          `id="piece-${String(p.id)}"[^>]*><path d="M[^"]+Z"/><line[^>]*class="orientation"[^>]*/><text[^>]*>${String(p.id)}</text>`,
+        ),
+      );
     }
   });
 
@@ -196,7 +304,9 @@ describe('manifest and instructions', () => {
 
   it('non-finite metrics become null rather than breaking JSON', () => {
     const plan = planKit(troubledAssembly());
-    const parsed = JSON.parse(JSON.stringify(plan.manifest)) as { metrics: { iouBeyondCluster: unknown } };
+    const parsed = JSON.parse(JSON.stringify(plan.manifest)) as {
+      metrics: { iouBeyondCluster: unknown };
+    };
     expect(parsed.metrics.iouBeyondCluster).toBeNull();
     expect(JSON.parse(JSON.stringify(plan.manifest))).toEqual(plan.manifest);
   });
@@ -207,9 +317,11 @@ describe('manifest and instructions', () => {
     expect(md).toContain('7 infeasible outline bins');
     expect(md).toContain('Dropped feature');
     expect(md).toContain('no chip fits this feature');
-    expect(md).toContain('Lamp gate failed');
-    expect(md).toContain('×1.37');
-    expect(md).toContain('Silhouette overhang 420 mm²');
+    expect(md).toContain('The picture is small around the lamp');
+    expect(md).toContain('enlarge it ×1.37 (or use a bigger board) for a cleaner shadow');
+    expect(md).not.toContain('nothing to build');
+    expect(md).toContain('Silhouette overhang 4.2 %');
+    expect(md).not.toMatch(/overhang[^\n]*mm²/);
     expect(md).toContain('a <note> & "quotes"');
   });
 
@@ -218,9 +330,17 @@ describe('manifest and instructions', () => {
     const md = buildInstructions(a, planKit(a).manifest);
     for (const s of [
       'clear',
-      'compact',
-      'LED filament strips',
+      'compact, short filament',
+      'mirrored (crown-silvered) top',
+      'Long LED filament strips smear the picture',
+      'small emitter runs cooler',
+      'opaque',
+      '≥ 3 walls',
+      '15 % infill is fine',
       'PETG',
+      'centre of the lamp hole to the tip of the post',
+      'differs from',
+      're-export',
       `${a.scene.lamp.heightMm.toFixed(1)} mm above the board`,
       'Lz = h·R/(R − r)',
       'exactly 100 mm',
@@ -235,6 +355,19 @@ describe('manifest and instructions', () => {
       expect(md, s).toContain(s);
     }
     for (const p of a.pieces) expect(md).toMatch(new RegExp(`^\\| ${String(p.id)} \\|`, 'm'));
+    // Calibrate right after the hole, before marking and gluing: a wrong lamp
+    // height means re-exporting, which would waste every mark made before it.
+    const at = (s: string): number => md.indexOf(s);
+    expect(at('Cut the lamp hole')).toBeGreaterThan(0);
+    expect(at('Calibrate the lamp height')).toBeGreaterThan(at('Cut the lamp hole'));
+    expect(at('Mark the board')).toBeGreaterThan(at('Calibrate the lamp height'));
+    expect(at('Glue the pieces')).toBeGreaterThan(at('Mark the board'));
+    // The gnomon is read with a ruler, not through a template laid over it.
+    expect(md).not.toContain('Lay the template back on');
+    // The bulb advice no longer recommends LED filament bulbs.
+    expect(md).not.toContain('prefer an LED filament bulb');
+    // "None:" is never followed by a bullet list.
+    expect(md).not.toMatch(/^None:.*\n(\s*\n)*- /m);
   });
 });
 
@@ -247,7 +380,8 @@ describe('buildKit', () => {
     const plates = files.filter((f) => /^plate-\d+\.stl$/.test(f.name));
     expect(plates.length).toBeGreaterThan(1);
     expect(files.filter((f) => /^plate-\d+\.svg$/.test(f.name))).toHaveLength(plates.length);
-    for (const name of ['template.svg', 'gnomon.stl', 'assembly.json', 'assembly.md']) expect(byName.has(name), name).toBe(true);
+    for (const name of ['template.svg', 'gnomon.stl', 'assembly.json', 'assembly.md'])
+      expect(byName.has(name), name).toBe(true);
   });
 
   it('every STL header count matches its size, and every plate is watertight', () => {
@@ -275,13 +409,18 @@ describe('buildKit', () => {
   });
 
   it('places every part on its plate where the manifest says', () => {
-    const manifest = JSON.parse(byName.get('assembly.json')?.content as string) as ReturnType<typeof planKit>['manifest'];
+    const manifest = JSON.parse(byName.get('assembly.json')?.content as string) as ReturnType<
+      typeof planKit
+    >['manifest'];
     for (const p of manifest.pieces) {
       const piece = a.pieces.find((q) => q.id === p.id);
       if (!piece) throw new Error('lost');
       const c = centroid(piece.footprint);
       expect(c.x + p.plateOffset.x).toBeCloseTo(p.platePosition.x, 0);
-      const moved = piece.footprint.map((q) => ({ x: q.x + p.plateOffset.x, y: q.y + p.plateOffset.y }));
+      const moved = piece.footprint.map((q) => ({
+        x: q.x + p.plateOffset.x,
+        y: q.y + p.plateOffset.y,
+      }));
       expect(pointInRing(moved, { x: p.platePosition.x, y: p.platePosition.y })).toBe(true);
     }
   });

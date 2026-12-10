@@ -9,6 +9,7 @@
  */
 
 import { pieceTopHeight } from './cone';
+import { glassClearHeight } from './scene';
 import { centroid, signedArea, toCounterClockwise } from './polygon';
 import { type Piece, type PolarProfile, type Ring, type Scene, type Vec2, type Vec3 } from './types';
 
@@ -242,12 +243,21 @@ export function triangulate(ring: Ring): [number, number, number][] {
  * bin steps of the profile, both bounded by slope × pitch / 4.
  */
 export const PRINT_PITCH_MM = 1;
+/** How far a facet may ramp above a step of the cone between bins, mm. */
+export const STEP_SLACK_MM = 0.12;
 /** Coarse pitch for on-screen previews: a tenth of the triangles. */
 export const PREVIEW_PITCH_MM = 3;
 
 export interface PrismOptions {
   /** Spacing of the sampling grid on the top, mm. */
   readonly pitchMm?: number;
+  /**
+   * A ceiling the facets must stay under, not only the vertices. A chord
+   * across a convex ceiling (the glass keep-out) or across a step rises above
+   * it between vertices, so vertices are lowered until every facet probe
+   * (centroid, edge midpoints, a quarter-lattice) is under it.
+   */
+  readonly ceilingAt?: (x: number, y: number) => number;
 }
 
 /**
@@ -262,6 +272,14 @@ const GRID_QUANTUM = 1 / 1024;
 interface Edge {
   readonly a: Vec2;
   readonly b: Vec2;
+  /** Index into the ring's edge list, for per-edge caches. */
+  readonly i: number;
+}
+
+/** A top vertex (mutable z, for the ceiling pass) and the base vertex under it. */
+interface Post {
+  readonly top: { x: number; y: number; z: number };
+  readonly base: Vec3;
 }
 
 /** x of a non-horizontal edge at height y; exact at its endpoints. */
@@ -320,6 +338,55 @@ interface Trapezoid {
 }
 
 /**
+ * Twice the signed area of `(p, v, n)` in plan, and whether it is too thin to
+ * be a triangle (collinear up to rounding of the interpolated side points).
+ */
+function earArea(p: Vec2, v: Vec2, n: Vec2): number {
+  const c = (v.x - p.x) * (n.y - p.y) - (v.y - p.y) * (n.x - p.x);
+  const scale = Math.hypot(v.x - p.x, v.y - p.y) * Math.hypot(n.x - p.x, n.y - p.y);
+  return c > 1e-9 * scale ? c : 0;
+}
+
+/**
+ * Triangulate a convex polygon (counter-clockwise, possibly with collinear
+ * runs) by clipping, each time, the non-degenerate ear with the shortest
+ * diagonal that does not run along a collinear run. Between two rows a pitch apart this zips the rows; along a long,
+ * nearly horizontal side it pairs each side point with the nearest row points,
+ * so no triangle grows longer than the spacing of the points around it.
+ */
+function triangulateConvex(poly: Post[], emit: (a: Post, b: Post, c: Post) => void): void {
+  const ring = [...poly];
+  while (ring.length > 3) {
+    let best = -1;
+    let bestLen = Infinity;
+    for (let k = 0; k < ring.length; k++) {
+      const p = ring[(k - 1 + ring.length) % ring.length];
+      const v = ring[k];
+      const n = ring[(k + 1) % ring.length];
+      if (!p || !v || !n || earArea(p.top, v.top, n.top) === 0) continue;
+      // If the rest of the ring runs straight from n back to p, the diagonal
+      // p–n would pass over its vertices and leave a T-junction.
+      const nn = ring[(k + 2) % ring.length];
+      if (ring.length > 3 && nn && earArea(n.top, nn.top, p.top) === 0) continue;
+      const len = Math.hypot(n.top.x - p.top.x, n.top.y - p.top.y);
+      if (len < bestLen) {
+        bestLen = len;
+        best = k;
+      }
+    }
+    // Every remaining vertex is collinear: nothing left with area.
+    if (best < 0) return;
+    const p = ring[(best - 1 + ring.length) % ring.length];
+    const v = ring[best];
+    const n = ring[(best + 1) % ring.length];
+    if (p && v && n) emit(p, v, n);
+    ring.splice(best, 1);
+  }
+  const [a, b, c] = ring;
+  if (a && b && c && earArea(a.top, b.top, c.top) > 0) emit(a, b, c);
+}
+
+/**
  * Closed solid over a simple footprint: base on z = 0, vertical walls, top at
  * `heightAt(x, y)` (which must be > 0 on the footprint, boundary included).
  *
@@ -328,9 +395,11 @@ interface Trapezoid {
  * even-odd crossings), so this works for non-convex rings. Each horizontal
  * line carries one shared, sorted set of break points — every trapezoid corner
  * on it plus a global x grid — and both slabs touching the line use exactly
- * those points, so there are no T-junctions. The walls are built from the same
- * boundary vertices and the base mirrors the top's triangulation at z = 0,
- * which makes the solid watertight by construction.
+ * those points, so there are no T-junctions. A trapezoid's slanted sides are
+ * split every ≤ pitch too (a nearly horizontal edge crosses a slab over tens
+ * of mm, and a single chord there would cut across the top), with the same
+ * points shared by the wall on that edge. The base mirrors the top's
+ * triangulation at z = 0, which makes the solid watertight by construction.
  */
 export function heightfieldPrism(
   ring: Ring,
@@ -347,7 +416,7 @@ export function heightfieldPrism(
   for (let i = 0; i < n; i++) {
     const a = pts[i];
     const b = pts[(i + 1) % n];
-    if (a && b) edges.push({ a, b });
+    if (a && b) edges.push({ a, b, i: edges.length });
   }
 
   // Lines: every vertex y, plus grid lines not hugging a vertex y (slivers).
@@ -396,10 +465,11 @@ export function heightfieldPrism(
     }
   }
 
-  // Break points per line and their top vertices.
+  const post = (x: number, y: number): Post => ({ top: { x, y, z: heightAt(x, y) }, base: { x, y, z: 0 } });
+
+  // Break points per line and their vertices.
   const breaks: number[][] = [];
-  const tops: Vec3[][] = [];
-  const bases: Vec3[][] = [];
+  const rows: Post[][] = [];
   lines.forEach((y, L) => {
     const cs = uniqueSorted(corners[L] ?? [], SNAP_MM);
     const xs = [...cs];
@@ -412,8 +482,7 @@ export function heightfieldPrism(
     }
     const row = uniqueSorted(xs, SNAP_MM);
     breaks.push(row);
-    tops.push(row.map((x) => ({ x, y, z: heightAt(x, y) })));
-    bases.push(row.map((x) => ({ x, y, z: 0 })));
+    rows.push(row.map((x) => post(x, y)));
   });
 
   const rowBetween = (L: number, x0: number, x1: number): number[] => {
@@ -424,70 +493,142 @@ export function heightfieldPrism(
     for (let i = i0; i <= i1; i++) out.push(i);
     return out;
   };
+  const at = (L: number, i: number): Post => rows[L]?.[i] ?? post(0, 0);
 
-  const top = (L: number, i: number): Vec3 => tops[L]?.[i] ?? { x: 0, y: 0, z: 0 };
-  const base = (L: number, i: number): Vec3 => bases[L]?.[i] ?? { x: 0, y: 0, z: 0 };
-  const face = (La: number, ia: number, Lb: number, ib: number, Lc: number, ic: number): void => {
-    // Top faces +z (counter-clockwise from above); the base mirrors it facing −z.
-    builder.addTriangle(top(La, ia), top(Lb, ib), top(Lc, ic));
-    builder.addTriangle(base(La, ia), base(Lc, ic), base(Lb, ib));
+  // Points strictly inside each (edge, slab) span, bottom to top, ≤ pitch
+  // apart. Shared by the trapezoid beside the edge and the wall on it.
+  const sideCache = new Map<number, Post[]>();
+  const sidePoints = (e: Edge, s: number): Post[] => {
+    const key = e.i * lines.length + s;
+    const hit = sideCache.get(key);
+    if (hit) return hit;
+    const y0 = lines[s] ?? 0;
+    const y1 = lines[s + 1] ?? 0;
+    const x0 = edgeX(e, y0);
+    const x1 = edgeX(e, y1);
+    const m = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / pitch - 1e-9);
+    const out: Post[] = [];
+    for (let k = 1; k < m; k++) out.push(post(x0 + ((x1 - x0) * k) / m, y0 + ((y1 - y0) * k) / m));
+    sideCache.set(key, out);
+    return out;
   };
 
-  // Top and base: zip each trapezoid's bottom row to its top row.
+  // Top: each trapezoid as a convex polygon, counter-clockwise.
+  const topTris: [Post, Post, Post][] = [];
   for (const t of trapezoids) {
     const L0 = t.line;
     const L1 = t.line + 1;
     const y0 = lines[L0] ?? 0;
     const y1 = lines[L1] ?? 0;
-    const bottom = rowBetween(L0, edgeX(t.left, y0), edgeX(t.right, y0));
-    const upper = rowBetween(L1, edgeX(t.left, y1), edgeX(t.right, y1));
-    let i = 0;
-    let j = 0;
-    while (i < bottom.length - 1 || j < upper.length - 1) {
-      const bi = bottom[i] ?? 0;
-      const uj = upper[j] ?? 0;
-      const nextB = bottom[i + 1];
-      const nextU = upper[j + 1];
-      const advanceBottom =
-        nextU === undefined ||
-        (nextB !== undefined && (breaks[L0]?.[nextB] ?? 0) <= (breaks[L1]?.[nextU] ?? 0));
-      if (advanceBottom && nextB !== undefined) {
-        face(L0, bi, L0, nextB, L1, uj);
-        i++;
-      } else if (nextU !== undefined) {
-        face(L0, bi, L1, nextU, L1, uj);
-        j++;
-      }
-    }
+    const bottom = rowBetween(L0, edgeX(t.left, y0), edgeX(t.right, y0)).map((i) => at(L0, i));
+    const upper = rowBetween(L1, edgeX(t.left, y1), edgeX(t.right, y1)).map((i) => at(L1, i));
+    const poly: Post[] = [...bottom, ...sidePoints(t.right, L0), ...upper.reverse()];
+    poly.push(...[...sidePoints(t.left, L0)].reverse());
+    const dedup = poly.filter((p, k) => p !== poly[(k + 1) % poly.length]);
+    triangulateConvex(dedup, (a, b, c) => topTris.push([a, b, c]));
   }
 
   // Walls: one quad per pair of consecutive boundary vertices along each edge.
+  const wallQuads: [Post, Post][] = [];
   for (const e of edges) {
-    const chain: [number, number][] = [];
+    const chain: Post[] = [];
     if (e.a.y === e.b.y) {
       const L = lineOf.get(e.a.y) ?? 0;
       const idx = rowBetween(L, Math.min(e.a.x, e.b.x), Math.max(e.a.x, e.b.x));
       if (e.a.x > e.b.x) idx.reverse();
-      for (const i of idx) chain.push([L, i]);
+      for (const i of idx) chain.push(at(L, i));
     } else {
       const La = lineOf.get(e.a.y) ?? 0;
       const Lb = lineOf.get(e.b.y) ?? 0;
       const step = Lb > La ? 1 : -1;
       for (let L = La; L !== Lb + step; L += step) {
-        chain.push([L, nearestIndex(breaks[L] ?? [], edgeX(e, lines[L] ?? 0))]);
+        chain.push(at(L, nearestIndex(breaks[L] ?? [], edgeX(e, lines[L] ?? 0))));
+        if (L === Lb) break;
+        const side = sidePoints(e, Math.min(L, L + step));
+        chain.push(...(step > 0 ? side : [...side].reverse()));
       }
     }
     for (let k = 0; k + 1 < chain.length; k++) {
       const u = chain[k];
       const v = chain[k + 1];
-      if (!u || !v || (u[0] === v[0] && u[1] === v[1])) continue;
-      const ub = base(u[0], u[1]);
-      const vb = base(v[0], v[1]);
-      builder.addTriangle(ub, vb, top(v[0], v[1]));
-      builder.addTriangle(ub, top(v[0], v[1]), top(u[0], u[1]));
+      if (u && v && u !== v) wallQuads.push([u, v]);
     }
   }
+
+  if (options.ceilingAt) lowerUnderCeiling(topTris, options.ceilingAt);
+
+  for (const [a, b, c] of topTris) {
+    // Top faces +z (counter-clockwise from above); the base mirrors it facing −z.
+    builder.addTriangle(a.top, b.top, c.top);
+    builder.addTriangle(a.base, c.base, b.base);
+  }
+  for (const [u, v] of wallQuads) {
+    builder.addTriangle(u.base, v.base, v.top);
+    builder.addTriangle(u.base, v.top, u.top);
+  }
   return builder.build();
+}
+
+/**
+ * Barycentric points of a facet checked against the ceiling: the centroid and
+ * a quarter-lattice (edge midpoints included). A step of the cone crosses a
+ * facet along a straight bin ray, so a lattice this fine catches the facet
+ * part on the low side of it.
+ */
+const CEILING_PROBES: readonly (readonly [number, number, number])[] = (() => {
+  const out: [number, number, number][] = [[1 / 3, 1 / 3, 1 / 3]];
+  for (let i = 0; i <= 4; i++) {
+    for (let j = 0; i + j <= 4; j++) {
+      if (i === 4 || j === 4 || i + j === 0) continue;
+      out.push([i / 4, j / 4, (4 - i - j) / 4]);
+    }
+  }
+  return out;
+})();
+
+/**
+ * Lower top vertices until no facet probe is above `ceilingAt`. For a probe
+ * with excess e, only the corners standing above the probe's ceiling c move,
+ * each by the same fraction of its height over c — enough to remove e, never
+ * below c — so a facet bridging a step is chamfered on its high side instead
+ * of dragging the low side down. Lowering never raises a neighbour.
+ */
+function lowerUnderCeiling(tris: readonly [Post, Post, Post][], ceilingAt: (x: number, y: number) => number): void {
+  const MARGIN = 1e-5;
+  const ceil = new Float64Array(tris.length * CEILING_PROBES.length);
+  tris.forEach(([a, b, c], t) => {
+    CEILING_PROBES.forEach(([wa, wb, wc], k) => {
+      ceil[t * CEILING_PROBES.length + k] = ceilingAt(
+        wa * a.top.x + wb * b.top.x + wc * c.top.x,
+        wa * a.top.y + wb * b.top.y + wc * c.top.y,
+      );
+    });
+  });
+  for (let pass = 0; pass < 100; pass++) {
+    let moved = false;
+    for (let t = 0; t < tris.length; t++) {
+      const tri = tris[t];
+      if (!tri) continue;
+      for (let k = 0; k < CEILING_PROBES.length; k++) {
+        const w = CEILING_PROBES[k] ?? [0, 0, 0];
+        const c = ceil[t * CEILING_PROBES.length + k] ?? Infinity;
+        let z = 0;
+        let above = 0;
+        for (let v = 0; v < 3; v++) {
+          const zv = tri[v]?.top.z ?? 0;
+          const wv = w[v] ?? 0;
+          z += wv * zv;
+          if (zv > c) above += wv * (zv - c);
+        }
+        const excess = z - c;
+        if (excess <= 0 || above <= 0) continue;
+        const lambda = Math.min(1, (excess + MARGIN) / above);
+        for (const p of tri) if (p.top.z > c) p.top.z -= lambda * (p.top.z - c);
+        moved = true;
+      }
+    }
+    if (!moved) return;
+  }
 }
 
 /** Flat-topped prism: a heightfield prism with a constant top. */
@@ -506,11 +647,15 @@ export function pieceMesh(
   piece: Piece,
   options: PrismOptions = {},
 ): TriangleMesh {
-  return heightfieldPrism(
-    piece.footprint,
-    (x, y) => pieceTopHeight(scene, profile, piece, x, y),
-    options,
-  );
+  const top = (x: number, y: number): number => pieceTopHeight(scene, profile, piece, x, y);
+  const { x: lx, y: ly } = scene.lamp;
+  // The top steps at every angular bin. A facet ramps across a step and
+  // stands above its low side: harmless for the few-hundredths steps of a
+  // smooth outline (chasing them would erode every vertex), not for a cliff
+  // of several mm, which would cast a spike. The glass keep-out is hard.
+  const ceilingAt = (x: number, y: number): number =>
+    Math.min(top(x, y) + STEP_SLACK_MM, glassClearHeight(scene, Math.hypot(x - lx, y - ly)));
+  return heightfieldPrism(piece.footprint, top, { ...options, ceilingAt });
 }
 
 /**

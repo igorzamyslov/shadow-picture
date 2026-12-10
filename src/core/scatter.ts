@@ -9,12 +9,20 @@
  * finally low interior chips that only add to the look.
  */
 
-import { boardScale, chipLength, isNearRotationallySymmetric, makeChip } from './chips';
+import {
+  CHIP_MAX_MM,
+  boardScale,
+  chipLength,
+  diameter,
+  isNearRotationallySymmetric,
+  makeChip,
+} from './chips';
 import {
   type Bounds,
   area,
   bounds,
   boundsOverlap,
+  centroid,
   clipRayConvex,
   convexInradius,
   distanceToSegment,
@@ -23,7 +31,17 @@ import {
   ringDistance,
 } from './polygon';
 import { binAngle, binOfDirection, runAt } from './profile';
-import { type GridSpec, type Mask, forEachPixelInRing, pixelToWorld } from './raster';
+import {
+  type GridSpec,
+  type Mask,
+  createMask,
+  distanceTransform,
+  forEachPixelInRing,
+  gridAtResolution,
+  mmPerPixel,
+  pixelToWorld,
+  worldToPixel,
+} from './raster';
 import { type Rng, gaussian, uniform } from './random';
 import { MAX_HEIGHT_TO_WIDTH, MIN_AREA_MM2, MIN_INRADIUS_MM } from './rules';
 import {
@@ -70,16 +88,39 @@ export function pieceBudget(pieces: number): number {
   return Math.round(30 + 30 * p);
 }
 
+/**
+ * Few↔many also scales the chips: the same cluster filled by more pieces needs
+ * smaller ones, so the count can rise all the way to "many" instead of stalling
+ * once the cluster is full. 1 at the default dial.
+ */
+export function chipSizeFactor(pieces: number): number {
+  const p = Math.min(1, Math.max(0, pieces));
+  return 1.12 - 0.24 * p;
+}
+
 /** Bins are counted covered on the footprint shrunk by this much. */
 const COVER_INSET_MM = 0.5;
 const RIM_CANDIDATES = 16;
-const STRAY_CANDIDATES = 24;
+const STRAY_CANDIDATES = 36;
 const RIM_SHRINKS = [1, 0.8, 0.64, 0.51, 0.41];
 const RIM_SWEEP = [0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.45, 1.6];
 const SEAM_DEPTHS = [0.7, 1.3, 0.8, 1.2];
+/** Sizes from here up are tried at staggered depths before anything smaller. */
+const RIM_STAGGER_SHRINK = 0.8;
 const STRAY_SHRINKS = [0.8, 0.6, 0.45];
+/** A later-run bin is done once this share of it is dark under a point source. */
+const STRAY_DARK_GOAL = 0.95;
+/** A stray must darken at least this many bins' worth of run to be placed. */
+const STRAY_MIN_GAIN = 0.25;
+const SETTLE_STEP_MM = 0.4;
+const SETTLE_MAX_MM = 8;
 const MIN_STRAY_RUN_MM = 4;
-const INNER_ATTEMPTS = 2000;
+/** Pitch of the free-space raster the inner fill packs into. */
+const FILL_PITCH_MM = 1;
+/** Chip shapes tried per hole; the largest that fits is kept. */
+const INNER_TRIES = 12;
+/** Largest enlargement of a placed chip at the default dial. */
+const GROW_MAX = 1.45;
 const CORE_SHARE = 0.3;
 
 interface Candidate {
@@ -87,8 +128,13 @@ interface Candidate {
   readonly role: PieceRole;
   readonly plane: TopPlane;
   readonly run: number;
-  /** Bins whose centre ray meets the inset footprint at a point on the cone. */
+  /** Bins whose centre ray meets the inset footprint at a point on run `run`'s cone. */
   readonly bins: readonly number[];
+  /**
+   * Every (bin, run) cell, as `bin·stride + run`, the piece draws: amendment 1
+   * lets a footprint straddle runs, each point cut by its own run's cone.
+   */
+  readonly cells: readonly number[];
   /** Outer/inner radius ratio of the footprint about the axis. */
   readonly radialRatio: number;
 }
@@ -96,6 +142,9 @@ interface Candidate {
 interface Placed {
   readonly piece: Piece;
   readonly box: Bounds;
+  readonly run: number;
+  /** (bin, run) cells this piece is counted on, so a grown piece can be re-counted. */
+  readonly cells: readonly number[];
 }
 
 /** Longest circular run of `true`; returns its start and length. */
@@ -125,6 +174,16 @@ export function widestSpan(mask: ArrayLike<boolean>): { start: number; length: n
 
 function planeAt(plane: TopPlane, x: number, y: number): number {
   return plane ? plane.z0 + plane.gx * x + plane.gy * y : Number.POSITIVE_INFINITY;
+}
+
+/** The same plane moved with a footprint, so the tilt stays put on the chip. */
+function shiftPlane(plane: { z0: number; gx: number; gy: number }, from: Ring, to: Ring): TopPlane {
+  const a = from[0];
+  const b = to[0];
+  if (!a || !b) return plane;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  return { z0: plane.z0 - plane.gx * dx - plane.gy * dy, gx: plane.gx, gy: plane.gy };
 }
 
 /** Closest pair of points between two disjoint rings (vertex–edge search). */
@@ -162,6 +221,10 @@ class ScatterSolver {
   private readonly scale: number;
   private readonly rho: number;
   private readonly gap: number;
+  /** Chip size multiplier from the pieces dial: more pieces, smaller chips. */
+  private readonly size: number;
+  /** Slim lamp-pointing chips placed as a last resort (they read as spokes). */
+  sticks = 0;
   readonly runStride: number;
   /** Per pixel: run index (−1 off target), cone height and radius. */
   private readonly pixRun: Int8Array;
@@ -194,6 +257,7 @@ class ScatterSolver {
     this.scale = boardScale(scene);
     this.rho = options.clusterSize;
     this.gap = options.gapMm;
+    this.size = chipSizeFactor(options.pieces);
     let stride = 1;
     for (const r of profile.runs) stride = Math.max(stride, r.length);
     this.runStride = stride;
@@ -239,7 +303,7 @@ class ScatterSolver {
    * Accept or reject a footprint. Cheap geometric rules first, then the
    * pixel-exact containment and height rules, then the bins it covers.
    */
-  evaluate(ring: Ring, role: PieceRole, plane: TopPlane, run: number): Candidate | null {
+  evaluate(ring: Ring, role: PieceRole, plane: TopPlane, run: number, gap = this.gap, skip = -1): Candidate | null {
     if (ring.length < 3) return null;
     const box = bounds(ring);
     const hw = this.scene.board.width / 2;
@@ -258,15 +322,17 @@ class ScatterSolver {
       rMax = Math.max(rMax, Math.hypot(a.x - this.cx, a.y - this.cy));
     }
     if (rMin < SOCKET_KEEP_OUT_MM) return null;
-    for (const p of this.placed) {
-      if (!boundsOverlap(box, p.box, this.gap)) continue;
-      if (ringDistance(ring, p.piece.footprint) < this.gap) return null;
+    for (let k = 0; k < this.placed.length; k++) {
+      const p = this.placed[k];
+      if (!p || k === skip || !boundsOverlap(box, p.box, gap)) continue;
+      if (ringDistance(ring, p.piece.footprint) < gap) return null;
     }
 
     let hMax = 0;
-    const lz = this.lz;
     const okPixels = forEachPixelInRing(this.grid, ring, (i) => {
-      if (this.pixRun[i] !== run) return false;
+      // In the target, in any run (amendment 1): the run boundary between a
+      // main run and a later one on the next bin is no wall for a chip.
+      if ((this.pixRun[i] ?? -1) < 0) return false;
       const cone = this.pixCone[i] ?? 0;
       if (cone < this.hmin) return false;
       const h = this.heightAt(plane, cone, this.pixR[i] ?? 0, this.pixX[i] ?? 0, this.pixY[i] ?? 0);
@@ -275,20 +341,18 @@ class ScatterSolver {
     });
     if (!okPixels) return null;
     // The boundary is where pixels are least exact and where the cone peaks.
+    // Sampling it every half millimetre let corners poke a few thousandths of
+    // a mm² past a bin whose outline steps in between samples, so it is tested
+    // exactly: each edge is split where it crosses a bin boundary, and within
+    // one bin the run is a fixed [a, b] — r along a straight piece is largest
+    // at an end and smallest at the foot of the perpendicular from the axis.
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i];
       const b = ring[(i + 1) % ring.length];
       if (!a || !b) continue;
-      const steps = Math.max(1, Math.ceil(2 * Math.hypot(b.x - a.x, b.y - a.y)));
-      for (let s = 0; s < steps; s++) {
-        const x = a.x + ((b.x - a.x) * s) / steps;
-        const y = a.y + ((b.y - a.y) * s) / steps;
-        const hit = runAt(this.profile, x, y);
-        if (hit?.index !== run) return null;
-        const cone = lz * (1 - hit.r / hit.run.b);
-        if (cone < this.hmin) return null;
-        hMax = Math.max(hMax, this.heightAt(plane, cone, hit.r, x, y));
-      }
+      const h = this.edgeTop(a, b, plane);
+      if (h < 0) return null;
+      hMax = Math.max(hMax, h);
     }
     if (hMax > this.hCap) return null;
     const w = minWidth(ring);
@@ -300,13 +364,71 @@ class ScatterSolver {
       role,
       plane,
       run,
-      bins: this.coveredBins(ring, plane, run),
+      ...this.coveredCells(ring, plane, run),
       radialRatio: rMax / Math.max(rMin, 1e-6),
     };
   }
 
-  /** Bins whose centre ray meets the inset footprint somewhere on the cone. */
-  private coveredBins(ring: Ring, plane: TopPlane, run: number): number[] {
+  /**
+   * Highest top along edge `a → b`, or −1 if any point of it leaves the
+   * target or stands where its run's cone is under h_min. Exact, not sampled.
+   */
+  private edgeTop(a: Vec2, b: Vec2, plane: TopPlane): number {
+    const ax = a.x - this.cx;
+    const ay = a.y - this.cy;
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    // Bin boundaries crossed: the edge sweeps under π about the axis (it
+    // never passes through the socket), so the unwrapped sweep is short.
+    const ta = Math.atan2(ay, ax);
+    let dt = Math.atan2(ay + ey, ax + ex) - ta;
+    if (dt > Math.PI) dt -= 2 * Math.PI;
+    if (dt < -Math.PI) dt += 2 * Math.PI;
+    const cuts = [0, 1];
+    const k0 = Math.floor(Math.min(ta, ta + dt) / this.dth) + 1;
+    const k1 = Math.floor(Math.max(ta, ta + dt) / this.dth);
+    for (let k = k0; k <= k1; k++) {
+      const ux = Math.cos(k * this.dth);
+      const uy = Math.sin(k * this.dth);
+      // On the boundary ray: u × (a + t·e − c) = 0.
+      const den = ux * ey - uy * ex;
+      if (Math.abs(den) < 1e-15) continue;
+      const t = -(ux * ay - uy * ax) / den;
+      if (t > 0 && t < 1) cuts.push(t);
+    }
+    cuts.sort((p, q) => p - q);
+    let top = 0;
+    for (let s = 0; s + 1 < cuts.length; s++) {
+      const t0 = cuts[s] ?? 0;
+      const t1 = cuts[s + 1] ?? 1;
+      const tm = (t0 + t1) / 2;
+      const bin = binOfDirection(this.bins, ax + tm * ex, ay + tm * ey);
+      // Foot of the perpendicular from the axis, clamped to this piece.
+      const len2 = ex * ex + ey * ey;
+      const tf = len2 > 0 ? Math.min(t1, Math.max(t0, -(ax * ex + ay * ey) / len2)) : t0;
+      const r0 = Math.hypot(ax + t0 * ex, ay + t0 * ey);
+      const r1 = Math.hypot(ax + t1 * ex, ay + t1 * ey);
+      const rf = Math.hypot(ax + tf * ex, ay + tf * ey);
+      const rHi = Math.max(r0, r1);
+      // Within one bin the piece spans radii [rf, rHi]; a gap between runs is
+      // off the target, so all of it must sit in a single run.
+      const rr = (this.profile.runs[bin] ?? []).find((q) => q.a <= rf && rHi <= q.b);
+      if (!rr) return -1;
+      if (this.lz * (1 - rHi / rr.b) < this.hmin) return -1;
+      for (const t of [t0, tf, t1]) {
+        const r = Math.hypot(ax + t * ex, ay + t * ey);
+        const cone = this.lz * (1 - r / rr.b);
+        top = Math.max(top, this.heightAt(plane, cone, r, a.x + t * ex, a.y + t * ey));
+      }
+    }
+    return top;
+  }
+
+  /**
+   * The (bin, run) cells whose bin-centre ray meets the inset footprint
+   * somewhere on that run's cone, and the bins of them on run `run`.
+   */
+  private coveredCells(ring: Ring, plane: TopPlane, run: number): { bins: number[]; cells: number[] } {
     const ref = Math.atan2(
       ring.reduce((s, p) => s + p.y, 0) / ring.length - this.cy,
       ring.reduce((s, p) => s + p.x, 0) / ring.length - this.cx,
@@ -320,7 +442,8 @@ class ScatterSolver {
       lo = Math.min(lo, d);
       hi = Math.max(hi, d);
     }
-    const out: number[] = [];
+    const bins: number[] = [];
+    const cells: number[] = [];
     const startBin = Math.floor((ref + lo) / this.dth);
     const endBin = Math.floor((ref + hi) / this.dth);
     for (let k = startBin; k <= endBin; k++) {
@@ -330,24 +453,30 @@ class ScatterSolver {
       const uy = Math.sin(th);
       const seg = clipRayConvex(ring, { x: this.cx, y: this.cy }, { x: ux, y: uy }, COVER_INSET_MM);
       if (!seg) continue;
-      const r = this.run(bin, run);
-      if (!r) continue;
-      // Along one ray the cone and the plane are both linear in r, and the glass
-      // limit only loosens outward, so testing the ends and middle is exact
-      // enough to find any stretch where the top sits on the cone.
-      for (const t of [seg.t1, (seg.t0 + seg.t1) / 2, seg.t0]) {
-        if (t < r.a || t > r.b) continue;
-        const cone = this.lz * (1 - t / r.b);
-        if (cone < this.hmin) continue;
-        const x = this.cx + t * ux;
-        const y = this.cy + t * uy;
-        if (Math.min(planeAt(plane, x, y), glassClearHeight(this.scene, t)) >= cone - 1e-9) {
-          out.push(bin);
-          break;
+      const runs = this.profile.runs[bin] ?? [];
+      for (let j = 0; j < runs.length && j < this.runStride; j++) {
+        const r = runs[j];
+        if (!r) continue;
+        const t0 = Math.max(seg.t0, r.a);
+        const t1 = Math.min(seg.t1, r.b);
+        if (t0 > t1) continue;
+        // Along one ray the cone and the plane are both linear in r, and the
+        // glass limit only loosens outward, so testing the ends and middle is
+        // exact enough to find any stretch where the top sits on the cone.
+        for (const t of [t1, (t0 + t1) / 2, t0]) {
+          const cone = this.lz * (1 - t / r.b);
+          if (cone < this.hmin) continue;
+          const x = this.cx + t * ux;
+          const y = this.cy + t * uy;
+          if (Math.min(planeAt(plane, x, y), glassClearHeight(this.scene, t)) >= cone - 1e-9) {
+            cells.push(bin * this.runStride + j);
+            if (j === run) bins.push(bin);
+            break;
+          }
         }
       }
     }
-    return out;
+    return { bins, cells };
   }
 
   place(c: Candidate): Piece {
@@ -358,12 +487,83 @@ class ScatterSolver {
       plane: c.plane,
       minHeightMm: this.hmin,
     };
-    this.placed.push({ piece, box: bounds(c.ring) });
-    for (const b of c.bins) {
-      this.coverage[b * this.runStride + c.run] = (this.coverage[b * this.runStride + c.run] ?? 0) + 1;
-      if (c.run === 0 && this.owner[b] === -1) this.owner[b] = piece.id;
+    this.placed.push({ piece, box: bounds(c.ring), run: c.run, cells: c.cells });
+    for (const cell of c.cells) {
+      this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
+      const b = Math.floor(cell / this.runStride);
+      if (cell % this.runStride === 0 && this.owner[b] === -1) this.owner[b] = piece.id;
     }
     return piece;
+  }
+
+  /**
+   * Enlarge placed piece `idx` about its centroid, as far as every rule allows
+   * and at most to `maxScale`, stopping `gap` short of its neighbours. A
+   * scaled-up convex chip contains the original, so it still covers every
+   * bin it did; the counts are redone for the bins it adds.
+   */
+  grow(idx: number, maxScale: number, gap: number): boolean {
+    const p = this.placed[idx];
+    if (!p || maxScale <= 1.02) return false;
+    const ring = p.piece.footprint;
+    const c = centroid(ring);
+    const at = (s: number): Candidate | null =>
+      this.evaluate(
+        ring.map((q) => ({ x: c.x + s * (q.x - c.x), y: c.y + s * (q.y - c.y) })),
+        p.piece.role,
+        p.piece.plane,
+        p.run,
+        gap,
+        idx,
+      );
+    let best = at(maxScale);
+    if (!best) {
+      let lo = 1;
+      let hi = maxScale;
+      for (let k = 0; k < 6; k++) {
+        const mid = (lo + hi) / 2;
+        const t = at(mid);
+        if (t) {
+          best = t;
+          lo = mid;
+        } else hi = mid;
+      }
+    }
+    if (!best) return false;
+    for (const cell of p.cells) this.coverage[cell] = (this.coverage[cell] ?? 1) - 1;
+    for (const cell of best.cells) this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
+    this.placed[idx] = {
+      piece: { ...p.piece, footprint: best.ring },
+      box: bounds(best.ring),
+      run: p.run,
+      cells: best.cells,
+    };
+    return true;
+  }
+
+  /** Grow every piece so far, in random order, each to its own random cap. */
+  growAll(): void {
+    const order = this.placed.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rng() * (i + 1));
+      const t = order[i] ?? 0;
+      order[i] = order[j] ?? 0;
+      order[j] = t;
+    }
+    for (const i of order) this.grow(i, this.growCap(i), this.nearGap());
+  }
+
+  /** How far a piece may grow: to the 45 mm cap on chip length, and a random limit so sizes stay mixed. */
+  private growCap(idx: number): number {
+    const ring = this.placed[idx]?.piece.footprint ?? [];
+    const d = diameter(ring);
+    if (d <= 0) return 1;
+    return Math.min(GROW_MAX * this.size, (CHIP_MAX_MM * this.scale) / d) * uniform(this.rng, 0.85, 1);
+  }
+
+  /** Near-touching, as in photo 1: 1–3 mm apart (never under the build gap). */
+  private nearGap(): number {
+    return Math.max(this.gap, uniform(this.rng, 1, 2.5));
   }
 
   private cov(bin: number, run: number): number {
@@ -398,7 +598,7 @@ class ScatterSolver {
             uniform(this.rng, 12, 24) * this.scale,
             uniform(this.rng, 5, 7),
           )
-        : makeChip(this.rng, centre, uniform(this.rng, 0, Math.PI), chipLength(this.rng, this.scale, shrink));
+        : makeChip(this.rng, centre, uniform(this.rng, 0, Math.PI), chipLength(this.rng, this.scale, shrink * this.size));
       if (isNearRotationallySymmetric(ring)) continue;
       const c = this.evaluate(ring, 'rim', null, 0);
       if (c) out.push(c);
@@ -447,21 +647,44 @@ class ScatterSolver {
       const theta = (span.start + span.length / 2) * this.dth;
       const wanted = (b: number): boolean => unc[b] === true;
       let best: Candidate | null = null;
+      // Full-size chips first, at the nominal depth and then staggered in or
+      // out (a sliver between two placed chips is wider in mm further in, and
+      // a chip further out clears them); only then smaller ones. Trying the
+      // sizes first filled every sliver with a 7–10 mm crumb.
+      // Slim lamp-pointing chips only when nothing else fits — several of
+      // those read as the spokes of a rosette.
+      let stick = false;
       for (const shrink of RIM_SHRINKS) {
         best = this.pickBest(this.rimCandidates(theta, shrink), wanted);
+        if (!best && shrink >= RIM_STAGGER_SHRINK) {
+          for (const depth of RIM_SWEEP) {
+            const c = this.pickBest(this.rimCandidates(theta, shrink, depth), wanted);
+            if (c && (!best || this.score(c, wanted).score > this.score(best, wanted).score)) best = c;
+          }
+        }
         if (best) break;
       }
       if (!best) {
-        const smallest = RIM_SHRINKS[RIM_SHRINKS.length - 1] ?? 0.4;
-        for (const stick of [false, true]) {
-          for (const depth of RIM_SWEEP) {
-            const c = this.pickBest(this.rimCandidates(theta, smallest, depth, stick), wanted);
+        for (const depth of RIM_SWEEP) {
+          for (const shrink of RIM_SHRINKS) {
+            if (shrink >= RIM_STAGGER_SHRINK) continue;
+            const c = this.pickBest(this.rimCandidates(theta, shrink, depth), wanted);
             if (c && (!best || this.score(c, wanted).score > this.score(best, wanted).score)) best = c;
           }
-          if (best) break;
         }
       }
-      if (best) this.place(best);
+      if (!best) {
+        const smallest = RIM_SHRINKS[RIM_SHRINKS.length - 1] ?? 0.4;
+        for (const depth of RIM_SWEEP) {
+          const c = this.pickBest(this.rimCandidates(theta, smallest, depth, true), wanted);
+          if (c && (!best || this.score(c, wanted).score > this.score(best, wanted).score)) best = c;
+        }
+        stick = best !== null;
+      }
+      if (best) {
+        this.place(best);
+        if (stick) this.sticks++;
+      }
       else {
         const bin = (span.start + Math.floor(span.length / 2)) % this.bins;
         this.infeasible[bin * this.runStride] = 1;
@@ -489,14 +712,121 @@ class ScatterSolver {
       if (!seam[b] || this.placed.length >= cap || this.cov(b, 0) >= 2 || tried.has(b)) continue;
       tried.add(b);
       const wanted = (x: number): boolean => seam[x] === true && this.cov(x, 0) < 2;
-      for (const depth of SEAM_DEPTHS) {
-        const best = this.pickBest(this.rimCandidates(binAngle(this.bins, b), 0.8, depth), wanted);
-        if (best) {
-          this.place(best);
-          break;
+      // Full-size chips first: small seam chips sprinkled outside the rim
+      // read as debris, not as part of the heap.
+      seam: for (const shrink of [1, 0.8]) {
+        for (const depth of SEAM_DEPTHS) {
+          const best = this.pickBest(this.rimCandidates(binAngle(this.bins, b), shrink, depth), wanted);
+          if (best) {
+            this.place(best);
+            break seam;
+          }
         }
       }
     }
+  }
+
+  /**
+   * Stray chips for run `k` near bin `bin`. A stray's shadow runs from its own
+   * inner edge out to b_k, so whatever lies between a_k and that edge stays
+   * lit — on the bird that was a lit wedge across the wing. So most
+   * candidates hug the run's inner edge, 0.2–1 mm outside it: laid along the
+   * chord of a_k across the chip's span, or along the ray with the inner end
+   * on a_k. One in four is placed as amendment 2 describes, at
+   * a_k + U(0.25, 0.6)·min(L, b_k − a_k).
+   */
+  private strayCandidates(bin: number, k: number, shrink: number, spread: number): Candidate[] {
+    const out: Candidate[] = [];
+    for (let i = 0; i < STRAY_CANDIDATES; i++) {
+      const t = (bin + 0.5 + spread * gaussian(this.rng)) * this.dth;
+      const r = this.run(this.binOf(t), k);
+      if (!r) continue;
+      const len = chipLength(this.rng, this.scale, shrink * this.size);
+      let ring: Ring;
+      const kind = i % 4;
+      if (kind === 3) {
+        // Along the ray, its inner end on a_k: where the run's inner edge runs
+        // nearly radially (it starts beside the main run) a chord-hugging chip
+        // cannot fit, but a chip lying along the ray can.
+        const chip = makeChip(this.rng, { x: 0, y: 0 }, t + uniform(this.rng, -0.2, 0.2), len);
+        let dMin = Number.POSITIVE_INFINITY;
+        for (const v of chip) dMin = Math.min(dMin, v.x * Math.cos(t) + v.y * Math.sin(t));
+        // Half of them slide out along the ray: a run that starts beside the
+        // main one is a wedge, too narrow for any chip at a_k but not further out.
+        const slide = this.rng() < 0.5 ? uniform(this.rng, 0, Math.max(0, r.b - r.a - len)) : 0;
+        const rc = r.a + uniform(this.rng, 0.2, 1) + slide - dMin;
+        ring = chip.map((v) => ({ x: v.x + this.cx + rc * Math.cos(t), y: v.y + this.cy + rc * Math.sin(t) }));
+      } else if (kind !== 2) {
+        const half = len / 2 / Math.max(r.a, len);
+        const a1 = this.run(this.binOf(t - half), k)?.a ?? r.a;
+        const a2 = this.run(this.binOf(t + half), k)?.a ?? r.a;
+        const p1 = { x: this.cx + a1 * Math.cos(t - half), y: this.cy + a1 * Math.sin(t - half) };
+        const p2 = { x: this.cx + a2 * Math.cos(t + half), y: this.cy + a2 * Math.sin(t + half) };
+        const dl = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (dl < 1e-9) continue;
+        const d = { x: (p2.x - p1.x) / dl, y: (p2.y - p1.y) / dl };
+        const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+        // The chord's normal pointing away from the lamp.
+        let n = { x: d.y, y: -d.x };
+        if (n.x * (mid.x - this.cx) + n.y * (mid.y - this.cy) < 0) n = { x: -n.x, y: -n.y };
+        const chip = makeChip(this.rng, { x: 0, y: 0 }, Math.atan2(d.y, d.x), len);
+        let dMin = Number.POSITIVE_INFINITY;
+        for (const v of chip) dMin = Math.min(dMin, v.x * n.x + v.y * n.y);
+        const off = uniform(this.rng, 0.2, 1) - dMin;
+        ring = chip.map((v) => ({ x: v.x + mid.x + n.x * off, y: v.y + mid.y + n.y * off }));
+      } else {
+        const rc = r.a + uniform(this.rng, 0.25, 0.6) * Math.min(len, r.b - r.a);
+        ring = makeChip(
+          this.rng,
+          { x: this.cx + rc * Math.cos(t), y: this.cy + rc * Math.sin(t) },
+          uniform(this.rng, 0, Math.PI),
+          len,
+        );
+      }
+      if (isNearRotationallySymmetric(ring)) continue;
+      const c = this.evaluate(ring, 'stray', null, k);
+      if (c) out.push(c);
+    }
+    return out;
+  }
+
+  /**
+   * Share of run k's length on bin `b` that chip `c` darkens under a point
+   * source: from where the bin ray enters the chip out to b_k (0 if the ray
+   * misses it).
+   */
+  private darkShare(c: Candidate, b: number, k: number): number {
+    const r = this.run(b, k);
+    if (!r || r.b <= r.a) return 0;
+    const th = binAngle(this.bins, b);
+    const seg = clipRayConvex(c.ring, { x: this.cx, y: this.cy }, { x: Math.cos(th), y: Math.sin(th) });
+    if (!seg) return 0;
+    return Math.min(1, Math.max(0, (r.b - Math.max(r.a, seg.t0)) / (r.b - r.a)));
+  }
+
+  /**
+   * Slide a stray towards the lamp until it touches the run's inner edge (or
+   * a neighbour): the jittered, sawn-off corners of a chip leave its inner
+   * side a few millimetres off a_k, and that strip is lit.
+   */
+  private settle(c: Candidate): Candidate {
+    const m = centroid(c.ring);
+    const rr = Math.hypot(m.x - this.cx, m.y - this.cy);
+    if (rr < 1e-9) return c;
+    const ux = (this.cx - m.x) / rr;
+    const uy = (this.cy - m.y) / rr;
+    let best = c;
+    for (let d = SETTLE_STEP_MM; d <= SETTLE_MAX_MM; d += SETTLE_STEP_MM) {
+      const t = this.evaluate(
+        c.ring.map((q) => ({ x: q.x + ux * d, y: q.y + uy * d })),
+        c.role,
+        c.plane,
+        c.run,
+      );
+      if (!t) break;
+      best = t;
+    }
+    return best;
   }
 
   /** Amendment 2: a greedy chip cover for every later run. */
@@ -514,49 +844,39 @@ class ScatterSolver {
         fails[b] = !has[b];
       }
       if (present === 0) continue;
+      // Per bin, the share of the run darkened so far. A bin counts as done
+      // only when most of it is dark, so a chip far out along the run does
+      // not stop a better one hugging a_k from being placed later.
+      const dark = new Float64Array(this.bins);
       const unc = new Array<boolean>(this.bins).fill(false);
       for (let pass = 0; pass <= 2 * this.bins; pass++) {
         let any = false;
         for (let b = 0; b < this.bins; b++) {
-          const u = has[b] === true && this.cov(b, k) === 0 && fails[b] !== true;
+          const u = has[b] === true && (dark[b] ?? 0) < STRAY_DARK_GOAL && fails[b] !== true;
           unc[b] = u;
           any ||= u;
         }
         if (!any) break;
         const span = widestSpan(unc);
         const bin = (span.start + Math.floor(span.length / 2)) % this.bins;
-        const wanted = (x: number): boolean => unc[x] === true;
         let best: Candidate | null = null;
+        let bestGain = STRAY_MIN_GAIN;
         for (const shrink of STRAY_SHRINKS) {
-          const cands: Candidate[] = [];
-          for (let i = 0; i < STRAY_CANDIDATES; i++) {
-            const t = (bin + 0.5 + gaussian(this.rng)) * this.dth;
-            const r = this.run(this.binOf(t), k);
-            if (!r) continue;
-            const len = chipLength(this.rng, this.scale, shrink);
-            const rc = r.a + uniform(this.rng, 0.25, 0.6) * Math.min(len, r.b - r.a);
-            const ring = makeChip(
-              this.rng,
-              { x: this.cx + rc * Math.cos(t), y: this.cy + rc * Math.sin(t) },
-              uniform(this.rng, 0, Math.PI),
-              len,
-            );
-            if (isNearRotationallySymmetric(ring)) continue;
-            const c = this.evaluate(ring, 'stray', null, k);
-            if (c) cands.push(c);
-          }
-          let bestGain = 0;
-          for (const c of cands) {
-            const g = this.score(c, wanted).gain;
-            if (g > bestGain) {
-              bestGain = g;
+          for (const c of this.strayCandidates(bin, k, shrink, Math.max(1, span.length / 4))) {
+            let gain = 0;
+            for (const b of c.bins) if (unc[b] === true) gain += Math.max(0, this.darkShare(c, b, k) - (dark[b] ?? 0));
+            if (gain > bestGain) {
+              bestGain = gain;
               best = c;
             }
           }
           if (best) break;
         }
-        if (best) this.place(best);
-        else fails[bin] = true;
+        if (best) {
+          best = this.settle(best);
+          for (const b of best.bins) dark[b] = Math.max(dark[b] ?? 0, this.darkShare(best, b, k));
+          this.place(best);
+        } else fails[bin] = true;
       }
       let uncovered = 0;
       for (let b = 0; b < this.bins; b++) {
@@ -575,51 +895,127 @@ class ScatterSolver {
   }
 
   /**
-   * Low chips filling the cluster (amendment 7): each is pulled to 1–3 mm from
-   * its nearest neighbour so the cluster reads as one heap of offcuts, not a
-   * sprinkle. Their tops are low tilted planes, always under the cone.
+   * Low chips filling the cluster (amendment 7). Photos 1 and 7 are a heap of
+   * chunky offcuts, near-touching right up to the bulb; dropping chips at
+   * random spots left gaps as wide as the pieces and an empty ring round the
+   * lamp. So the fill packs: each new chip goes into the largest hole left in
+   * the zone between the socket and ρ·b₁ (a distance transform of the free
+   * space on a 1 mm raster), is tried at several sizes and turns and the
+   * largest that fits is kept, then slid to 1–3 mm from its nearest neighbour.
+   * Tops are low planes tilted in random directions, always under the cone.
    */
   inner(budget: number): void {
-    const needBins: number[] = [];
-    for (let b = 0; b < this.bins; b++) if (this.needsRim(b)) needBins.push(b);
-    if (needBins.length === 0) return;
+    const fg = gridAtResolution(this.scene.board, FILL_PITCH_MM);
+    const pitch = mmPerPixel(fg);
+    const free = createMask(fg.width, fg.height);
+    for (let py = 0; py < fg.height; py++) {
+      for (let px = 0; px < fg.width; px++) {
+        const w = pixelToWorld(fg, px, py);
+        const r = Math.hypot(w.x - this.cx, w.y - this.cy);
+        if (r < SOCKET_KEEP_OUT_MM) continue;
+        const bin = binOfDirection(this.bins, w.x - this.cx, w.y - this.cy);
+        const r1 = this.run(bin, 0);
+        if (!r1 || !this.needsRim(bin) || r > this.rho * r1.b) continue;
+        free.data[py * fg.width + px] = 1;
+      }
+    }
+    for (const p of this.placed) this.block(free, fg, p.piece.footprint, this.gap);
     const coreCap = Math.floor(CORE_SHARE * budget);
     let core = this.placed.filter((p) => this.isCore(p.piece.footprint)).length;
-    for (let attempt = 0; attempt < INNER_ATTEMPTS && this.placed.length < budget; attempt++) {
-      const bin = needBins[Math.floor(this.rng() * needBins.length)] ?? 0;
-      const r1 = this.run(bin, 0);
-      if (!r1) continue;
-      const wantCore = this.rng() < CORE_SHARE && core < coreCap;
-      const zone = this.rho * r1.b;
-      const rMax = zone * (wantCore ? 0.5 : 0.95);
-      const rMin = wantCore ? SOCKET_KEEP_OUT_MM + 4 : Math.max(SOCKET_KEEP_OUT_MM + 4, 0.5 * zone);
-      if (rMax <= rMin) continue;
-      const rc = uniform(this.rng, rMin, rMax);
-      const t = binAngle(this.bins, bin);
-      let ring = makeChip(
-        this.rng,
-        { x: this.cx + rc * Math.cos(t), y: this.cy + rc * Math.sin(t) },
-        uniform(this.rng, 0, Math.PI),
-        chipLength(this.rng, this.scale, 0.8),
-      );
-      if (isNearRotationallySymmetric(ring)) continue;
-      ring = this.nestle(ring);
-      const centre = ring.reduce((s, p) => ({ x: s.x + p.x / ring.length, y: s.y + p.y / ring.length }), {
-        x: 0,
-        y: 0,
-      });
-      const isCore = this.isCore(ring);
-      if (isCore && core >= coreCap) continue;
-      const h0 = uniform(this.rng, 4, 12);
-      const tilt = (uniform(this.rng, 0, 15) * Math.PI) / 180;
-      const dir = uniform(this.rng, 0, 2 * Math.PI);
-      const gx = Math.tan(tilt) * Math.cos(dir);
-      const gy = Math.tan(tilt) * Math.sin(dir);
-      const plane = { z0: h0 - gx * centre.x - gy * centre.y, gx, gy };
-      const c = this.evaluate(ring, 'inner', plane, 0);
-      if (!c) continue;
-      this.place(c);
-      if (isCore) core++;
+    for (let guard = 0; guard < 6 * budget + 60 && this.placed.length < budget; guard++) {
+      const dt = distanceTransform(free).data;
+      let max = 0;
+      for (const v of dt) if (v > max) max = v;
+      // The hole must hold a chip of inradius ≥ 2 mm plus the gap all round.
+      const hole = (max - 0.5) * pitch;
+      if (hole < MIN_INRADIUS_MM + this.gap) break;
+      // Any spot nearly as deep as the deepest, so the fill is not a lattice.
+      const spots: number[] = [];
+      for (let i = 0; i < dt.length; i++) if ((dt[i] ?? 0) >= 0.85 * max) spots.push(i);
+      const spot = spots[Math.floor(this.rng() * spots.length)] ?? 0;
+      const radius = ((dt[spot] ?? 0) - 0.5) * pitch;
+      const centre = pixelToWorld(fg, spot % fg.width, Math.floor(spot / fg.width));
+      let best: Candidate | null = null;
+      for (let k = 0; k < INNER_TRIES; k++) {
+        // Big first; the hole's width caps the chip's, its length is free so a
+        // long chip can lie along an elongated hole.
+        const len = chipLength(this.rng, this.scale, this.size * 0.92 ** Math.floor(k / 3));
+        const width = Math.min(len / (1.5 + 1.5 * this.rng() ** 2), 2 * (radius - this.gap) - uniform(this.rng, 0, 1.5));
+        if (width < 2 * MIN_INRADIUS_MM + 0.5) continue;
+        const ring = makeChip(this.rng, centre, uniform(this.rng, 0, Math.PI), Math.max(len, width * 1.5), width);
+        if (isNearRotationallySymmetric(ring)) continue;
+        if (this.isCore(ring) && core >= coreCap) continue;
+        const c = this.evaluate(ring, 'inner', this.innerPlane(ring), 0);
+        if (c && (!best || area(c.ring) > area(best.ring))) best = c;
+      }
+      if (!best) {
+        // Nothing fits here: close this spot so the next pass looks elsewhere.
+        this.blockDisc(free, fg, centre, Math.max(2 * pitch, 0.5 * radius));
+        continue;
+      }
+      const moved = this.nestle(best.ring);
+      if (moved !== best.ring) {
+        const c = best.plane ? this.evaluate(moved, 'inner', shiftPlane(best.plane, best.ring, moved), 0) : null;
+        if (c) best = c;
+      }
+      if (this.isCore(best.ring)) core++;
+      this.place(best);
+      const idx = this.placed.length - 1;
+      this.grow(idx, this.growCap(idx), this.nearGap());
+      this.block(free, fg, this.placed[idx]?.piece.footprint ?? best.ring, this.gap);
+    }
+  }
+
+  /** A low top tilted 4–18° in a random direction, 4–12 mm high at the centroid. */
+  private innerPlane(ring: Ring): TopPlane {
+    const c = centroid(ring);
+    const h0 = uniform(this.rng, 4, 12);
+    const tilt = (uniform(this.rng, 4, 18) * Math.PI) / 180;
+    const dir = uniform(this.rng, 0, 2 * Math.PI);
+    const gx = Math.tan(tilt) * Math.cos(dir);
+    const gy = Math.tan(tilt) * Math.sin(dir);
+    return { z0: h0 - gx * c.x - gy * c.y, gx, gy };
+  }
+
+  /** Mark free-space pixels within `pad` of a footprint as taken. */
+  private block(free: Mask, fg: GridSpec, ring: Ring, pad: number): void {
+    const box = bounds(ring);
+    const pitch = mmPerPixel(fg);
+    const p0 = worldToPixel(fg, { x: box.minX - pad - pitch, y: box.maxY + pad + pitch });
+    const p1 = worldToPixel(fg, { x: box.maxX + pad + pitch, y: box.minY - pad - pitch });
+    const reach = pad + pitch / 2;
+    for (let py = Math.max(0, Math.floor(p0.y)); py <= Math.min(fg.height - 1, Math.ceil(p1.y)); py++) {
+      for (let px = Math.max(0, Math.floor(p0.x)); px <= Math.min(fg.width - 1, Math.ceil(p1.x)); px++) {
+        const i = py * fg.width + px;
+        if (free.data[i] !== 1) continue;
+        const w = pixelToWorld(fg, px, py);
+        if (pointInRing(ring, w)) {
+          free.data[i] = 0;
+          continue;
+        }
+        for (let k = 0; k < ring.length; k++) {
+          const a = ring[k];
+          const b = ring[(k + 1) % ring.length];
+          if (a && b && distanceToSegment(w, a, b) < reach) {
+            free.data[i] = 0;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  private blockDisc(free: Mask, fg: GridSpec, c: Vec2, radius: number): void {
+    const n = Math.ceil(radius / mmPerPixel(fg)) + 1;
+    const p = worldToPixel(fg, c);
+    for (let dy = -n; dy <= n; dy++) {
+      for (let dx = -n; dx <= n; dx++) {
+        const x = Math.floor(p.x) + dx;
+        const y = Math.floor(p.y) + dy;
+        if (x < 0 || y < 0 || x >= fg.width || y >= fg.height) continue;
+        const w = pixelToWorld(fg, x, y);
+        if (Math.hypot(w.x - c.x, w.y - c.y) <= radius) free.data[y * fg.width + x] = 0;
+      }
     }
   }
 
@@ -666,14 +1062,28 @@ export function solveScatter(
 ): ScatterResult {
   const s = new ScatterSolver(scene, grid, target, profile, options, rng);
   const budget = pieceBudget(options.pieces);
-  s.rimCover();
-  const rim = s.placed.length;
-  s.seams(Math.max(budget, Math.round(rim * 1.25)));
+  // Strays first: a later run is a thin band the stray chips must hug, and
+  // where it starts next to the main run (the bird's wing) the rim chips of
+  // that run, placed first, took the only room there was. The rim cover is
+  // the more flexible of the two — it can stagger in depth round a stray.
   s.strays();
+  const before = s.placed.length;
+  s.rimCover();
+  const rim = s.placed.length - before;
+  s.seams(Math.max(budget, Math.round(rim * 1.25) + before));
+  // Chunkier rim and stray chips, near-touching their neighbours, before the
+  // fill packs the holes that are left.
+  s.growAll();
   s.inner(budget);
+  // Once the holes are spent, a last round of growth closes what is left to
+  // the 1–3 mm near-touching gaps of photo 1.
+  s.growAll();
   let infeasibleBins = 0;
   for (const v of s.infeasible) infeasibleBins += v;
   if (infeasibleBins > 0) s.notes.push(`${String(infeasibleBins)} outline bins could not be covered`);
+  if (s.sticks > 0) {
+    s.notes.push(`${String(s.sticks)} slim chips pointing at the lamp close gaps nothing else fitted`);
+  }
   return {
     pieces: s.placed.map((p) => p.piece),
     runStride: s.runStride,

@@ -10,7 +10,7 @@
 import { type Heightfield } from './heightfield';
 import { perimeter } from './polygon';
 import { binOfDirection, percentile } from './profile';
-import { type Field } from './raster';
+import { type Field, type Mask, createMask, distanceTransform, resampleMask } from './raster';
 import { type Metrics, type Piece, type PolarProfile, type RunCoverage, type Scene } from './types';
 
 /** Rim chips sit at ρ·b·(1 ± 15 %); the cluster zone is its outer bound. */
@@ -33,6 +33,13 @@ export interface MetricsInput {
   readonly coverage?: { readonly runStride: number; readonly counts: Int32Array };
   readonly infeasibleBins: number;
   readonly droppedFeatures: number;
+  /**
+   * The user's picture (dark = 1), any resolution with the board's aspect.
+   * When given, coverage, lit area, IoU, spill and the outline error are all
+   * scored against it — what was asked for — rather than against the filtered,
+   * merged profile the solver aimed at, which hides what filtering lost.
+   */
+  readonly target?: Mask;
 }
 
 export function computeMetrics(input: MetricsInput): Metrics {
@@ -44,6 +51,7 @@ export function computeMetrics(input: MetricsInput): Metrics {
   const cy = profile.center.y;
   let stride = 1;
   for (const r of profile.runs) stride = Math.max(stride, r.length);
+  const target = input.target ? onGrid(input.target, grid.width, grid.height) : undefined;
 
   let tOut = 0;
   let dOut = 0;
@@ -73,10 +81,11 @@ export function computeMetrics(input: MetricsInput): Metrics {
           break;
         }
       }
+      // The cluster stands at ρ·b₁ whether or not the first run reaches the axis.
       const b1 = runs[0]?.b;
-      const inZone = b1 !== undefined && (runs[0]?.a ?? 1) < 1e-6 && r <= rho * b1 * CLUSTER_ZONE_FACTOR;
+      const inZone = b1 !== undefined && r <= rho * b1 * CLUSTER_ZONE_FACTOR;
       const dark = (field.data[i] ?? 0) >= 0.5;
-      const inT = k >= 0;
+      const inT = target ? target.data[i] === 1 : k >= 0;
       if (inZone) {
         if (!inT && dark) spill++;
         if (inT) {
@@ -88,14 +97,16 @@ export function computeMetrics(input: MetricsInput): Metrics {
       if (inT) {
         tOut++;
         if (dark) dOut++;
-        runArea[k] = (runArea[k] ?? 0) + 1;
-        if (dark) runDark[k] = (runDark[k] ?? 0) + 1;
+        if (k >= 0) {
+          runArea[k] = (runArea[k] ?? 0) + 1;
+          if (dark) runDark[k] = (runDark[k] ?? 0) + 1;
+        }
       } else if (dark) spill++;
       if (inT || dark) unionOut++;
     }
   }
 
-  const errs = outlineErrors(profile, hf, field);
+  const errs = outlineErrors(profile, hf, field, target);
   const runCoverage: RunCoverage[] = [];
   for (let k = 0; k < stride; k++) {
     let present = 0;
@@ -160,12 +171,42 @@ export function computeMetrics(input: MetricsInput): Metrics {
   };
 }
 
+function onGrid(mask: Mask, width: number, height: number): Mask {
+  return mask.width === width && mask.height === height ? mask : resampleMask(mask, width, height);
+}
+
 /**
- * Per first-run bin, where the simulated shadow (≥ 50 %) actually ends along
- * the ray versus `b₁`. The march starts just past the outermost footprint so a
+ * Signed distance from each pixel centre to the target's edge, in pixels:
+ * negative inside. The edge lies half a pixel beyond the last pixel centre on
+ * either side, so the field interpolates linearly across it.
+ */
+function signedEdgeDistance(target: Mask): Float64Array {
+  const outside = createMask(target.width, target.height);
+  for (let i = 0; i < outside.data.length; i++) outside.data[i] = target.data[i] === 1 ? 0 : 1;
+  const din = distanceTransform(target);
+  const dout = distanceTransform(outside);
+  const { width: w, height: h } = target;
+  const sd = new Float64Array(target.data.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      // The board's rim bounds the picture too: a picture running off the
+      // board ends there, as if the pixels beyond were light.
+      const rim = Math.min(x + 1, w - x, y + 1, h - y);
+      sd[i] = target.data[i] === 1 ? -(Math.min(din.data[i] ?? 0, rim) - 0.5) : (dout.data[i] ?? 0) - 0.5;
+    }
+  }
+  return sd;
+}
+
+/**
+ * Per bin with a target run, where the simulated shadow (≥ 50 %) actually
+ * ends along the ray, and how far that is from the outline: from the
+ * nearest edge of `target` when given (the user's picture), else from `b₁`
+ * of the profile. The march starts just past the outermost footprint so a
  * lit gap inside the cluster does not count as the outline.
  */
-export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Field): number[] {
+export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Field, target?: Mask): number[] {
   const { grid } = hf;
   const px = grid.board.width / grid.width;
   const step = px / 2;
@@ -178,10 +219,25 @@ export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Fie
     const i = iy * grid.width + ix;
     return { inb: true, dark: (field.data[i] ?? 0) >= 0.5, foot: (hf.ids[i] ?? -1) >= 0 };
   };
+  const sd = target ? signedEdgeDistance(onGrid(target, grid.width, grid.height)) : undefined;
+  /** |signed distance| to the target edge at a world point, bilinear between pixel centres. */
+  const edgeDistance = (x: number, y: number): number => {
+    if (!sd) return 0;
+    const fx = Math.min(Math.max((x + hw) / px - 0.5, 0), grid.width - 1);
+    const fy = Math.min(Math.max((hh - y) / px - 0.5, 0), grid.height - 1);
+    const x0 = Math.min(Math.floor(fx), grid.width - 2);
+    const y0 = Math.min(Math.floor(fy), grid.height - 2);
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const v = (ix: number, iy: number): number => sd[iy * grid.width + ix] ?? 0;
+    const d =
+      (1 - ty) * ((1 - tx) * v(x0, y0) + tx * v(x0 + 1, y0)) + ty * ((1 - tx) * v(x0, y0 + 1) + tx * v(x0 + 1, y0 + 1));
+    return Math.abs(d) * px;
+  };
   const errs: number[] = [];
   for (let b = 0; b < profile.bins; b++) {
     const run = profile.runs[b]?.[0];
-    if (!run || run.a > 1e-6) continue;
+    if (!run) continue;
     const th = ((b + 0.5) * 2 * Math.PI) / profile.bins;
     const ux = Math.cos(th);
     const uy = Math.sin(th);
@@ -201,7 +257,7 @@ export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Fie
       }
       R = r;
     }
-    errs.push(Math.abs(R - run.b));
+    errs.push(sd ? edgeDistance(profile.center.x + R * ux, profile.center.y + R * uy) : Math.abs(R - run.b));
   }
   return errs;
 }

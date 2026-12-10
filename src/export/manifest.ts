@@ -141,7 +141,8 @@ export function reportLines(assembly: Assembly): string[] {
   const out: string[] = [];
   if (r.lampGate) {
     out.push(
-      `**Lamp gate failed — nothing to build.** The picture is too small around the lamp; enlarge it ×${r.lampGate.scaleNeeded.toFixed(2)} and solve again.`,
+      // A warning, not a failure: the solver still produced pieces.
+      `**The picture is small around the lamp**; enlarge it ×${r.lampGate.scaleNeeded.toFixed(2)} (or use a bigger board) for a cleaner shadow.`,
     );
   }
   if (r.infeasibleBins > 0) {
@@ -156,7 +157,7 @@ export function reportLines(assembly: Assembly): string[] {
   }
   if (r.silhouetteOverhang !== undefined && r.silhouetteOverhang > 0) {
     out.push(
-      `**Silhouette overhang ${r.silhouetteOverhang.toFixed(0)} mm²**: the mosaic silhouette could not fit inside the picture; some tiles stand outside it and will cast beyond the outline.`,
+      `**Silhouette overhang ${pct(r.silhouetteOverhang)}** of its area: the mosaic silhouette could not fit inside the picture; some tiles stand outside it and will cast beyond the outline.`,
     );
   }
   return out;
@@ -168,7 +169,7 @@ function pieceTable(manifest: KitManifest): string[] {
     '|---:|---|---:|---|---|---:|---|',
   ];
   for (const p of [...manifest.pieces].sort((a, b) => a.id - b.id)) {
-    const notes = [p.oversized ? 'OVERSIZED for the bed' : '', p.orientationMark ? '' : 'no groove: use the outline'].filter(
+    const notes = [p.oversized ? 'OVERSIZED for the bed' : '', p.orientationMark ? '' : 'NO GROOVE: orient by the outline (flagged on the template)'].filter(
       (s) => s !== '',
     );
     rows.push(
@@ -194,35 +195,49 @@ export function buildInstructions(assembly: Assembly, manifest: KitManifest): st
   );
 
   L.push('## Problems reported by the solver', '');
-  if (problems.length === 0) L.push('None: every outline direction was covered and no feature was dropped.');
-  else for (const p of problems) L.push(`- ${p}`);
-  for (const n of report.notes) L.push(`- note: ${n}`);
+  const ungrooved = manifest.pieces.filter((p) => p.orientationMark === null);
   if (oversized.length > 0) {
-    L.push(
-      `- **${String(oversized.length)} piece(s) larger than the ${String(manifest.bed.width)} × ${String(manifest.bed.depth)} mm bed** (ids ${oversized.map((p) => String(p.id)).join(', ')}): each is on a plate of its own and needs a bigger printer or splitting by hand.`,
+    problems.push(
+      `**${String(oversized.length)} piece(s) larger than the ${String(manifest.bed.width)} × ${String(manifest.bed.depth)} mm bed** (ids ${oversized.map((p) => String(p.id)).join(', ')}): each is on a plate of its own and needs a bigger printer or splitting by hand.`,
     );
   }
+  if (ungrooved.length > 0) {
+    problems.push(
+      `**${String(ungrooved.length)} piece(s) without an orientation groove** (ids ${ungrooved.map((p) => String(p.id)).join(', ')}): no lamp-side spot could hold one. Orient each by matching its outline on the template.`,
+    );
+  }
+  // "None" stands alone; solver notes get their own heading so a bare
+  // "None:" is never followed by a list that looks like problems.
+  if (problems.length === 0) L.push('None: every outline direction was covered and no feature was dropped.');
+  else for (const p of problems) L.push(`- ${p}`);
   L.push('');
+  if (report.notes.length > 0) {
+    L.push('### Solver notes', '');
+    for (const n of report.notes) L.push(`- ${n}`);
+    L.push('');
+  }
 
   L.push('## Bill of materials', '');
   L.push(
     `- Board: ${f1(scene.board.width)} × ${f1(scene.board.height)} mm, flat, matte light colour (the shadow is drawn on it), ≥ 6 mm plywood or MDF.`,
     `- Lamp hole: Ø${f1(hole)} mm at (${f1(scene.lamp.x)}, ${f1(scene.lamp.y)}) mm from the board centre (+x right, +y up) — marked on the template.`,
-    `- Bulb: a **clear** (not frosted) crown-mirrored filament bulb with a **compact** filament, E14 holder. Long LED filament strips smear the picture: the emitter assumed here is ${f1(scene.lamp.emitterLateralMm)} mm wide × ${f1(scene.lamp.emitterAxialMm)} mm tall. Glass Ø${f1(scene.lamp.glassDiameterMm)} mm.`,
+    `- Bulb: a **clear** (not frosted) bulb with a **compact, short filament** and a **mirrored (crown-silvered) top**, E14 holder, glass Ø${f1(scene.lamp.glassDiameterMm)} mm. The sharpness of the shadow depends on the emitter's size: the design assumes ${f1(scene.lamp.emitterLateralMm)} mm wide × ${f1(scene.lamp.emitterAxialMm)} mm tall. **Long LED filament strips smear the picture** — avoid them. An LED with a small emitter runs cooler than an incandescent one.`,
     `- Lamp height: the **centre of the filament ${f1(lz)} mm above the board surface**. Mount the holder under the board so it can be adjusted ±5 mm.`,
-    `- Pieces: ${String(manifest.pieces.length)} printed parts, ≈ ${f1(metrics.filamentGrams)} g of filament (tallest ${f1(metrics.tallestMm)} mm). Matte, dark or opaque filament; 0.2 mm layers; no supports needed (every part is a vertical prism).`,
-    `- Material near the lamp: every solid stays ≥ ${String(GLASS_CLEARANCE_MM)} mm from the glass, but a filament bulb gets hot — prefer an LED filament bulb, and PETG over PLA for pieces within ~60 mm of the lamp.`,
+    `- Pieces: ${String(manifest.pieces.length)} printed parts, ≈ ${f1(metrics.filamentGrams)} g of filament (tallest ${f1(metrics.tallestMm)} mm). Use **opaque** filament (light shining through a part shows as a pale patch in the shadow), **≥ 3 walls**; **15 % infill is fine**; 0.2 mm layers; no supports needed (every part is a vertical prism).`,
+    `- Material near the lamp: every solid stays ≥ ${String(GLASS_CLEARANCE_MM)} mm from the glass, but a bulb gets hot — a small-emitter LED runs cooler; use PETG over PLA for pieces within ~60 mm of the lamp.`,
     `- Glue suited to the board (wood glue, or cyanoacrylate for PETG), a sharp pencil or fine marker, an awl.`,
     '',
   );
 
   L.push('## Steps', '');
+  // Calibrate before marking: if the lamp height is off, the design must be
+  // re-exported, and every mark and glued piece made before that is wasted.
   L.push(
-    `1. **Print the plates** (${manifest.plates > 1 ? `\`plate-1.stl\` … \`plate-${String(manifest.plates)}.stl\`` : '`plate-1.stl`'}), base down as exported, no supports. \`plate-N.svg\` maps where each id sits on the bed: label parts as they come off (pencil on the base).`,
+    `1. **Print the plates** (${manifest.plates > 1 ? `\`plate-1.stl\` … \`plate-${String(manifest.plates)}.stl\`` : '`plate-1.stl`'}) and \`gnomon.stl\`, base down as exported, no supports; opaque filament, ≥ 3 walls, 15 % infill. \`plate-N.svg\` maps where each id sits on the bed: label parts as they come off (pencil on the base).`,
     '2. **Print `template.svg` at 100 % / actual size** (no "fit to page"; tile it across sheets if needed). **Measure the scale bar: it must be exactly 100 mm.** If it is not, fix the print scale before going on.',
-    '3. **Mark the board**: tape the template on, then prick every footprint corner and each orientation tick through the paper with an awl and join the marks with a pencil. Remove the paper — **do not glue pieces to the paper**; it creeps and lifts.',
-    `4. **Cut the lamp hole** Ø${f1(hole)} mm at the marked centre cross. Fit the holder below so the filament centre sits ${f1(lz)} mm above the board.`,
-    `5. **Calibrate with the gnomon**: stand \`gnomon.stl\` on its dashed outline (post away from the lamp; its far face at r = ${f1(g.radiusMm)} mm). Lay the template back on, lamp through the hole, room dark, lamp on. Read on the printed ruler the distance R from the lamp axis to the tip of the post's shadow; then **Lz = h·R/(R − r)** with h = ${f1(g.heightMm)} mm, r = ${f1(g.radiusMm)} mm. Expected R = ${g.expectedShadowRadiusMm === null ? 'n/a' : f1(g.expectedShadowRadiusMm)} mm for Lz = ${f1(lz)} mm. Move the bulb until it matches (or re-solve the picture at the measured Lz).`,
+    `3. **Cut the lamp hole**: tape the template on with its board outline on the board's edges, prick the lamp hole's centre cross and the gnomon's dashed outline through the paper with an awl, and take the paper off. Cut the hole Ø${f1(hole)} mm on the centre mark and fit the holder below so the filament centre sits ${f1(lz)} mm above the board.`,
+    `4. **Calibrate the lamp height now, before marking or gluing anything.** Stand \`gnomon.stl\` on its pricked outline (post away from the lamp; its far face at r = ${f1(g.radiusMm)} mm from the hole centre). Room dark, lamp on. With a ruler, measure R on the board from the **centre of the lamp hole to the tip of the post's shadow**. Then **Lz = h·R/(R − r)** with h = ${f1(g.heightMm)} mm, r = ${f1(g.radiusMm)} mm. Expected R = ${g.expectedShadowRadiusMm === null ? 'n/a' : f1(g.expectedShadowRadiusMm)} mm for the design's Lz = ${f1(lz)} mm. **If your Lz differs from ${f1(lz)} mm by more than 1 mm**, move the lamp up or down and measure again — or enter the measured lamp height in the app and re-export the kit (the pieces change with it). Remove the gnomon.`,
+    '5. **Mark the board**: tape the template back on, its centre cross over the hole centre and its board outline on the board\'s edges. Prick every footprint corner and each orientation tick through the paper and join the marks with a pencil. Remove the paper — **do not glue pieces to the paper**; it creeps and lifts.',
     `6. **Glue the pieces in id order**, each on its own outline, base down, with its **orientation groove toward the lamp** — the small V groove in one wall matches the tick on the outline. A slanted top glued the wrong way round casts the wrong shadow; if a part only fits its outline one way, that is the right way.`,
     '7. Lamp on, room dark: the shadow should draw the picture. Any piece lifting or shifted by more than 0.5 mm shows as a dent in the outline.',
     '',
@@ -249,7 +264,7 @@ export function buildInstructions(assembly: Assembly, manifest: KitManifest): st
     );
   }
   L.push(
-    `- Infeasible bins: ${String(report.infeasibleBins)}. Dropped features: ${String(report.droppedFeatures.length)}.${report.lampGate ? ` Lamp gate: failed (enlarge ×${report.lampGate.scaleNeeded.toFixed(2)}).` : ' Lamp gate: passed.'}${report.silhouetteOverhang !== undefined ? ` Silhouette overhang: ${report.silhouetteOverhang.toFixed(0)} mm².` : ''}`,
+    `- Infeasible bins: ${String(report.infeasibleBins)}. Dropped features: ${String(report.droppedFeatures.length)}.${report.lampGate ? ` Picture small around the lamp: enlarge ×${report.lampGate.scaleNeeded.toFixed(2)} for a cleaner shadow.` : ' Room round the lamp: enough.'}${report.silhouetteOverhang !== undefined ? ` Silhouette overhang: ${pct(report.silhouetteOverhang)}.` : ''}`,
     `- Pieces ${String(metrics.pieces)}, tallest ${f1(metrics.tallestMm)} mm, volume ${f1(metrics.volumeMm3 / 1000)} cm³, filament ≈ ${f1(metrics.filamentGrams)} g.`,
     '',
   );

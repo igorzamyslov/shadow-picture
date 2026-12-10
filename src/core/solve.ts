@@ -72,7 +72,13 @@ export const DEFAULT_CLUSTER_SIZE = 0.55;
 export const DEFAULT_PIECES = 0.5;
 export const DEFAULT_GAP_MM = 1;
 export const DEFAULT_SOLVER_MM_PER_PX = 0.5;
+/**
+ * 0.5 mm halves the simulator's residual bias but costs ~0.5–0.8 s more per
+ * solve (Node, 32 emitter samples), over the interactive budget.
+ */
 export const DEFAULT_METRICS_MM_PER_PX = 1;
+/** Narrowest gap the solver will cut: below this, neighbours fuse when printed and placed. */
+export const MIN_SOLVE_GAP_MM = 0.6;
 
 /** Sensible options for a target on a scene; spread and override as needed. */
 export function defaultSolveOptions(scene: Scene, target: Mask): SolveOptions {
@@ -132,6 +138,12 @@ export function solve(options: SolveOptions): Assembly {
       ? options.target
       : resampleMask(options.target, grid.width, grid.height);
   const mode: SolveMode = options.silhouette ? 'mosaic' : 'scatter';
+  // Nothing dark: every score would be vacuously perfect, so say so instead.
+  if (!raw.data.includes(1)) throw new Error('the picture is empty: nothing dark to cast a shadow of');
+  // UI dials can hand over NaN or out-of-range values; clamp, never pass on.
+  const pieceDial = Number.isFinite(options.pieces) ? Math.min(1, Math.max(0, options.pieces)) : DEFAULT_PIECES;
+  const gapMm = Number.isFinite(options.gapMm) ? Math.max(MIN_SOLVE_GAP_MM, options.gapMm) : DEFAULT_GAP_MM;
+  if (gapMm !== options.gapMm) notes.push(`gap ${String(options.gapMm)} mm is not printable; using ${gapMm.toFixed(1)} mm`);
 
   const finish = (
     profile: PolarProfile,
@@ -155,6 +167,8 @@ export function solve(options: SolveOptions): Assembly {
       ...(coverage ? { coverage: { runStride: coverage.runStride, counts: coverage.coverage } } : {}),
       infeasibleBins: report.infeasibleBins,
       droppedFeatures: report.droppedFeatures.length,
+      // Scored against what the user drew, not the filtered profile.
+      target: raw,
     });
     return { scene, pieces, mode, metrics, report, profile, clusterSize, ...(placement ? { placement } : {}) };
   };
@@ -193,8 +207,8 @@ export function solve(options: SolveOptions): Assembly {
   const rng = mulberry32(options.seed);
   if (options.silhouette && fit) {
     const mosaicOptions: MosaicOptions = {
-      pieces: options.pieces,
-      gapMm: options.gapMm,
+      pieces: pieceDial,
+      gapMm,
       tileStyle: options.tileStyle ?? 'shards',
       clusterSize: mosaicRho,
       placement: fit.placement,
@@ -222,9 +236,13 @@ export function solve(options: SolveOptions): Assembly {
   // solved — rim chips are clamped clear of the socket — but the user is told
   // how much to enlarge it for a clean result.
   const gate = lampGate(profile, scene, rho);
-  const lampWarning = gate.pass ? undefined : { scaleNeeded: gate.scaleNeeded };
-  if (!gate.pass) {
+  // No ray from the lamp meets the filtered picture: no enlargement helps.
+  const surrounded = Number.isFinite(gate.scaleNeeded);
+  const lampWarning = gate.pass || !surrounded ? undefined : { scaleNeeded: gate.scaleNeeded };
+  if (!gate.pass && surrounded) {
     notes.push(`picture small around the lamp: rim pieces crowd the glass — enlarge ×${gate.scaleNeeded.toFixed(2)} for a clean result`);
+  } else if (!surrounded) {
+    notes.push('no ray from the lamp meets the picture (or what does is finer than the penumbra): move the lamp onto the dark area');
   }
 
   const res = solveScatter(
@@ -232,7 +250,7 @@ export function solve(options: SolveOptions): Assembly {
     grid,
     filtered,
     profile,
-    { clusterSize: rho, pieces: options.pieces, gapMm: options.gapMm },
+    { clusterSize: rho, pieces: pieceDial, gapMm },
     rng,
   );
   return finish(

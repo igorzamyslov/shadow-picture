@@ -55,6 +55,15 @@ export function validateScene(scene: Scene): string[] {
   if (!(lamp.heightMm > LAMP_HEADROOM_MM + MIN_PIECE_HEIGHT_MM)) {
     errors.push(`lamp height must exceed ${String(LAMP_HEADROOM_MM + MIN_PIECE_HEIGHT_MM)} mm`);
   }
+  // The keep-out sphere may dip into the board only inside the socket hole;
+  // lower, and the glass itself would be at (or through) the board's surface.
+  const rg = lamp.glassDiameterMm / 2 + GLASS_CLEARANCE_MM;
+  const minLz = Math.sqrt(Math.max(0, rg * rg - SOCKET_KEEP_OUT_MM * SOCKET_KEEP_OUT_MM));
+  if (lamp.glassDiameterMm > 0 && lamp.heightMm < minLz) {
+    errors.push(
+      `lamp height ${lamp.heightMm.toFixed(1)} mm puts the glass within ${String(GLASS_CLEARANCE_MM)} mm of the board — raise it to at least ${minLz.toFixed(1)} mm`,
+    );
+  }
   if (lamp.emitterLateralMm < 0 || lamp.emitterAxialMm < 0) {
     errors.push('emitter size cannot be negative');
   }

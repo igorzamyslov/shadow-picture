@@ -28,6 +28,8 @@ function clusterExtent(pieces: readonly Piece[]): { w: number; h: number } | nul
 }
 
 const pct = (v: number): string => `${(100 * v).toFixed(0)} %`;
+/** One decimal: overhangs that matter are often well under 1 %. */
+const pctFine = (v: number): string => `${(100 * v).toFixed(1)} %`;
 /** Profile bins → degrees of direction round the lamp. */
 const degrees = (bins: number, total: number): string => `${((360 * bins) / Math.max(1, total)).toFixed(0)}°`;
 
@@ -35,8 +37,9 @@ function warnings(a: Assembly): string[] {
   const out: string[] = [];
   const { report, metrics, profile } = a;
   if (report.lampGate) {
+    // A warning, not a failure: pieces are still produced, just crowded round the glass.
     out.push(
-      `The picture is too small around the lamp for blocks to cast it. Enlarge it ×${report.lampGate.scaleNeeded.toFixed(2)} (a bigger board or a bigger shape), or use a smaller lamp glass.`,
+      `The picture is small around the lamp; enlarge it ×${report.lampGate.scaleNeeded.toFixed(2)} (or use a bigger board) for a cleaner shadow.`,
     );
   }
   if (a.pieces.length === 0 && report.notes.some((n) => n.startsWith('no lamp position'))) {
@@ -56,7 +59,7 @@ function warnings(a: Assembly): string[] {
   }
   if (report.silhouetteOverhang !== undefined && report.silhouetteOverhang > 0) {
     out.push(
-      `The silhouette does not fit inside the picture; it sticks out by ${report.silhouetteOverhang.toFixed(0)} mm², which will show as stray shadow.`,
+      `The silhouette does not fit inside the picture: ${pctFine(report.silhouetteOverhang)} of it sticks out, which will show as stray shadow.`,
     );
   }
   if (metrics.tallestMm > 0 && metrics.spill > 0.05) {
@@ -80,6 +83,7 @@ export function Readout({ assembly, busy, elapsedMs }: ReadoutProps): JSX.Elemen
   const m = assembly.metrics;
   const extent = clusterExtent(assembly.pieces);
   const warn = warnings(assembly);
+  const coverage = assembly.report.mosaicCoverage;
   // Runs beyond the first are the picture's detached parts on a ray.
   const detached = m.runCoverage.filter((r) => r.run > 1 && r.targetMm2 > 0);
   const detachedArea = detached.reduce((s, r) => s + r.targetMm2, 0);
@@ -91,9 +95,15 @@ export function Readout({ assembly, busy, elapsedMs }: ReadoutProps): JSX.Elemen
       {m.pieces > 0 && (
         <>
           <p className="readout__headline">
-            Shadow matches the picture: <strong>{pct(m.iouBeyondCluster)}</strong>
+            Shadow matches the picture (beyond the blocks): <strong>{pct(m.iouBeyondCluster)}</strong>
           </p>
           <dl className="readout__list">
+            {coverage && (
+              <>
+                <dt>Silhouette covered</dt>
+                <dd>{pct(coverage.exceptGaps)} (gaps excluded)</dd>
+              </>
+            )}
             <dt>Outline accuracy</dt>
             <dd>
               {m.outlineErrorMeanMm.toFixed(1)} mm typical, {m.outlineErrorP95Mm.toFixed(1)} mm worst
