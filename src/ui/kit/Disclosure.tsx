@@ -7,11 +7,19 @@ export interface DisclosureProps {
   readonly title: string;
   /** 13 px muted, under the title: what is inside, in a few words. */
   readonly summary?: string;
+  /** "<n> changed" in place of the summary, with the changed dot, while settings inside differ from their defaults. */
+  readonly changed?: number;
   readonly defaultOpen?: boolean;
   readonly children: ReactNode;
 }
 
-export function Disclosure({ title, summary, defaultOpen = false, children }: DisclosureProps): JSX.Element {
+export function Disclosure({
+  title,
+  summary,
+  changed = 0,
+  defaultOpen = false,
+  children,
+}: DisclosureProps): JSX.Element {
   const [open, setOpen] = useState(defaultOpen);
   const panelId = useId();
   return (
@@ -27,7 +35,14 @@ export function Disclosure({ title, summary, defaultOpen = false, children }: Di
       >
         <span className="k-disclosure__text">
           <span className="k-disclosure__title">{title}</span>
-          {summary !== undefined && <span className="k-disclosure__summary">{summary}</span>}
+          {changed > 0 ? (
+            <span className="k-disclosure__summary" data-changed="true">
+              <span className="k-dot" aria-hidden="true" />
+              {`${String(changed)} changed`}
+            </span>
+          ) : (
+            summary !== undefined && <span className="k-disclosure__summary">{summary}</span>
+          )}
         </span>
         <span className="k-disclosure__chevron" aria-hidden="true">
           <Icon name="chevron-down" size={16} />

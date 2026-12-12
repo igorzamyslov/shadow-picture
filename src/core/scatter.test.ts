@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { coneHeight } from './cone';
 import { type FixtureName, fixtureMask } from './fixtures';
-import { area } from './polygon';
+import { area, centroid } from './polygon';
 import { binOfDirection, percentile, runAt } from './profile';
 import { forEachPixelInRing, gridAtResolution, pixelToWorld } from './raster';
 import { buildRuleViolations, gapViolations } from './rules';
@@ -158,6 +158,28 @@ describe('scatter: photo 1 clutter', () => {
         expect(gapViolations(a.pieces, 1)).toEqual([]);
         for (const p of a.pieces) expect(buildRuleViolations(a.scene, a.profile, p)).toEqual([]);
       }
+    }
+  });
+
+  it('varies the rim: sizes and depths spread, not a ring of like plates', () => {
+    const cv = (xs: number[]): number => {
+      const m = xs.reduce((s, x) => s + x, 0) / xs.length;
+      return Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / xs.length) / m;
+    };
+    for (const name of ['blob', 'head', 'bird'] as const) {
+      const a = scatter(name);
+      const rim = a.pieces.filter((p) => p.role === 'rim');
+      expect(rim.length, name).toBeGreaterThanOrEqual(10);
+      expect(cv(rim.map((p) => area(p.footprint))), `${name} area`).toBeGreaterThanOrEqual(0.45);
+      // Centroid radius as a share of ρ·b on its own ray.
+      const depth = rim.map((p) => {
+        const c = centroid(p.footprint);
+        const dx = c.x - a.profile.center.x;
+        const dy = c.y - a.profile.center.y;
+        const b = a.profile.runs[binOfDirection(a.profile.bins, dx, dy)]?.[0]?.b ?? 1;
+        return Math.hypot(dx, dy) / (a.clusterSize * b);
+      });
+      expect(cv(depth), `${name} depth`).toBeGreaterThanOrEqual(0.12);
     }
   });
 });

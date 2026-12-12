@@ -67,7 +67,7 @@ export function useSolver(): SolverState {
       if (workerRef.current !== worker) return;
       inFlightRef.current = false;
       setBusy(false);
-      setError(event.message || 'The solver stopped unexpectedly.');
+      setError(event.message || 'The work stopped unexpectedly.');
     };
     workerRef.current = worker;
     return worker;

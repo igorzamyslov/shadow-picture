@@ -147,6 +147,11 @@
   box-shadow: none;
 }
 
+/* After the focus rule of base.css, so an error keeps its red edge while the field has focus. */
+.k-field__box[data-invalid] {
+  border: 2px solid var(--danger);
+}
+
 .k-field__unit {
   flex: none;
   color: var(--muted);
@@ -218,6 +223,17 @@
 .k-seg--stretch .k-seg__item {
   flex: 1 1 0;
   padding: 0 var(--s-4);
+}
+
+.k-seg__item[aria-disabled="true"] {
+  color: var(--ink-off);
+  cursor: not-allowed;
+}
+
+/* A blocked slider: still focusable, its reason under it. */
+.k-field[data-blocked="true"] input[type="range"] {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .k-seg__item[aria-pressed="true"] {
@@ -397,8 +413,10 @@
     height: var(--status-icon-phone);
   }
 
+  /* A phone wraps the heading, so the number in it is never cut off. */
   .k-status__title {
     font-size: var(--h1-phone);
+    white-space: normal;
   }
 
   .k-status__text {
@@ -459,8 +477,8 @@
 }
 
 .k-notice__close .k-iconbtn {
-  width: 40px;
-  height: 40px;
+  width: var(--control-h);
+  height: var(--control-h);
   color: inherit;
 }
 

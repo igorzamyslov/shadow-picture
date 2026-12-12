@@ -31,16 +31,16 @@ import { baseName, zip } from './io/zip';
 import { Controls } from './ui/Controls';
 import { EmptyState } from './ui/EmptyState';
 import { Header } from './ui/Header';
-import { type PictureView } from './ui/ImageDrop';
+import { NOT_A_PICTURE, type PictureView } from './ui/ImageDrop';
 import { Button } from './ui/kit/Button';
 import { Notice } from './ui/kit/Notice';
-import { type StatusTone } from './ui/kit/StatusHeading';
-import { forgetSettings, loadSettings, saveSettings } from './ui/persist';
+import { STATUS_TITLE_ID, type StatusTone } from './ui/kit/StatusHeading';
+import { loadSettings, saveSettings } from './ui/persist';
 import { boardMask, fitMask, headExample, heartExample, maskOutline } from './ui/pictures';
 import { Readout } from './ui/Readout';
-import { DEFAULT_SETTINGS, type Settings } from './ui/settings';
+import { type Settings, resetKeys } from './ui/settings';
 import { Stage, type OutlineChip } from './ui/Stage';
-import { summarise } from './ui/summary';
+import { type NoteAction, failureWords, summarise } from './ui/summary';
 import { useTheme } from './ui/theme';
 import { useSolver } from './ui/useSolver';
 import { Viewer3D } from './ui/Viewer3D';
@@ -49,14 +49,24 @@ import { type ViewerOutlines } from './ui/viewerEngine';
 const SOLVE_DEBOUNCE_MS = 250;
 /** Outline overlays are drawn from a ~1 mm mask: finer than the line, far fewer segments. */
 const OUTLINE_MM_PER_PX = 1;
-/** A solve shorter than this changes nothing on screen but the result: no "working" flash. */
+/**
+ * A solve for the same picture shorter than this changes nothing on screen but the result: no
+ * "working" flash. A new picture says it is being worked on at once: the old heading would be wrong.
+ */
 const QUIET_SOLVE_MS = 700;
+
+/** Which picture and silhouette each request was made from, so a result can say whose it is. */
+const INPUTS_OF = new WeakMap<SolveOptions, readonly [Picture | null, Picture | null]>();
 
 /** The slice of `src/export` this file relies on, stated so the contract is explicit. */
 interface KitModule {
   readonly buildKit: (
     assembly: Assembly,
-  ) => readonly { readonly name: string; readonly content: string | ArrayBuffer; readonly mime: string }[];
+  ) => readonly {
+    readonly name: string;
+    readonly content: string | ArrayBuffer;
+    readonly mime: string;
+  }[];
 }
 
 interface Picture {
@@ -86,7 +96,9 @@ function maskOf(picture: Picture | null, threshold: number): Mask | null {
 }
 
 function view(picture: Picture | null, mask: Mask | null): PictureView | null {
-  return picture && mask ? { name: picture.name, originalUrl: picture.originalUrl, maskUrl: maskToDataUrl(mask) } : null;
+  return picture && mask
+    ? { name: picture.name, originalUrl: picture.originalUrl, maskUrl: maskToDataUrl(mask) }
+    : null;
 }
 
 /** `value`, but true only once it has stayed true for `ms`. */
@@ -124,10 +136,17 @@ function useSeconds(running: boolean): number {
   return seconds;
 }
 
+/** A touch screen turns and zooms with fingers, not a wheel. */
+function coarsePointer(): boolean {
+  return globalThis.matchMedia('(pointer: coarse)').matches;
+}
+
 function isTyping(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
-    (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+    (target.isContentEditable ||
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement)
   );
 }
 
@@ -145,9 +164,16 @@ export function App(): JSX.Element {
   const [pictureError, setPictureError] = useState<string | null>(null);
   const [silhouetteError, setSilhouetteError] = useState<string | null>(null);
   const [hiddenNotes, setHiddenNotes] = useState<ReadonlySet<string>>(new Set());
-  const [dragging, setDragging] = useState(false);
+  /** Where a file held over the page would go, while one is. */
+  const [dragging, setDragging] = useState<'picture' | 'silhouette' | null>(null);
+  /** The kit last saved, and for which result: the notice says so until the result changes. */
+  const [downloaded, setDownloaded] = useState<{
+    readonly file: string;
+    readonly for: Assembly;
+  } | null>(null);
   const [resetCount, setResetCount] = useState(0);
   const theme = useTheme();
+  const [coarse] = useState(coarsePointer);
   const solver = useSolver();
   const { request } = solver;
   const lastAssembly = solver.result?.assembly ?? null;
@@ -157,7 +183,15 @@ export function App(): JSX.Element {
   }, [settings]);
 
   const aspect = picture ? picture.image.width / picture.image.height : 1;
-  const { boardLongMm, lampHeightMm, glassDiameterMm, emitterLateralMm, emitterAxialMm, lampX, lampY } = settings;
+  const {
+    boardLongMm,
+    lampHeightMm,
+    glassDiameterMm,
+    emitterLateralMm,
+    emitterAxialMm,
+    lampX,
+    lampY,
+  } = settings;
   const scene = useMemo((): Scene => {
     const base = defaultScene(aspect, boardLongMm);
     const { width, height } = base.board;
@@ -174,7 +208,16 @@ export function App(): JSX.Element {
         emitterAxialMm,
       },
     };
-  }, [aspect, boardLongMm, lampHeightMm, glassDiameterMm, emitterLateralMm, emitterAxialMm, lampX, lampY]);
+  }, [
+    aspect,
+    boardLongMm,
+    lampHeightMm,
+    glassDiameterMm,
+    emitterLateralMm,
+    emitterAxialMm,
+    lampX,
+    lampY,
+  ]);
 
   const { width: boardW, height: boardH } = scene.board;
   const solverGrid = useMemo(
@@ -191,7 +234,10 @@ export function App(): JSX.Element {
   const silhouetteMask = useMemo(() => maskOf(silhouette, threshold), [silhouette, threshold]);
   // Thumbnails show the mask the solver sees, so the threshold is visible.
   const pictureView = useMemo(() => view(picture, pictureMask), [picture, pictureMask]);
-  const silhouetteView = useMemo(() => view(silhouette, silhouetteMask), [silhouette, silhouetteMask]);
+  const silhouetteView = useMemo(
+    () => view(silhouette, silhouetteMask),
+    [silhouette, silhouetteMask],
+  );
   const target = useMemo(
     () => (pictureMask ? boardMask(pictureMask, solverGrid) : null),
     [pictureMask, solverGrid],
@@ -211,7 +257,10 @@ export function App(): JSX.Element {
     const image = shownResult?.options.silhouette;
     if (!shownResult || !placement || !image) return null;
     const { board } = shownResult.assembly.scene;
-    const grid = gridAtResolution(board, shownResult.options.solverMmPerPx ?? DEFAULT_SOLVER_MM_PER_PX);
+    const grid = gridAtResolution(
+      board,
+      shownResult.options.solverMmPerPx ?? DEFAULT_SOLVER_MM_PER_PX,
+    );
     return maskOutline(placeSilhouette(grid, image, placement), board);
   }, [shownResult]);
 
@@ -223,12 +272,21 @@ export function App(): JSX.Element {
       showTarget,
       showSilhouette: showSilhouette && silhouetteMask !== null && placedOutline !== null,
     };
-  }, [pictureMask, silhouetteMask, placedOutline, outlineGrid, boardW, boardH, showTarget, showSilhouette]);
+  }, [
+    pictureMask,
+    silhouetteMask,
+    placedOutline,
+    outlineGrid,
+    boardW,
+    boardH,
+    showTarget,
+    showSilhouette,
+  ]);
 
   const { pieces, clusterSize, gapMm, seed, autoLamp, tileStyle } = settings;
   const options = useMemo((): SolveOptions | null => {
     if (!target) return null;
-    return {
+    const made: SolveOptions = {
       scene,
       target,
       ...(silhouetteBoard ? { silhouette: silhouetteBoard, tileStyle } : {}),
@@ -238,7 +296,21 @@ export function App(): JSX.Element {
       seed,
       autoLamp,
     };
-  }, [scene, target, silhouetteBoard, tileStyle, pieces, clusterSize, gapMm, seed, autoLamp]);
+    INPUTS_OF.set(made, [picture, silhouette]);
+    return made;
+  }, [
+    scene,
+    target,
+    silhouetteBoard,
+    tileStyle,
+    pieces,
+    clusterSize,
+    gapMm,
+    seed,
+    autoLamp,
+    picture,
+    silhouette,
+  ]);
 
   useEffect(() => {
     if (!options) return undefined;
@@ -303,23 +375,40 @@ export function App(): JSX.Element {
   };
 
   // A picture dropped anywhere on the page, or pasted, is the picture. The
-  // silhouette field takes its own drops and stops them reaching here.
+  // silhouette field takes its own drops and stops them reaching here; while a
+  // file is held over it, the page's message says it will be the silhouette.
+  // Entering and leaving are counted, not judged by `relatedTarget` (null in
+  // Safari between children), so the message does not flicker.
   useEffect(() => {
+    let depth = 0;
+    const targetOf = (e: DragEvent): 'picture' | 'silhouette' =>
+      e.target instanceof Element && e.target.closest('[data-drop="silhouette"]')
+        ? 'silhouette'
+        : 'picture';
+    const enter = (e: DragEvent): void => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      depth++;
+      setDragging(targetOf(e));
+    };
     const over = (e: DragEvent): void => {
       if (!dragHasFiles(e.dataTransfer)) return;
       e.preventDefault();
-      setDragging(true);
+      setDragging(targetOf(e));
     };
-    const leave = (e: DragEvent): void => {
-      if (e.relatedTarget === null) setDragging(false);
+    const leave = (): void => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragging(null);
+    };
+    const end = (): void => {
+      depth = 0;
+      setDragging(null);
     };
     const drop = (e: DragEvent): void => {
-      setDragging(false);
       if (!dragHasFiles(e.dataTransfer)) return;
       e.preventDefault();
       const file = pictureFrom(e.dataTransfer);
       if (file) loadPicture(file);
-      else setPictureError("That isn't a picture. Use a PNG, JPEG, GIF or WebP file.");
+      else setPictureError(NOT_A_PICTURE);
     };
     const paste = (e: ClipboardEvent): void => {
       if (isTyping(e.target)) return;
@@ -328,16 +417,21 @@ export function App(): JSX.Element {
       e.preventDefault();
       loadPicture(file);
     };
+    window.addEventListener('dragenter', enter);
     window.addEventListener('dragover', over);
     window.addEventListener('dragleave', leave);
     window.addEventListener('drop', drop);
-    window.addEventListener('dragend', leave);
+    // Capture: a field's own drop stops the event before it bubbles to the window.
+    window.addEventListener('drop', end, true);
+    window.addEventListener('dragend', end);
     document.addEventListener('paste', paste);
     return (): void => {
+      window.removeEventListener('dragenter', enter);
       window.removeEventListener('dragover', over);
       window.removeEventListener('dragleave', leave);
       window.removeEventListener('drop', drop);
-      window.removeEventListener('dragend', leave);
+      window.removeEventListener('drop', end, true);
+      window.removeEventListener('dragend', end);
       document.removeEventListener('paste', paste);
     };
   }, [loadPicture]);
@@ -346,9 +440,18 @@ export function App(): JSX.Element {
   // current inputs (same request object), with nothing newer in flight and no
   // failure since. Anything else would ship a stale kit.
   const current =
-    solver.result !== null && solver.result.options === options && !solver.busy && solver.error === null
+    solver.result !== null &&
+    solver.result.options === options &&
+    !solver.busy &&
+    solver.error === null
       ? solver.result.assembly
       : null;
+
+  const summary = useMemo(
+    () =>
+      lastAssembly ? summarise(lastAssembly, boardLongMm, solver.result?.elapsedMs ?? null) : null,
+    [lastAssembly, boardLongMm, solver.result?.elapsedMs],
+  );
 
   const downloadBlocked = ((): string | undefined => {
     if (!picture) return 'Choose a picture first.';
@@ -356,6 +459,7 @@ export function App(): JSX.Element {
     if (solver.error !== null && !solver.busy) return "The blocks couldn't be worked out.";
     if (!current) return 'Wait until the blocks are worked out.';
     if (current.pieces.length === 0) return 'There are no blocks to print.';
+    if (current === lastAssembly && summary?.blocked !== undefined) return summary.blocked;
     return undefined;
   })();
 
@@ -363,12 +467,16 @@ export function App(): JSX.Element {
     if (!current || !picture) return;
     setDownloading(true);
     setDownloadError(null);
+    setDownloaded(null);
     try {
       // Lazy: the exporters are heavy and only needed on this click.
       const kit: KitModule = await import('./export/index');
       const base = `${baseName(picture.name)}-shadow-kit`;
-      const archive = zip(kit.buildKit(current).map((f) => ({ name: `${base}/${f.name}`, data: f.content })));
+      const archive = zip(
+        kit.buildKit(current).map((f) => ({ name: `${base}/${f.name}`, data: f.content })),
+      );
       downloadBlob(new Blob([archive], { type: 'application/zip' }), `${base}.zip`);
+      setDownloaded({ file: `${base}.zip`, for: current });
     } catch (e) {
       setDownloadError(message(e));
     } finally {
@@ -376,36 +484,50 @@ export function App(): JSX.Element {
     }
   };
 
-  const summary = useMemo(
-    () => (lastAssembly ? summarise(lastAssembly, boardLongMm, solver.result?.elapsedMs ?? null) : null),
-    [lastAssembly, boardLongMm, solver.result?.elapsedMs],
-  );
-
   // --- the status heading --------------------------------------------------
-  const pending = options !== null && (solver.busy || solver.result?.options !== options) && solver.error === null;
+  const pending =
+    options !== null &&
+    (solver.busy || solver.result?.options !== options) &&
+    solver.error === null;
   const slow = useLate(pending, QUIET_SOLVE_MS);
   const seconds = useSeconds(pending);
   const failed = solver.error !== null && !solver.busy;
+  // The shown result is for another picture or silhouette: its heading would be about the old one.
+  const shownInputs = solver.result ? INPUTS_OF.get(solver.result.options) : undefined;
+  const newPicture = pending && (shownInputs?.[0] !== picture || shownInputs[1] !== silhouette);
   let tone: StatusTone;
   let title: string;
   let line: string | undefined;
   if (failed) {
     tone = 'error';
     title = "The blocks couldn't be worked out";
-    line = solver.error;
-  } else if (!summary || (slow && pending)) {
+    line = failureWords(solver.error);
+  } else if (!summary || newPicture || (slow && pending)) {
     tone = 'info';
-    title = summary ? 'Updating the blocks…' : 'Working out the blocks…';
-    line = summary
-      ? 'The view shows the last result until the new one is ready.'
-      : `The first one takes a few seconds${seconds > 0 ? ` · ${String(seconds)} s` : ''}`;
+    title = summary && !newPicture ? 'Updating the blocks…' : 'Working out the blocks…';
+    line =
+      summary && !newPicture
+        ? 'The view shows the last result until the new one is ready.'
+        : `It takes a few seconds${seconds > 0 ? ` · ${String(seconds)} s` : ''}`;
   } else {
     tone = summary.tone;
     title = summary.title;
     line = summary.line;
   }
 
-  const notes = summary && !failed ? summary.notes.filter((n) => !hiddenNotes.has(n.title + n.text)) : [];
+  const shownDownload = downloaded !== null && downloaded.for === current ? downloaded : null;
+
+  const runNote = (action: NoteAction): void => {
+    if (action.kind === 'board') patch({ boardLongMm: action.boardLongMm });
+    else setSilhouette(null);
+    // The note and its button go: the keyboard moves to the heading that will say what happened.
+    document.getElementById(STATUS_TITLE_ID)?.focus();
+  };
+
+  const notes =
+    summary && !failed && !newPicture
+      ? summary.notes.filter((n) => !hiddenNotes.has(n.title + n.text))
+      : [];
   const silhouetteChip: OutlineChip[] =
     silhouette !== null
       ? [
@@ -425,7 +547,7 @@ export function App(): JSX.Element {
       tone={tone}
       title={title}
       line={line}
-      announce={tone === 'info' ? '' : title}
+      announce={tone === 'info' ? '' : shownDownload !== null ? `${title}. Kit downloaded.` : title}
       action={
         failed && options ? (
           <Button
@@ -435,15 +557,29 @@ export function App(): JSX.Element {
               request(options);
             }}
           >
-            Try again
+            Retry
           </Button>
         ) : undefined
       }
       lampOn={lampOn}
       onLamp={setLampOn}
       notes={
-        notes.length > 0 || downloadError !== null || picture.guessedInvert ? (
+        notes.length > 0 ||
+        downloadError !== null ||
+        picture.guessedInvert ||
+        shownDownload !== null ? (
           <div className="notes">
+            {shownDownload !== null && (
+              <Notice
+                tone="info"
+                title="Kit downloaded."
+                onClose={(): void => {
+                  setDownloaded(null);
+                }}
+              >
+                {`${shownDownload.file} has the blocks to print, a template to place them by, the gnomon and a guide. Start with assembly.md.`}
+              </Notice>
+            )}
             {downloadError !== null && (
               <Notice
                 tone="error"
@@ -483,7 +619,7 @@ export function App(): JSX.Element {
                     ? {
                         label: n.action.label,
                         onClick: (): void => {
-                          patch({ boardLongMm: n.action?.boardLongMm ?? boardLongMm });
+                          if (n.action) runNote(n.action);
                         },
                       }
                     : undefined
@@ -510,12 +646,10 @@ export function App(): JSX.Element {
           resetCount={resetCount}
         />
       }
-      pill={!lastAssembly && pending ? 'Working out the blocks…' : null}
-      caption={
-        settings.autoLamp
-          ? 'Drag to turn, scroll to zoom.'
-          : 'Click the board to place the lamp. Drag to turn, scroll to zoom.'
-      }
+      pill={(!lastAssembly || newPicture) && pending ? 'Working out the blocks…' : null}
+      caption={`${settings.autoLamp ? '' : `${coarse ? 'Tap' : 'Click'} the board to place the lamp. `}${
+        coarse ? 'Drag to turn, pinch to zoom.' : 'Drag to turn, scroll to zoom.'
+      }`}
       outlines={[
         {
           label: 'Picture outline',
@@ -541,6 +675,7 @@ export function App(): JSX.Element {
         <Header
           pictureName={picture?.name ?? null}
           downloadBlocked={downloadBlocked}
+          showDownload={picture !== null}
           downloading={downloading}
           onDownload={(): void => {
             void download();
@@ -561,6 +696,8 @@ export function App(): JSX.Element {
             onClearSilhouette={(): void => {
               setSilhouette(null);
             }}
+            onPictureReject={setPictureError}
+            onSilhouetteReject={setSilhouetteError}
             onExample={loadExample}
             onShuffle={(): void => {
               patch({ seed: settings.seed + 1 });
@@ -576,17 +713,17 @@ export function App(): JSX.Element {
             theme={theme.choice}
             onTheme={theme.setChoice}
             onReset={(): void => {
-              forgetSettings();
-              setSettings(DEFAULT_SETTINGS);
+              setSettings(resetKeys(settings));
             }}
+            onRestore={setSettings}
             details={summary ? <Readout summary={summary} stale={pending} /> : null}
           />
         </aside>
         <main className="ws-stage">{stage}</main>
       </div>
-      {dragging && (
+      {dragging !== null && (
         <div className="dropzone" aria-hidden="true">
-          <span className="k-pill">Drop to use it as the picture</span>
+          <span className="k-pill">{`Drop to use it as the ${dragging}`}</span>
         </div>
       )}
     </div>

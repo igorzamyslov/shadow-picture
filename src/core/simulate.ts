@@ -20,6 +20,26 @@ import { type Piece, type PieceRole, type PolarProfile, type Scene, type Vec3 } 
 export interface ShadowOptions {
   /** Emitter samples; amendment 9 asks for at least 32 when scoring. */
   readonly samples?: number;
+  /**
+   * Only these output pixels (inclusive bounds) are computed; the rest of
+   * the field is left 0. Solids that cannot lie between any emitter point
+   * and the window are skipped, so a small window costs a small part of a
+   * full render. Pixels within `ADAPTIVE_MARGIN_MM` of the window's edge may
+   * differ from a full render (the penumbra band sees only the window).
+   */
+  readonly window?: PixelWindow;
+}
+
+export interface PixelWindow {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
+/** How far a window's edge pixels can differ from a full render, in output pixels. */
+export function windowGuardPx(outGrid: GridSpec): number {
+  return Math.ceil(ADAPTIVE_MARGIN_MM / (outGrid.board.width / outGrid.width)) + 1;
 }
 
 export const DEFAULT_SHADOW_SAMPLES = 32;
@@ -52,9 +72,22 @@ export function renderShadow(
   const step = grid.board.width / grid.width;
   const left = -grid.board.width / 2;
   const top = grid.board.height / 2;
-  // The solid pixels, once: centre and height.
-  let nSolid = 0;
-  for (let k = 0; k < ids.length; k++) if ((ids[k] ?? -1) >= 0 && (heights[k] ?? 0) > 0) nSolid++;
+  // The solid pixels, once: centre and height. With a window, only those
+  // that can stand between the emitter and it, found in the box they lie in.
+  const relevant = solidFilter(scene, outGrid, options.window);
+  const sx0 = relevant ? Math.max(0, Math.floor((relevant.box.minX - left) / step)) : 0;
+  const sx1 = relevant ? Math.min(W - 1, Math.ceil((relevant.box.maxX - left) / step)) : W - 1;
+  const sy0 = relevant ? Math.max(0, Math.floor((top - relevant.box.maxY) / step)) : 0;
+  const sy1 = relevant ? Math.min(grid.height - 1, Math.ceil((top - relevant.box.minY) / step)) : grid.height - 1;
+  const found: number[] = [];
+  for (let y = sy0; y <= sy1; y++) {
+    for (let x = sx0, k = y * W + sx0; x <= sx1; x++, k++) {
+      if ((ids[k] ?? -1) < 0 || (heights[k] ?? 0) <= 0) continue;
+      if (relevant && !relevant.test(left + (x + 0.5) * step, top - (y + 0.5) * step, heights[k] ?? 0, step)) continue;
+      found.push(k);
+    }
+  }
+  const nSolid = found.length;
   if (nSolid === 0) return out;
   const qx = new Float64Array(nSolid);
   const qy = new Float64Array(nSolid);
@@ -63,9 +96,9 @@ export function renderShadow(
   let maxX = -Infinity;
   let minY = Infinity;
   let maxY = -Infinity;
-  for (let k = 0, n = 0; k < ids.length; k++) {
+  for (let n = 0; n < nSolid; ) {
+    const k = found[n] ?? 0;
     const h = heights[k] ?? 0;
-    if ((ids[k] ?? -1) < 0 || h <= 0) continue;
     const x = left + ((k % W) + 0.5) * step;
     const y = top - (Math.floor(k / W) + 0.5) * step;
     qx[n] = x;
@@ -76,6 +109,21 @@ export function renderShadow(
     if (x > maxX) maxX = x;
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
+  }
+  if (relevant) {
+    // The ray table is sized from every solid's extent, as in a full
+    // render, so the window's pixels get exactly the same verdicts.
+    for (let y = 0; y < grid.height; y++) {
+      for (let x = 0, k = y * W; x < W; x++, k++) {
+        if ((ids[k] ?? -1) < 0 || (heights[k] ?? 0) <= 0) continue;
+        const wx = left + (x + 0.5) * step;
+        const wy = top - (y + 0.5) * step;
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wy < minY) minY = wy;
+        if (wy > maxY) maxY = wy;
+      }
+    }
   }
   minX -= step;
   maxX += step;
@@ -89,8 +137,8 @@ export function renderShadow(
   const TWO_PI = 2 * Math.PI;
   /** Float32 stand-in for an infinite reach (a top at or above the emitter). */
   const BIG = 3.0e38;
-  let cosT = new Float64Array(0);
-  let sinT = new Float64Array(0);
+  let cosT: Float64Array = new Float64Array(0);
+  let sinT: Float64Array = new Float64Array(0);
   const H = grid.height;
   const sxs = grid.width / grid.board.width;
   const sys = grid.height / grid.board.height;
@@ -147,10 +195,7 @@ export function renderShadow(
   const centreReach = new Float32Array(W * H);
   const qr = new Float64Array(nSolid);
   const qk = new Int32Array(nSolid);
-  for (let k = 0, n = 0; k < ids.length; k++) {
-    if ((ids[k] ?? -1) < 0 || (heights[k] ?? 0) <= 0) continue;
-    qk[n++] = k;
-  }
+  qk.set(found);
   {
     // Solid pixels nearest the lamp first, so on each ray a deposit that
     // the nearer solid already outreaches can be skipped (see below).
@@ -168,6 +213,12 @@ export function renderShadow(
   }
   let rayBest = new Float32Array(0);
   let rayBestJ = new Int32Array(0);
+  // Per ray, the table radii that received a deposit this sample, and the
+  // reach beyond the last of them: most rays of the table cross no solid, so
+  // the running maximum, the reads and the clearing all skip them.
+  let rayLo = new Int32Array(0);
+  let rayHi = new Int32Array(0);
+  let rayEnd = new Float32Array(0);
 
   // Adaptive sampling. Most of the board is lit, or dark, from the whole
   // emitter; only the penumbra band needs every sample. So a spread-out
@@ -179,15 +230,23 @@ export function renderShadow(
   const adaptive = samples.length >= 2 * ADAPTIVE_SUBSET;
   const subset = adaptive ? ADAPTIVE_SUBSET : samples.length;
   const nOut = outGrid.width * outGrid.height;
+  const wx0 = options.window?.x0 ?? 0;
+  const wy0 = options.window?.y0 ?? 0;
+  const wx1 = options.window?.x1 ?? outGrid.width - 1;
+  const wy1 = options.window?.y1 ?? outGrid.height - 1;
   const first = new Uint8Array(adaptive ? nOut : 0);
   let band: Int32Array | null = null;
   for (let si = 0; si < order.length; si++) {
     const s = samples[order[si] ?? 0];
     if (!s) continue;
     if (adaptive && si === subset) {
-      band = penumbraBand(first, outGrid.width, outGrid.height, subset, Math.ceil(ADAPTIVE_MARGIN_MM / opx));
+      band = penumbraBand(first, outGrid.width, wx0, wy0, wx1, wy1, subset, Math.ceil(ADAPTIVE_MARGIN_MM / opx));
       // Settled pixels take the subset's verdict, all or nothing.
-      for (let k = 0; k < nOut; k++) out.data[k] = (first[k] ?? 0) === subset ? 1 : 0;
+      for (let y = wy0; y <= wy1; y++) {
+        for (let k = y * outGrid.width + wx0, e = y * outGrid.width + wx1; k <= e; k++) {
+          out.data[k] = (first[k] ?? 0) === subset ? 1 : 0;
+        }
+      }
       for (const k of band) out.data[k] = (first[k] ?? 0) * weight;
     }
     let rSolid = 0;
@@ -204,22 +263,22 @@ export function renderShadow(
     // solid pixel's square is crossed by at least one.
     const nT = Math.max(720, Math.ceil((TWO_PI * rSolid) / step));
     const tScale = nT / TWO_PI;
+    // The table is left all zero by the previous sample (see the end of the loop).
     if (table.length < nT * nR) table = new Float32Array(nT * nR);
-    else table.fill(0, 0, nT * nR);
     const sz = s.z;
-    if (cosT.length < nT) {
-      cosT = new Float64Array(nT);
-      sinT = new Float64Array(nT);
+    ({ cos: cosT, sin: sinT } = rayAngles(nT));
+    if (rayBest.length < nT) {
       rayBest = new Float32Array(nT);
       rayBestJ = new Int32Array(nT);
+      rayLo = new Int32Array(nT);
+      rayHi = new Int32Array(nT);
+      rayEnd = new Float32Array(nT);
     } else {
       rayBest.fill(0, 0, nT);
       rayBestJ.fill(0, 0, nT);
     }
-    for (let t = 0; t < nT; t++) {
-      cosT[t] = Math.cos(t / tScale);
-      sinT[t] = Math.sin(t / tScale);
-    }
+    rayLo.fill(nR, 0, nT);
+    rayHi.fill(-1, 0, nT);
     for (let n = 0; n < nSolid; n++) {
       const dx = (qx[n] ?? 0) - s.x;
       const dy = (qy[n] ?? 0) - s.y;
@@ -258,7 +317,11 @@ export function renderShadow(
         // centre reach bounds what the ray reads in it.)
         if (reach <= (rayBest[tt] ?? 0) && (rayBestJ[tt] ?? 0) <= j) continue;
         const q = reachAt(s.x + rq * (cosT[tt] ?? 0), s.y + rq * (sinT[tt] ?? 0), rq, s);
-        if (q > (table[idx] ?? 0)) table[idx] = q;
+        if (q > (table[idx] ?? 0)) {
+          table[idx] = q;
+          if (j < (rayLo[tt] ?? nR)) rayLo[tt] = j;
+          if (j > (rayHi[tt] ?? -1)) rayHi[tt] = j;
+        }
         if (q > (rayBest[tt] ?? 0) && (rayBestJ[tt] ?? 0) <= j) {
           rayBest[tt] = q;
           rayBestJ[tt] = j;
@@ -268,16 +331,38 @@ export function renderShadow(
     // Running maximum along every ray.
     let globalReach = 0;
     for (let t = 0; t < nT; t++) {
+      const hi = rayHi[t] ?? -1;
+      if (hi < 0) {
+        rayEnd[t] = 0;
+        continue;
+      }
       const row = t * nR;
       let m = 0;
-      for (let i = 0; i < nR; i++) {
+      for (let i = rayLo[t] ?? 0; i <= hi; i++) {
         const v = table[row + i] ?? 0;
         if (v > m) m = v;
         table[row + i] = m;
       }
+      rayEnd[t] = m;
       if (m > globalReach) globalReach = m;
     }
-    if (globalReach <= 0) continue;
+    /** Reach of everything on ray `t` nearer than table radius `i`. */
+    const reachOn = (t: number, i: number): number => {
+      if (i > (rayHi[t] ?? -1)) return rayEnd[t] ?? 0;
+      if (i < (rayLo[t] ?? 0)) return 0;
+      return table[t * nR + i] ?? 0;
+    };
+    // Leave the table all zero for the next sample, whose layout may differ.
+    const clear = (): void => {
+      for (let t = 0; t < nT; t++) {
+        const hi = rayHi[t] ?? -1;
+        if (hi >= 0) table.fill(0, t * nR + (rayLo[t] ?? 0), t * nR + hi + 1);
+      }
+    };
+    if (globalReach <= 0) {
+      clear();
+      continue;
+    }
     const g2 = globalReach * globalReach;
     if (band) {
       for (const k of band) {
@@ -292,15 +377,17 @@ export function renderShadow(
         let th = Math.atan2(dy, dx);
         if (th < 0) th += TWO_PI;
         const t = Math.round(th * tScale) % nT;
-        if ((table[t * nR + Math.min(i, nR - 1)] ?? 0) >= r) out.data[k] = (out.data[k] ?? 0) + weight;
+        if (reachOn(t, i) >= r) out.data[k] = (out.data[k] ?? 0) + weight;
       }
+      clear();
       continue;
     }
     const limit = Math.min(globalReach, 1e9);
-    const py0 = Math.max(0, Math.floor((oTop - (s.y + limit)) / opx));
-    const py1 = Math.min(outGrid.height - 1, Math.ceil((oTop - (s.y - limit)) / opx));
-    const px0 = Math.max(0, Math.floor((s.x - limit - oLeft) / opx));
-    const px1 = Math.min(outGrid.width - 1, Math.ceil((s.x + limit - oLeft) / opx));
+    const win = options.window;
+    const py0 = Math.max(win?.y0 ?? 0, Math.floor((oTop - (s.y + limit)) / opx));
+    const py1 = Math.min(win?.y1 ?? outGrid.height - 1, Math.ceil((oTop - (s.y - limit)) / opx));
+    const px0 = Math.max(win?.x0 ?? 0, Math.floor((s.x - limit - oLeft) / opx));
+    const px1 = Math.min(win?.x1 ?? outGrid.width - 1, Math.ceil((s.x + limit - oLeft) / opx));
     for (let py = py0; py <= py1; py++) {
       const dy = oTop - py * opx - s.y;
       const dy2 = dy * dy;
@@ -315,14 +402,120 @@ export function renderShadow(
         let th = Math.atan2(dy, dx);
         if (th < 0) th += TWO_PI;
         const t = Math.round(th * tScale) % nT;
-        const reach = table[t * nR + Math.min(i, nR - 1)] ?? 0;
-        if (reach < r) continue;
+        if (reachOn(t, i) < r) continue;
         if (adaptive) first[rowOut + px] = (first[rowOut + px] ?? 0) + 1;
         else out.data[rowOut + px] = (out.data[rowOut + px] ?? 0) + weight;
       }
     }
+    clear();
   }
   return out;
+}
+
+/**
+ * For a window of output pixels, a test of which solid points (with their
+ * pixel pitch) can stand between an emitter point and the window; `null`
+ * when every solid can. A solid q shadows p from emitter point s only if it
+ * lies on the segment s→p; s is within `e` (half the emitter's width) of the
+ * axis c, so q is within `e` of the segment c→p, and its bearing from c is
+ * within asin(e/|q − c|) of p's. It must also be nearer c than p, give or
+ * take e.
+ */
+function solidFilter(
+  scene: Scene,
+  outGrid: GridSpec,
+  win: PixelWindow | undefined,
+): {
+  test: (x: number, y: number, h: number, pitch: number) => boolean;
+  box: { minX: number; minY: number; maxX: number; maxY: number };
+} | null {
+  if (!win) return null;
+  const opx = outGrid.board.width / outGrid.width;
+  const cx = scene.lamp.x;
+  const cy = scene.lamp.y;
+  const e = scene.lamp.emitterLateralMm / 2;
+  const x0 = -outGrid.board.width / 2 + win.x0 * opx;
+  const x1 = -outGrid.board.width / 2 + (win.x1 + 1) * opx;
+  const y1 = outGrid.board.height / 2 - win.y0 * opx;
+  const y0 = outGrid.board.height / 2 - (win.y1 + 1) * opx;
+  // The axis inside (or right by) the window: every bearing is in play.
+  if (cx >= x0 - e - opx && cx <= x1 + e + opx && cy >= y0 - e - opx && cy <= y1 + e + opx) return null;
+  const corners = [
+    [x0, y0],
+    [x0, y1],
+    [x1, y0],
+    [x1, y1],
+  ] as const;
+  // Bearings measured from the window centre's, so the span never wraps.
+  const mid = Math.atan2((y0 + y1) / 2 - cy, (x0 + x1) / 2 - cx);
+  const rel = (x: number, y: number): number => {
+    let d = Math.atan2(y - cy, x - cx) - mid;
+    if (d > Math.PI) d -= 2 * Math.PI;
+    if (d < -Math.PI) d += 2 * Math.PI;
+    return d;
+  };
+  let lo = Infinity;
+  let hi = -Infinity;
+  let rFar = 0;
+  for (const [x, y] of corners) {
+    const d = rel(x, y);
+    lo = Math.min(lo, d);
+    hi = Math.max(hi, d);
+    rFar = Math.max(rFar, Math.hypot(x - cx, y - cy));
+  }
+  // Everything relevant lies within e (plus a pixel) of the triangle-ish
+  // fan from the axis to the window, so within this box.
+  const pad = e + 2 * opx;
+  const box = {
+    minX: Math.min(cx, x0) - pad,
+    maxX: Math.max(cx, x1) + pad,
+    minY: Math.min(cy, y0) - pad,
+    maxY: Math.max(cy, y1) + pad,
+  };
+  // Nearest point of the window to the axis.
+  const rNear = Math.hypot(Math.max(x0 - cx, 0, cx - x1), Math.max(y0 - cy, 0, cy - y1));
+  const zTop = scene.lamp.heightMm + scene.lamp.emitterAxialMm / 2;
+  return {
+    box,
+    test: (x, y, h, pitch) => {
+      const r = Math.hypot(x - cx, y - cy);
+      if (r > rFar + e + pitch) return false;
+      // Too low to throw its shadow as far as the window: from an emitter
+      // point s, q shadows only out to |q − s|·m, so out to (r + e)·m + e
+      // from the axis.
+      if (h < zTop) {
+        const m = zTop / (zTop - h);
+        if ((r + e + pitch) * m + e < rNear) return false;
+      }
+      const reach = e + pitch;
+      const m = r <= reach ? Math.PI : Math.asin(reach / r) + 1e-3;
+      const d = rel(x, y);
+      return d >= lo - m && d <= hi + m;
+    },
+  };
+}
+
+/**
+ * Unit vectors of `n` rays evenly round the circle, cached by `n`: the
+ * repair pass renders many small windows, and setting up the angles of a
+ * table thousands of rays wide was a fair share of each.
+ */
+const angleCache = new Map<number, { cos: Float64Array; sin: Float64Array }>();
+function rayAngles(n: number): { cos: Float64Array; sin: Float64Array } {
+  let hit = angleCache.get(n);
+  if (!hit) {
+    const cos = new Float64Array(n);
+    const sin = new Float64Array(n);
+    const scale = n / (2 * Math.PI);
+    for (let t = 0; t < n; t++) {
+      cos[t] = Math.cos(t / scale);
+      sin[t] = Math.sin(t / scale);
+    }
+    hit = { cos, sin };
+    if (angleCache.size >= 256) angleCache.clear();
+    angleCache.set(n, hit);
+  }
+  return hit;
 }
 
 /** Samples evaluated everywhere before the rest visit only the penumbra band. */
@@ -367,46 +560,61 @@ function spreadOrder(samples: readonly Vec3[], scene: Scene): number[] {
   return order;
 }
 
-/** Pixels where 0 < count < k, grown by `margin` pixels (square). */
-function penumbraBand(count: Uint8Array, w: number, h: number, k: number, margin: number): Int32Array {
-  const mixed = new Uint8Array(w * h);
-  for (let i = 0; i < count.length; i++) {
-    const c = count[i] ?? 0;
-    if (c > 0 && c < k) mixed[i] = 1;
+/**
+ * Pixels of the window `[x0, x1] × [y0, y1]` of a `w`-wide raster where
+ * 0 < count < k, grown by `margin` pixels (square) within the window.
+ */
+function penumbraBand(
+  count: Uint8Array,
+  w: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  k: number,
+  margin: number,
+): Int32Array {
+  const ww = x1 - x0 + 1;
+  const wh = y1 - y0 + 1;
+  const mixed = new Uint8Array(ww * wh);
+  for (let y = 0; y < wh; y++) {
+    for (let x = 0; x < ww; x++) {
+      const c = count[(y + y0) * w + x + x0] ?? 0;
+      if (c > 0 && c < k) mixed[y * ww + x] = 1;
+    }
   }
-  // Separable max filter: rows, then columns.
-  const rowGrown = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) {
-    let last = -1e9;
-    for (let x = 0; x < w; x++) if (mixed[y * w + x] === 1) last = x;
-    // Two sweeps: distance to the nearest mixed pixel left and right.
+  // Separable max filter: rows, then columns; each a sweep either way
+  // tracking the distance to the nearest mixed pixel.
+  const rowGrown = new Uint8Array(ww * wh);
+  for (let y = 0; y < wh; y++) {
     let prev = -1e9;
-    for (let x = 0; x < w; x++) {
-      if (mixed[y * w + x] === 1) prev = x;
-      if (x - prev <= margin) rowGrown[y * w + x] = 1;
+    for (let x = 0; x < ww; x++) {
+      if (mixed[y * ww + x] === 1) prev = x;
+      if (x - prev <= margin) rowGrown[y * ww + x] = 1;
     }
     let next = 1e9;
-    for (let x = w - 1; x >= 0; x--) {
-      if (mixed[y * w + x] === 1) next = x;
-      if (next - x <= margin) rowGrown[y * w + x] = 1;
+    for (let x = ww - 1; x >= 0; x--) {
+      if (mixed[y * ww + x] === 1) next = x;
+      if (next - x <= margin) rowGrown[y * ww + x] = 1;
     }
-    if (last < 0) continue;
+  }
+  const grown = new Uint8Array(ww * wh);
+  for (let x = 0; x < ww; x++) {
+    let prev = -1e9;
+    for (let y = 0; y < wh; y++) {
+      if (rowGrown[y * ww + x] === 1) prev = y;
+      if (y - prev <= margin) grown[y * ww + x] = 1;
+    }
+    let next = 1e9;
+    for (let y = wh - 1; y >= 0; y--) {
+      if (rowGrown[y * ww + x] === 1) next = y;
+      if (next - y <= margin) grown[y * ww + x] = 1;
+    }
   }
   const out: number[] = [];
-  const grown = new Uint8Array(w * h);
-  for (let x = 0; x < w; x++) {
-    let prev = -1e9;
-    for (let y = 0; y < h; y++) {
-      if (rowGrown[y * w + x] === 1) prev = y;
-      if (y - prev <= margin) grown[y * w + x] = 1;
-    }
-    let next = 1e9;
-    for (let y = h - 1; y >= 0; y--) {
-      if (rowGrown[y * w + x] === 1) next = y;
-      if (next - y <= margin) grown[y * w + x] = 1;
-    }
+  for (let y = 0; y < wh; y++) {
+    for (let x = 0; x < ww; x++) if (grown[y * ww + x] === 1) out.push((y + y0) * w + x + x0);
   }
-  for (let i = 0; i < grown.length; i++) if (grown[i] === 1) out.push(i);
   return Int32Array.from(out);
 }
 

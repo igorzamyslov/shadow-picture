@@ -1,13 +1,16 @@
 /**
  * Inputs that commit on release, in the kit's field anatomy (label above, a box with the value and
- * its unit).
+ * its unit, the field's error under it).
  *
- * Every committed value starts a solve, so a slider must not commit on each
- * pixel of a drag. Each field keeps a draft while the user is mid-gesture and
- * shows the committed prop otherwise — no effect syncing props into state.
+ * Every committed value starts a solve, so a slider must not commit on each pixel of a drag, and a
+ * number box commits on Enter or on leaving it. A number the rules refuse is never committed and
+ * never silently changed: what was typed stays, the box turns red and says the allowed range. Each
+ * field keeps a draft tied to the value it was typed over, so a new value from outside replaces it
+ * without an effect syncing props into state.
  */
 
-import { type JSX, useId, useState } from 'react';
+import { type JSX, type ReactNode, useId, useState } from 'react';
+import { checkNumber, formatNumber } from './fieldRules';
 
 export interface SliderProps {
   readonly label: string;
@@ -19,23 +22,43 @@ export interface SliderProps {
   readonly ends?: readonly [string, string];
   /** The value in words, shown at the right of the label and read by a screen reader. */
   readonly format?: (value: number) => string;
+  /** The value in words for a screen reader only, when nothing is shown beside the label. */
+  readonly valueText?: (value: number) => string;
+  /** Present: the slider is blocked, stays in its place and says why under it. */
+  readonly blockedReason?: string | undefined;
+  /** The value differs from its default: the label has the changed dot. */
+  readonly changed?: boolean;
   readonly onCommit: (value: number) => void;
 }
 
-export function Slider({ label, value, min, max, step, ends, format, onCommit }: SliderProps): JSX.Element {
+export function Slider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  ends,
+  format,
+  valueText,
+  blockedReason,
+  changed = false,
+  onCommit,
+}: SliderProps): JSX.Element {
   const [draft, setDraft] = useState<number | null>(null);
   const id = useId();
-  const shown = draft ?? value;
+  const blocked = blockedReason !== undefined;
+  const shown = blocked ? value : (draft ?? value);
   const commit = (): void => {
-    if (draft !== null && draft !== value) onCommit(draft);
+    if (!blocked && draft !== null && draft !== value) onCommit(draft);
     setDraft(null);
   };
   const words = format?.(shown);
   return (
-    <div className="k-field">
+    <div className="k-field" data-blocked={blocked ? 'true' : undefined}>
       <span className="k-slider__head">
         <label className="k-slider__label" htmlFor={id}>
           {label}
+          {changed && <ChangedDot />}
         </label>
         {words !== undefined && (
           <span className="k-slider__value" aria-hidden="true">
@@ -50,9 +73,11 @@ export function Slider({ label, value, min, max, step, ends, format, onCommit }:
         max={max}
         step={step}
         value={shown}
-        aria-valuetext={words ?? (ends ? `${String(shown)} (${ends[0]} to ${ends[1]})` : undefined)}
+        aria-valuetext={words ?? valueText?.(shown)}
+        aria-disabled={blocked ? 'true' : undefined}
+        aria-describedby={blocked ? `${id}-why` : undefined}
         onChange={(e): void => {
-          setDraft(Number(e.target.value));
+          if (!blocked) setDraft(Number(e.target.value));
         }}
         onPointerUp={commit}
         onKeyUp={commit}
@@ -64,6 +89,11 @@ export function Slider({ label, value, min, max, step, ends, format, onCommit }:
           <span>{ends[1]}</span>
         </span>
       )}
+      {blocked && (
+        <p className="opt-hint" id={`${id}-why`}>
+          {blockedReason}
+        </p>
+      )}
     </div>
   );
 }
@@ -73,53 +103,133 @@ export interface NumberFieldProps {
   readonly value: number;
   readonly min?: number;
   readonly max?: number;
-  readonly step?: number;
   readonly unit?: string;
+  /** The default: while the value differs, the field has a dot and "Back to <default>". */
+  readonly fallback?: number;
   readonly onCommit: (value: number) => void;
 }
 
-/** A number box that commits on Enter or blur, and ignores junk. */
-export function NumberField({ label, value, min, max, step, unit, onCommit }: NumberFieldProps): JSX.Element {
-  const [draft, setDraft] = useState<string | null>(null);
+interface Draft {
+  readonly text: string;
+  /** The value the text was typed over; a different value from outside replaces the draft. */
+  readonly base: number;
+  readonly error: string | null;
+}
+
+/** A number box that commits on Enter or blur, only a value its rules allow. */
+export function NumberField({
+  label,
+  value,
+  min,
+  max,
+  unit,
+  fallback,
+  onCommit,
+}: NumberFieldProps): JSX.Element {
+  const [stored, setDraft] = useState<Draft | null>(null);
   const id = useId();
+  const draft = stored !== null && stored.base === value ? stored : null;
+  const error = draft?.error ?? null;
   const commit = (): void => {
-    if (draft !== null) {
-      const v = Number(draft);
-      if (draft.trim() !== '' && Number.isFinite(v)) {
-        const lo = min ?? Number.NEGATIVE_INFINITY;
-        const hi = max ?? Number.POSITIVE_INFINITY;
-        const clamped = Math.min(hi, Math.max(lo, v));
-        if (clamped !== value) onCommit(clamped);
-      }
+    if (draft === null) return;
+    const result = checkNumber(draft.text, min, max, unit);
+    if (!result.ok) {
+      setDraft({ ...draft, error: result.message });
+      return;
     }
     setDraft(null);
+    if (result.value !== value) onCommit(result.value);
   };
+  const changed = fallback !== undefined && value !== fallback;
   return (
     <div className="k-field">
       <label className="k-field__label" htmlFor={id}>
         {label}
+        {unit !== undefined && <span className="visually-hidden">{` (${unit})`}</span>}
+        {changed && <ChangedDot />}
       </label>
-      <span className="k-field__box field-box">
+      <span className="k-field__box field-box" data-invalid={error !== null ? '' : undefined}>
         <input
           id={id}
           className="k-field__input"
-          type="number"
+          type="text"
           inputMode="decimal"
-          value={draft ?? String(Math.round(value * 100) / 100)}
-          {...(min !== undefined ? { min } : {})}
-          {...(max !== undefined ? { max } : {})}
-          step={step ?? 1}
+          enterKeyHint="done"
+          autoComplete="off"
+          value={draft?.text ?? formatNumber(value)}
+          aria-invalid={error !== null ? true : undefined}
+          aria-describedby={error !== null ? `${id}-error` : undefined}
           onChange={(e): void => {
-            setDraft(e.target.value);
+            const text = e.target.value;
+            // An error stays until the text is mended, then goes at once.
+            const still = error !== null ? checkNumber(text, min, max, unit) : null;
+            setDraft({
+              text,
+              base: value,
+              error: still !== null && !still.ok ? still.message : null,
+            });
           }}
           onBlur={commit}
           onKeyDown={(e): void => {
             if (e.key === 'Enter') commit();
           }}
         />
-        {unit && <span className="k-field__unit">{unit}</span>}
+        {unit !== undefined && (
+          <span className="k-field__unit" aria-hidden="true">
+            {unit}
+          </span>
+        )}
       </span>
+      {error !== null && (
+        <p className="k-field__error" id={`${id}-error`} role="alert">
+          {error}
+        </p>
+      )}
+      {fallback !== undefined && changed && error === null && (
+        <BackTo
+          words={`${formatNumber(fallback)}${unit ? ` ${unit}` : ''}`}
+          name={label}
+          onBack={(): void => {
+            setDraft(null);
+            onCommit(fallback);
+            // The button goes with the difference: keep the keyboard in the field.
+            document.getElementById(id)?.focus();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** The changed-from-default mark (the reference's Settings dot), with its words for a screen reader. */
+export function ChangedDot(): JSX.Element {
+  return (
+    <>
+      <span className="k-dot" aria-hidden="true" />
+      <span className="visually-hidden"> (changed)</span>
+    </>
+  );
+}
+
+/** "Back to <default>": the way back for one changed setting. */
+export function BackTo({
+  words,
+  name,
+  onBack,
+}: {
+  readonly words: string;
+  readonly name: string;
+  readonly onBack: () => void;
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      className="link k-back"
+      aria-label={`Back to ${words} for ${name}`}
+      onClick={onBack}
+    >
+      {`Back to ${words}`}
+    </button>
   );
 }
 
@@ -131,7 +241,7 @@ export function CheckRow({
   onChange,
 }: {
   readonly label: string;
-  readonly hint?: string;
+  readonly hint?: ReactNode;
   readonly checked: boolean;
   readonly onChange: (checked: boolean) => void;
 }): JSX.Element {

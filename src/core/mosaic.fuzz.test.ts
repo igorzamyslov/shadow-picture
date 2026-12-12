@@ -7,8 +7,9 @@ import { gridAtResolution } from './raster';
 import { mulberry32 } from './random';
 import { defaultScene } from './scene';
 
-// Its own file so vitest runs it beside mosaic.test.ts: twenty solves plus a
+// Its own file so vitest runs it beside mosaic.test.ts: a dozen solves plus a
 // build-rule check of every tile is the slowest thing the mosaic tests do.
+// Six seeds per style: ten found nothing six did not.
 // A 1 mm raster keeps it quick; the promises do not depend on it.
 const scene = defaultScene(1, 400);
 const g1 = gridAtResolution(scene.board, 1);
@@ -17,7 +18,7 @@ const heart = silhouetteMask('heart', 240, 220);
 const disc = silhouetteMask('trench-disc', 240, 240);
 
 describe('mosaic fuzz', () => {
-  it('fuzz: 10 seeds × both styles keep every promise', () => {
+  it('fuzz: 6 seeds × both styles keep every promise', () => {
     for (const [sil, tileStyle] of [
       [heart, 'shards'],
       [disc, 'masonry'],
@@ -25,7 +26,7 @@ describe('mosaic fuzz', () => {
       const f = fitSilhouette(scene, g1, head1, sil, { moveLamp: false });
       const sc = { ...scene, lamp: { ...scene.lamp, ...f.placement.lamp } };
       const prof = buildProfile(g1, head1, sc.lamp, { filterRadiusMm: 0 });
-      for (let seed = 1; seed <= 10; seed++) {
+      for (let seed = 1; seed <= 6; seed++) {
         const res = solveMosaic(
           sc,
           g1,

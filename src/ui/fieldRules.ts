@@ -1,0 +1,89 @@
+/**
+ * The rules and words of the rail's fields, kept apart from the components so they can be tested
+ * alone: what a typed number means, the sliders' values in words, and why the lamp measure cannot
+ * be used yet.
+ */
+
+import { GNOMON_RADIUS_MM, lampHeightFromGnomon } from './settings';
+
+/**
+ * Cluster-size range offered: below ~0.45 rim blocks crowd the lamp glass and above ~0.7 they grow
+ * tall and thin with soft, wide shadow edges.
+ */
+export const CLUSTER_MIN = 0.45;
+export const CLUSTER_MAX = 0.7;
+/** The lamp heights the solver takes. */
+export const LAMP_MIN_MM = 12;
+export const LAMP_MAX_MM = 200;
+
+/** A number as a field shows it: at most two decimals, no trailing zeros. */
+export function formatNumber(v: number): string {
+  return String(Math.round(v * 100) / 100);
+}
+
+export type NumberCheck =
+  | { readonly ok: true; readonly value: number }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * What a typed number means under the field's rules. A comma is a decimal point. The message names
+ * the allowed range in the field's unit.
+ */
+export function checkNumber(text: string, min?: number, max?: number, unit?: string): NumberCheck {
+  const trimmed = text.trim().replace(',', '.');
+  const u = unit ? ` ${unit}` : '';
+  if (trimmed === '') return { ok: false, message: 'Enter a number.' };
+  const v = Number(trimmed);
+  if (!Number.isFinite(v))
+    return { ok: false, message: 'Not a number. Use digits, with one decimal point.' };
+  const tooSmall = min !== undefined && v < min;
+  const tooBig = max !== undefined && v > max;
+  if (tooSmall || tooBig) {
+    if (min !== undefined && max !== undefined) {
+      return {
+        ok: false,
+        message: `Must be between ${formatNumber(min)} and ${formatNumber(max)}${u}.`,
+      };
+    }
+    if (min !== undefined)
+      return { ok: false, message: `Must be at least ${formatNumber(min)}${u}.` };
+    if (max !== undefined)
+      return { ok: false, message: `Must be at most ${formatNumber(max)}${u}.` };
+  }
+  return { ok: true, value: v };
+}
+
+/** The blocks slider's value in words, for a screen reader. */
+export function piecesWords(v: number): string {
+  if (v <= 0.05) return 'Fewest blocks';
+  if (v < 0.35) return 'Few blocks';
+  if (v <= 0.65) return 'A middling number of blocks';
+  if (v < 0.95) return 'Many blocks';
+  return 'Most blocks';
+}
+
+/** The cluster slider's value in words, for a screen reader. */
+export function clusterWords(v: number): string {
+  const share = (v - CLUSTER_MIN) / (CLUSTER_MAX - CLUSTER_MIN);
+  if (share < 0.2) return 'Compact, close round the lamp';
+  if (share < 0.45) return 'Fairly compact';
+  if (share <= 0.55) return 'Middling';
+  if (share < 0.8) return 'Fairly spread';
+  return 'Spread, far from the lamp';
+}
+
+/** Why the gnomon's figure cannot be used yet, or null when it can. */
+export function gnomonProblem(tip: string): string | null {
+  if (tip.trim() === '')
+    return `Enter where the tip of the shadow is, over ${String(GNOMON_RADIUS_MM)} mm from the lamp.`;
+  const typed = checkNumber(tip);
+  if (!typed.ok) return typed.message;
+  const height = lampHeightFromGnomon(typed.value);
+  if (height === null) {
+    return `The tip is always more than ${String(GNOMON_RADIUS_MM)} mm from the lamp. Measure from the middle of the lamp.`;
+  }
+  if (height > LAMP_MAX_MM) {
+    return `That puts the light ${height.toFixed(0)} mm up, and the most is ${String(LAMP_MAX_MM)} mm. Check that the post stands ${String(GNOMON_RADIUS_MM)} mm from the lamp, and measure again.`;
+  }
+  return null;
+}

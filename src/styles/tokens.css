@@ -66,10 +66,27 @@
   --warn-icon: #9a4a0b;
   --changed: #3f6fd1;
   --changed-ink: #22457e;
+  --changed-bg: #e6eefc;
 
   /* The 3D view's outline colours: the picture's and the silhouette's (also their chips' swatches). */
   --outline-picture: #ff5544; /* the 3D view draws the lines in these (viewerEngine.ts) */
   --outline-silhouette: #55c8ff;
+
+  /*
+   * The 3D scene (viewerEngine.ts reads these at start and on a change of scheme). The room with the
+   * lamp off is --page; the rest are the physical things in it, so they are the same in both schemes:
+   * a pale board and frame, wood-gold blocks, a dark room and the bulb's warm light when it is lit.
+   */
+  --scene-board: #efece7;
+  --scene-board-lit: #2a1e14;
+  --scene-frame: #e4e1dc;
+  --scene-frame-lit: #c9c3ba;
+  --scene-block: #d6bd86;
+  --scene-socket: #3a3a3c;
+  --scene-room-lit: #0b0908;
+  --scene-warm: #ffd29a;
+  --scene-bounce: #8a6440;
+  --scene-sky-ground: #8c8781;
 
   /* Paper: thumbnails of the black-and-white picture are drawn on white whatever the theme. */
   --paper-white: #ffffff;
@@ -125,6 +142,11 @@
   --stage-pad: 22px 36px 28px;
   --stage-pad-focus: 28px 40px;
   --row-min: 52px;
+  --thumb-h: 120px; /* the picture field's two thumbnails */
+  --frame-min-h: 240px; /* the 3D frame never shrinks below a readable board */
+  --frame-phone-max: 520px; /* a phone's 3D frame, at most */
+  --drop-min-h: 220px; /* the first visit's drop area */
+  --stage-col-max: 1100px; /* the working column: the reference's 900 plus room for a landscape board */
   --status-icon: 40px;
   --status-icon-phone: 32px;
 
@@ -190,6 +212,7 @@
   --warn-icon: #e0a04e;
   --changed: #8faef0;
   --changed-ink: #b9ccf1;
+  --changed-bg: #1f2c47;
 
 
   --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.55);

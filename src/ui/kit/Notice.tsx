@@ -21,7 +21,14 @@ export interface NoticeProps {
   readonly onClose?: (() => void) | undefined;
 }
 
-export function Notice({ tone, title, children, primary, secondary, onClose }: NoticeProps): JSX.Element {
+export function Notice({
+  tone,
+  title,
+  children,
+  primary,
+  secondary,
+  onClose,
+}: NoticeProps): JSX.Element {
   return (
     <div className="k-notice" data-tone={tone} data-closable={onClose ? 'true' : undefined}>
       <p className="k-notice__text">

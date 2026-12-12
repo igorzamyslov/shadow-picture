@@ -142,7 +142,52 @@ export function buildProfile(
   for (let i = 0; i < bins; i++) {
     runs.push(mergeRuns(marchRay(grid, filtered, axis.x, axis.y, binAngle(bins, i), step), gap));
   }
+  lowerLaterRuns(grid, filtered, axis, runs, step, gap);
   return { bins, center: axis, runs };
+}
+
+/**
+ * A later run's inner edge `a` is taken where the bin's own edge rays meet
+ * it, if that is nearer the axis than the bin centre's.
+ *
+ * Sampled on the centre ray alone, an inner edge lying near a ray (the
+ * bird's wing, beside the body) becomes a staircase, each bin's sector
+ * starting up to a few millimetres past the picture on one side of it. The
+ * pieces that must hug that edge — light enters a later run at a and runs
+ * along any strip left in front of them — are convex and can only touch the
+ * staircase's corners, so a strip a tooth deep stayed lit all along the
+ * edge. With a at the nearer side, the sector covers the picture there and
+ * the picture itself (pieces stand only on it) is the limit. Only inner
+ * edges of later runs move: the outline every cone casts to, b, does not.
+ */
+function lowerLaterRuns(grid: GridSpec, target: Mask, axis: Vec2, runs: Run[][], step: number, gap: number): void {
+  const bins = runs.length;
+  const edges = new Map<number, Run[]>();
+  const edge = (i: number): Run[] => {
+    const k = ((i % bins) + bins) % bins;
+    let e = edges.get(k);
+    if (!e) {
+      e = mergeRuns(marchRay(grid, target, axis.x, axis.y, (k * 2 * Math.PI) / bins, step), gap);
+      edges.set(k, e);
+    }
+    return e;
+  };
+  for (let i = 0; i < bins; i++) {
+    const own = runs[i] ?? [];
+    for (let k = 1; k < own.length; k++) {
+      const run = own[k];
+      const prev = own[k - 1];
+      if (!run || !prev) continue;
+      let a = run.a;
+      for (const side of [edge(i), edge(i + 1)]) {
+        // The same run seen from the edge ray: overlapping it, and a run of
+        // its own there (not merged into the one before).
+        const s = side.find((q) => q.a < run.b && q.b > run.a && q.a > prev.b);
+        if (s && s.a < a) a = s.a;
+      }
+      if (a < run.a) own[k] = { a, b: run.b };
+    }
+  }
 }
 
 export interface RunHit {

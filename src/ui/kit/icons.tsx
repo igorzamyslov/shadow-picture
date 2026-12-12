@@ -101,7 +101,13 @@ const DRAWINGS = {
 
 export type IconName = keyof typeof DRAWINGS;
 
-export function Icon({ name, size = 18 }: { readonly name: IconName; readonly size?: number }): JSX.Element {
+export function Icon({
+  name,
+  size = 18,
+}: {
+  readonly name: IconName;
+  readonly size?: number;
+}): JSX.Element {
   const drawing: Drawing = DRAWINGS[name];
   return (
     <svg

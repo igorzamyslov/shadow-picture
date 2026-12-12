@@ -10,9 +10,6 @@ import { loadTheme, saveTheme, type ThemeChoice } from './persist';
 
 export type Scheme = 'light' | 'dark';
 
-/** `--page` per scheme, for the browser chrome (`<meta name="theme-color">`). */
-const THEME_COLOR: Record<Scheme, string> = { light: '#f4f3ef', dark: '#1b1a17' };
-
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 function systemScheme(): Scheme {
@@ -21,7 +18,10 @@ function systemScheme(): Scheme {
 
 function paint(scheme: Scheme): void {
   document.documentElement.dataset['theme'] = scheme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[scheme]);
+  // The browser chrome takes the page's colour, read from the token once the scheme is painted.
+  const page = readToken('--page');
+  if (page !== '')
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', page);
 }
 
 /** The person's choice, kept in this browser, and the scheme it shows now. */

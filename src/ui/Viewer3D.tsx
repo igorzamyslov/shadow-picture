@@ -9,7 +9,13 @@ import { type JSX, useEffect, useRef, useState } from 'react';
 import { type RasterImage } from '../core/raster';
 import { type Assembly, type Scene, type Vec2 } from '../core/types';
 import { prefersReducedMotion, readToken, type Scheme } from './theme';
-import { type ViewerEngine, type ViewerOutlines, createViewer } from './viewerEngine';
+import {
+  SCENE_TOKENS,
+  type SceneColors,
+  type ViewerEngine,
+  type ViewerOutlines,
+  createViewer,
+} from './viewerEngine';
 
 export interface Viewer3DProps {
   /** The board to show before (or without) a solve. */
@@ -90,8 +96,13 @@ export function Viewer3D({
     engineRef.current?.setBoardClick(onBoardClick);
   }, [onBoardClick]);
 
+  // The scene's colours are tokens: read again whenever the scheme changes (theme.ts paints the new
+  // scheme in a layout effect, before this runs).
   useEffect(() => {
-    engineRef.current?.setRoomColor(readToken('--page'));
+    const colors = Object.fromEntries(
+      Object.entries(SCENE_TOKENS).map(([key, token]) => [key, readToken(token)]),
+    ) as unknown as SceneColors;
+    engineRef.current?.setColors(colors);
   }, [scheme]);
 
   useEffect(() => {
@@ -100,7 +111,9 @@ export function Viewer3D({
 
   return (
     <div ref={containerRef} className="viewer">
-      {failed && <p className="viewer__fallback">This browser can't draw the 3D view (it needs WebGL).</p>}
+      {failed && (
+        <p className="viewer__fallback">This browser can't draw the 3D view (it needs WebGL).</p>
+      )}
     </div>
   );
 }

@@ -254,18 +254,62 @@ export function ringToMask(spec: GridSpec, ring: Ring): Mask {
   return mask;
 }
 
+/** Bounding box of the pixels equal to `value`, grown by `pad` and clipped; null if none. */
+function valueBox(
+  mask: Mask,
+  value: number,
+  pad: number,
+): { x0: number; y0: number; x1: number; y1: number } | null {
+  const { width, height, data } = mask;
+  let x0 = width;
+  let y0 = height;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    let first = -1;
+    for (let x = 0; x < width; x++) {
+      if (data[row + x] === value) {
+        first = x;
+        break;
+      }
+    }
+    if (first < 0) continue;
+    let last = first;
+    for (let x = width - 1; x > first; x--) {
+      if (data[row + x] === value) {
+        last = x;
+        break;
+      }
+    }
+    if (first < x0) x0 = first;
+    if (last > x1) x1 = last;
+    if (y < y0) y0 = y;
+    y1 = y;
+  }
+  if (x1 < 0) return null;
+  return {
+    x0: Math.max(0, x0 - pad),
+    y0: Math.max(0, y0 - pad),
+    x1: Math.min(width - 1, x1 + pad),
+    y1: Math.min(height - 1, y1 + pad),
+  };
+}
+
 /**
- * Exact Euclidean distance transform, in pixels, from every pixel to the
- * nearest `0` pixel. Inside pixels get positive distances, outside get `0`.
- *
- * Felzenszwalb & Huttenlocher's two-pass lower-envelope algorithm: O(n) per
- * row and per column, exact rather than the usual chamfer approximation.
+ * Squared distance, in pixels², from every pixel of the window
+ * `[x0, x1] × [y0, y1]` of `mask` to the nearest pixel of the window whose
+ * value differs from `inside` (`inside` pixels are the ones measured).
  */
-export function distanceTransform(mask: Mask): Field {
-  const { width, height } = mask;
+function windowDistanceSq(mask: Mask, inside: number, x0: number, y0: number, x1: number, y1: number): Float64Array {
+  const width = x1 - x0 + 1;
+  const height = y1 - y0 + 1;
   const INF = 1e20;
   const sq = new Float64Array(width * height);
-  for (let i = 0; i < sq.length; i++) sq[i] = mask.data[i] === 1 ? INF : 0;
+  for (let y = 0; y < height; y++) {
+    const src = (y + y0) * mask.width + x0;
+    for (let x = 0; x < width; x++) sq[y * width + x] = mask.data[src + x] === inside ? INF : 0;
+  }
 
   const maxDim = Math.max(width, height);
   const f = new Float64Array(maxDim);
@@ -306,43 +350,80 @@ export function distanceTransform(mask: Mask): Field {
   };
 
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) f[x] = sq[y * width + x] ?? 0;
+    const row = y * width;
+    // A row with nothing to measure from is all INF or all 0 already; the
+    // column pass below does the work for it.
+    let zeros = 0;
+    for (let x = 0; x < width; x++) if (sq[row + x] === 0) zeros++;
+    if (zeros === 0 || zeros === width) continue;
+    for (let x = 0; x < width; x++) f[x] = sq[row + x] ?? 0;
     transform1d(width);
-    for (let x = 0; x < width; x++) sq[y * width + x] = d[x] ?? 0;
+    for (let x = 0; x < width; x++) sq[row + x] = d[x] ?? 0;
   }
   for (let x = 0; x < width; x++) {
     for (let y = 0; y < height; y++) f[y] = sq[y * width + x] ?? 0;
     transform1d(height);
     for (let y = 0; y < height; y++) sq[y * width + x] = d[y] ?? 0;
   }
+  return sq;
+}
 
+/**
+ * Exact Euclidean distance transform, in pixels, from every pixel to the
+ * nearest `0` pixel. Inside pixels get positive distances, outside get `0`.
+ *
+ * Felzenszwalb & Huttenlocher's two-pass lower-envelope algorithm: O(n) per
+ * row and per column, exact rather than the usual chamfer approximation.
+ * Only the inside pixels' bounding box, grown by one, is transformed: the
+ * ring round it is all `0` (or the raster's edge), so no nearer `0` lies
+ * beyond it — same result, a fraction of the work on a small shape.
+ */
+export function distanceTransform(mask: Mask): Field {
+  const { width, height } = mask;
   const out = createField(width, height);
-  for (let i = 0; i < out.data.length; i++) out.data[i] = Math.sqrt(sq[i] ?? 0);
+  const box = valueBox(mask, 1, 1);
+  if (!box) return out;
+  const sq = windowDistanceSq(mask, 1, box.x0, box.y0, box.x1, box.y1);
+  const ww = box.x1 - box.x0 + 1;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = (y - box.y0) * ww - box.x0;
+    for (let x = box.x0; x <= box.x1; x++) out.data[y * width + x] = Math.sqrt(sq[row + x] ?? 0);
+  }
   return out;
 }
 
 /** Morphological erosion by a disc of `radiusPx`, via the distance transform. */
 export function erode(mask: Mask, radiusPx: number): Mask {
   if (radiusPx <= 0) return mask;
-  const dt = distanceTransform(mask);
   const out = createMask(mask.width, mask.height);
-  for (let i = 0; i < out.data.length; i++) {
-    out.data[i] = (dt.data[i] ?? 0) > radiusPx ? 1 : 0;
+  const box = valueBox(mask, 1, 1);
+  if (!box) return out;
+  const r2 = radiusPx * radiusPx;
+  const sq = windowDistanceSq(mask, 1, box.x0, box.y0, box.x1, box.y1);
+  const ww = box.x1 - box.x0 + 1;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = (y - box.y0) * ww - box.x0;
+    for (let x = box.x0; x <= box.x1; x++) out.data[y * mask.width + x] = (sq[row + x] ?? 0) > r2 ? 1 : 0;
   }
   return out;
 }
 
-/** Morphological dilation by a disc of `radiusPx`. */
+/**
+ * Morphological dilation by a disc of `radiusPx`. Only the dark pixels'
+ * bounding box grown by the radius can change, so only it is transformed.
+ */
 export function dilate(mask: Mask, radiusPx: number): Mask {
   if (radiusPx <= 0) return mask;
-  const inverted = createMask(mask.width, mask.height);
-  for (let i = 0; i < inverted.data.length; i++) {
-    inverted.data[i] = mask.data[i] === 1 ? 0 : 1;
-  }
-  const dt = distanceTransform(inverted);
   const out = createMask(mask.width, mask.height);
-  for (let i = 0; i < out.data.length; i++) {
-    out.data[i] = (dt.data[i] ?? 0) <= radiusPx ? 1 : 0;
+  const box = valueBox(mask, 1, Math.ceil(radiusPx) + 1);
+  if (!box) return out;
+  const r2 = radiusPx * radiusPx;
+  // Distance from each light pixel to the nearest dark one.
+  const sq = windowDistanceSq(mask, 0, box.x0, box.y0, box.x1, box.y1);
+  const ww = box.x1 - box.x0 + 1;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = (y - box.y0) * ww - box.x0;
+    for (let x = box.x0; x <= box.x1; x++) out.data[y * mask.width + x] = (sq[row + x] ?? 0) <= r2 ? 1 : 0;
   }
   return out;
 }

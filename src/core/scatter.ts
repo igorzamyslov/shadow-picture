@@ -17,6 +17,7 @@ import {
   isNearRotationallySymmetric,
   makeChip,
 } from './chips';
+import { type Heightfield } from './heightfield';
 import {
   type Bounds,
   area,
@@ -24,14 +25,19 @@ import {
   boundsOverlap,
   centroid,
   clipRayConvex,
+  convexHull,
   convexInradius,
   distanceToSegment,
   minWidth,
   pointInRing,
   ringDistance,
+  simplify,
+  toCounterClockwise,
 } from './polygon';
 import { binAngle, binOfDirection, runAt } from './profile';
+import { type LitRegion, ShadowLedger } from './repair';
 import {
+  type Field,
   type GridSpec,
   type Mask,
   createMask,
@@ -67,6 +73,16 @@ export interface ScatterOptions {
   /** Few (0) ↔ many (1) pieces. */
   readonly pieces: number;
   readonly gapMm: number;
+  /** Repair the cover against its simulated soft shadow; omitted, no repair. */
+  readonly repair?: RepairOptions;
+}
+
+export interface RepairOptions {
+  /** The user's picture (dark = 1), which the lit patches are found in. */
+  readonly target: Mask;
+  /** Simulation pitch and emitter samples; the metrics' own, so the final field can be reused. */
+  readonly mmPerPx: number;
+  readonly samples: number;
 }
 
 export interface ScatterResult {
@@ -80,6 +96,8 @@ export interface ScatterResult {
   readonly infeasibleBins: number;
   readonly droppedFeatures: DroppedFeature[];
   readonly notes: string[];
+  /** The repair pass's simulation of the final pieces, when it ran. */
+  readonly shadow?: { readonly hf: Heightfield; readonly field: Field; readonly mmPerPx: number; readonly samples: number };
 }
 
 /** Few↔many maps onto the spec's 35–55 band, widened a little either side. */
@@ -122,6 +140,27 @@ const INNER_TRIES = 12;
 /** Largest enlargement of a placed chip at the default dial. */
 const GROW_MAX = 1.45;
 const CORE_SHARE = 0.3;
+/** Lit patches smaller than this are left to the blur. */
+const REPAIR_MIN_MM2 = 15;
+/** Patches looked at per solve, and fixes tried per patch. */
+const REPAIR_ROUNDS = 14;
+const REPAIR_TRIALS = 3;
+/** Simulated trials per solve: each costs a few milliseconds. */
+const REPAIR_TRIAL_BUDGET = 16;
+/** Random chips drawn per patch before the best few are simulated. */
+const REPAIR_CHIPS = 24;
+/** A piece this near a patch's rays may be stretched over them. */
+const REPAIR_REACH_MM = 12;
+/** Stretched or added pieces stop this far inside the run's inner edge. */
+const REPAIR_EDGE_MM = 0.6;
+/** `fitHull`: tries, and how far added points near a break give way each time. */
+const FIT_ITERATIONS = 16;
+const FIT_GIVE_RADIUS_MM = 4;
+const FIT_GIVE_STEP_MM = 0.4;
+/** Spill a fix may add, as a share of the lit area it removes. */
+const REPAIR_SPILL_SHARE = 0.25;
+/** Chips the repair pass may add on top of the budget. */
+const REPAIR_MAX_ADDS = 6;
 
 interface Candidate {
   readonly ring: Ring;
@@ -137,6 +176,12 @@ interface Candidate {
   readonly cells: readonly number[];
   /** Outer/inner radius ratio of the footprint about the axis. */
   readonly radialRatio: number;
+}
+
+/** One piece replaced (index < count) or added (index = count) by the repair pass. */
+interface RepairEdit {
+  readonly index: number;
+  readonly cand: Candidate;
 }
 
 interface Placed {
@@ -171,6 +216,32 @@ export function widestSpan(mask: ArrayLike<boolean>): { start: number; length: n
   }
   return best;
 }
+
+/** Distance from a point to a ring's boundary (0 inside). */
+function ringPointDistance(ring: Ring, p: Vec2): number {
+  if (pointInRing(ring, p)) return 0;
+  let d = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (a && b) d = Math.min(d, distanceToSegment(p, a, b));
+  }
+  return d;
+}
+
+/**
+ * Convex hull of points as an offcut: counter-clockwise, near-collinear
+ * vertices merged so a hull along a straight edge stays a few straight sides.
+ */
+function chipHull(points: readonly Vec2[]): Ring {
+  let ring = toCounterClockwise(convexHull(points));
+  for (const tol of [0.2, 0.5, 1]) {
+    if (ring.length <= 7) break;
+    ring = toCounterClockwise(convexHull(simplify(ring, tol)));
+  }
+  return ring;
+}
+
 
 function planeAt(plane: TopPlane, x: number, y: number): number {
   return plane ? plane.z0 + plane.gx * x + plane.gy * y : Number.POSITIVE_INFINITY;
@@ -210,6 +281,35 @@ function closestPair(a: Ring, b: Ring): { d: number; from: Vec2; to: Vec2 } {
   return best;
 }
 
+/** A window of a board grid: same pixels, offset, so a small zone costs only its own size. */
+interface SubGrid {
+  readonly width: number;
+  readonly height: number;
+  readonly pitch: number;
+  world(px: number, py: number): Vec2;
+  /** Fractional pixel coordinates of a world point, as `worldToPixel`. */
+  pixel(p: Vec2): Vec2;
+}
+
+function subGrid(grid: GridSpec, minX: number, minY: number, maxX: number, maxY: number): SubGrid {
+  const a = worldToPixel(grid, { x: minX, y: maxY });
+  const b = worldToPixel(grid, { x: maxX, y: minY });
+  const x0 = Math.max(0, Math.floor(a.x));
+  const y0 = Math.max(0, Math.floor(a.y));
+  const x1 = Math.min(grid.width - 1, Math.ceil(b.x));
+  const y1 = Math.min(grid.height - 1, Math.ceil(b.y));
+  return {
+    width: Math.max(1, x1 - x0 + 1),
+    height: Math.max(1, y1 - y0 + 1),
+    pitch: mmPerPixel(grid),
+    world: (px, py) => pixelToWorld(grid, px + x0, py + y0),
+    pixel: (p) => {
+      const q = worldToPixel(grid, p);
+      return { x: q.x - x0, y: q.y - y0 };
+    },
+  };
+}
+
 class ScatterSolver {
   private readonly lz: number;
   private readonly hmin = MIN_PIECE_HEIGHT_MM;
@@ -225,6 +325,13 @@ class ScatterSolver {
   private readonly size: number;
   /** Slim lamp-pointing chips placed as a last resort (they read as spokes). */
   sticks = 0;
+  /** Fixes the repair pass kept. */
+  repairs = 0;
+  /**
+   * Where the last `evaluate` that failed on containment or the gap broke
+   * the rules (null for other failures), so a fit can give way just there.
+   */
+  failAt: Vec2 | null = null;
   readonly runStride: number;
   /** Per pixel: run index (−1 off target), cone height and radius. */
   private readonly pixRun: Int8Array;
@@ -304,6 +411,7 @@ class ScatterSolver {
    * pixel-exact containment and height rules, then the bins it covers.
    */
   evaluate(ring: Ring, role: PieceRole, plane: TopPlane, run: number, gap = this.gap, skip = -1): Candidate | null {
+    this.failAt = null;
     if (ring.length < 3) return null;
     const box = bounds(ring);
     const hw = this.scene.board.width / 2;
@@ -325,16 +433,21 @@ class ScatterSolver {
     for (let k = 0; k < this.placed.length; k++) {
       const p = this.placed[k];
       if (!p || k === skip || !boundsOverlap(box, p.box, gap)) continue;
-      if (ringDistance(ring, p.piece.footprint) < gap) return null;
+      if (ringDistance(ring, p.piece.footprint) < gap) {
+        this.failAt = closestPair(ring, p.piece.footprint).from;
+        return null;
+      }
     }
 
     let hMax = 0;
     const okPixels = forEachPixelInRing(this.grid, ring, (i) => {
       // In the target, in any run (amendment 1): the run boundary between a
       // main run and a later one on the next bin is no wall for a chip.
-      if ((this.pixRun[i] ?? -1) < 0) return false;
       const cone = this.pixCone[i] ?? 0;
-      if (cone < this.hmin) return false;
+      if ((this.pixRun[i] ?? -1) < 0 || cone < this.hmin) {
+        this.failAt = pixelToWorld(this.grid, i % this.grid.width, Math.floor(i / this.grid.width));
+        return false;
+      }
       const h = this.heightAt(plane, cone, this.pixR[i] ?? 0, this.pixX[i] ?? 0, this.pixY[i] ?? 0);
       if (h > hMax) hMax = h;
       return true;
@@ -413,8 +526,14 @@ class ScatterSolver {
       // Within one bin the piece spans radii [rf, rHi]; a gap between runs is
       // off the target, so all of it must sit in a single run.
       const rr = (this.profile.runs[bin] ?? []).find((q) => q.a <= rf && rHi <= q.b);
-      if (!rr) return -1;
-      if (this.lz * (1 - rHi / rr.b) < this.hmin) return -1;
+      if (!rr || this.lz * (1 - rHi / rr.b) < this.hmin) {
+        // Where it broke: the inner-most point if that is off every run,
+        // else the outer end.
+        const innerOk = (this.profile.runs[bin] ?? []).some((q) => q.a <= rf && rf <= q.b);
+        const t = innerOk ? (r0 > r1 ? t0 : t1) : tf;
+        this.failAt = { x: a.x + t * ex, y: a.y + t * ey };
+        return -1;
+      }
       for (const t of [t0, tf, t1]) {
         const r = Math.hypot(ax + t * ex, ay + t * ey);
         const cone = this.lz * (1 - r / rr.b);
@@ -686,8 +805,13 @@ class ScatterSolver {
         if (stick) this.sticks++;
       }
       else {
+        // None of the ~1000 candidates drawn round this bin covered any
+        // uncovered bin; they were drawn densest within a bin either side,
+        // so those are given up with it rather than swept again one by one.
         const bin = (span.start + Math.floor(span.length / 2)) % this.bins;
-        this.infeasible[bin * this.runStride] = 1;
+        for (const d of span.length >= 3 ? [-1, 0, 1] : [0]) {
+          this.infeasible[((bin + d + this.bins) % this.bins) * this.runStride] = 1;
+        }
       }
     }
   }
@@ -905,14 +1029,22 @@ class ScatterSolver {
    * Tops are low planes tilted in random directions, always under the cone.
    */
   inner(budget: number): void {
-    const fg = gridAtResolution(this.scene.board, FILL_PITCH_MM);
-    const pitch = mmPerPixel(fg);
+    const board = gridAtResolution(this.scene.board, FILL_PITCH_MM);
+    // The zone is a small part of the board: work in a window round it, so
+    // the distance transform and the scans each pass are over that alone.
+    let reach = 0;
+    for (let b = 0; b < this.bins; b++) {
+      const r1 = this.run(b, 0);
+      if (r1 && this.needsRim(b)) reach = Math.max(reach, this.rho * r1.b);
+    }
+    const fg = subGrid(board, this.cx - reach - 2, this.cy - reach - 2, this.cx + reach + 2, this.cy + reach + 2);
+    const pitch = mmPerPixel(board);
     const free = createMask(fg.width, fg.height);
     for (let py = 0; py < fg.height; py++) {
       for (let px = 0; px < fg.width; px++) {
-        const w = pixelToWorld(fg, px, py);
+        const w = fg.world(px, py);
         const r = Math.hypot(w.x - this.cx, w.y - this.cy);
-        if (r < SOCKET_KEEP_OUT_MM) continue;
+        if (r < SOCKET_KEEP_OUT_MM || r > reach) continue;
         const bin = binOfDirection(this.bins, w.x - this.cx, w.y - this.cy);
         const r1 = this.run(bin, 0);
         if (!r1 || !this.needsRim(bin) || r > this.rho * r1.b) continue;
@@ -934,7 +1066,7 @@ class ScatterSolver {
       for (let i = 0; i < dt.length; i++) if ((dt[i] ?? 0) >= 0.85 * max) spots.push(i);
       const spot = spots[Math.floor(this.rng() * spots.length)] ?? 0;
       const radius = ((dt[spot] ?? 0) - 0.5) * pitch;
-      const centre = pixelToWorld(fg, spot % fg.width, Math.floor(spot / fg.width));
+      const centre = fg.world(spot % fg.width, Math.floor(spot / fg.width));
       let best: Candidate | null = null;
       for (let k = 0; k < INNER_TRIES; k++) {
         // Big first; the hole's width caps the chip's, its length is free so a
@@ -978,17 +1110,17 @@ class ScatterSolver {
   }
 
   /** Mark free-space pixels within `pad` of a footprint as taken. */
-  private block(free: Mask, fg: GridSpec, ring: Ring, pad: number): void {
+  private block(free: Mask, fg: SubGrid, ring: Ring, pad: number): void {
     const box = bounds(ring);
-    const pitch = mmPerPixel(fg);
-    const p0 = worldToPixel(fg, { x: box.minX - pad - pitch, y: box.maxY + pad + pitch });
-    const p1 = worldToPixel(fg, { x: box.maxX + pad + pitch, y: box.minY - pad - pitch });
+    const pitch = fg.pitch;
+    const p0 = fg.pixel({ x: box.minX - pad - pitch, y: box.maxY + pad + pitch });
+    const p1 = fg.pixel({ x: box.maxX + pad + pitch, y: box.minY - pad - pitch });
     const reach = pad + pitch / 2;
     for (let py = Math.max(0, Math.floor(p0.y)); py <= Math.min(fg.height - 1, Math.ceil(p1.y)); py++) {
       for (let px = Math.max(0, Math.floor(p0.x)); px <= Math.min(fg.width - 1, Math.ceil(p1.x)); px++) {
         const i = py * fg.width + px;
         if (free.data[i] !== 1) continue;
-        const w = pixelToWorld(fg, px, py);
+        const w = fg.world(px, py);
         if (pointInRing(ring, w)) {
           free.data[i] = 0;
           continue;
@@ -1005,15 +1137,15 @@ class ScatterSolver {
     }
   }
 
-  private blockDisc(free: Mask, fg: GridSpec, c: Vec2, radius: number): void {
-    const n = Math.ceil(radius / mmPerPixel(fg)) + 1;
-    const p = worldToPixel(fg, c);
+  private blockDisc(free: Mask, fg: SubGrid, c: Vec2, radius: number): void {
+    const n = Math.ceil(radius / fg.pitch) + 1;
+    const p = fg.pixel(c);
     for (let dy = -n; dy <= n; dy++) {
       for (let dx = -n; dx <= n; dx++) {
         const x = Math.floor(p.x) + dx;
         const y = Math.floor(p.y) + dy;
         if (x < 0 || y < 0 || x >= fg.width || y >= fg.height) continue;
-        const w = pixelToWorld(fg, x, y);
+        const w = fg.world(x, y);
         if (Math.hypot(w.x - c.x, w.y - c.y) <= radius) free.data[y * fg.width + x] = 0;
       }
     }
@@ -1030,6 +1162,393 @@ class ScatterSolver {
     const hit = this.run(binOfDirection(this.bins, x - this.cx, y - this.cy), 0);
     if (!hit) return false;
     return Math.hypot(x - this.cx, y - this.cy) < 0.5 * this.rho * hit.b;
+  }
+
+  /**
+   * Repair pass on the simulated soft shadow. The cover above is planned per
+   * bin under a point source; this looks at the real thing. Each lit patch
+   * of the user's picture beyond the cluster, largest first, is projected
+   * back towards the lamp: a blocker must stand somewhere on the rays
+   * between the patch's run's inner edge a_k and the patch itself. Fixes are
+   * tried in order — stretch a cone-topped piece already beside those rays
+   * over them, put a cone top on a low piece standing on them, or add a
+   * chip there spanning the patch — and one is kept only if re-simulating
+   * shows the lit picture down and the spill not up by more than a share of
+   * the gain. A patch nothing fixes is left alone.
+   */
+  repair(opts: RepairOptions, maxAdds: number): ShadowLedger {
+    const ledger = new ShadowLedger(
+      this.scene,
+      this.profile,
+      opts.target,
+      this.rho,
+      this.placed.map((p) => p.piece),
+      opts.mmPerPx,
+      opts.samples,
+    );
+    const pitch = ledger.grid.board.width / ledger.grid.width;
+    const minArea = Math.max(REPAIR_MIN_MM2, 4 * pitch * pitch);
+    const tried = new Uint8Array(ledger.grid.width * ledger.grid.height);
+    let adds = 0;
+    let budget = REPAIR_TRIAL_BUDGET;
+    for (let round = 0; round < REPAIR_ROUNDS && budget > 0; round++) {
+      const region = ledger.regions(minArea).find((r) => {
+        let t = 0;
+        for (const i of r.pixels) t += tried[i] ?? 0;
+        return t < r.pixels.length / 2;
+      });
+      if (!region) break;
+      let fixed = false;
+      let trials = 0;
+      for (const batch of this.repairEdits(region, ledger, adds < maxAdds)) {
+        if (trials++ >= REPAIR_TRIALS || budget-- <= 0) break;
+        const t = ledger.trial(
+          batch.map((edit) => {
+            const previous = this.placed[edit.index]?.piece.footprint;
+            const piece: Piece = {
+              id: edit.index,
+              footprint: edit.cand.ring,
+              role: edit.cand.role,
+              plane: edit.cand.plane,
+              minHeightMm: this.hmin,
+            };
+            return { index: edit.index, piece, ...(previous ? { previous } : {}) };
+          }),
+        );
+        const gain = -t.dLitMm2;
+        if (gain < minArea / 4 || t.dSpillMm2 > REPAIR_SPILL_SHARE * gain + pitch * pitch) continue;
+        t.commit();
+        for (const edit of batch) {
+          if (edit.index < this.placed.length) this.replace(edit.index, edit.cand);
+          else {
+            this.place(edit.cand);
+            adds++;
+          }
+          this.repairs++;
+        }
+        fixed = true;
+        break;
+      }
+      if (!fixed) for (const i of region.pixels) tried[i] = 1;
+    }
+    return ledger;
+  }
+
+  /**
+   * Whether a footprint may cover `q` as part of run `k`, by the same test
+   * `evaluate` applies to every pixel inside a footprint.
+   */
+  private inRunPixel(q: Vec2, k: number): boolean {
+    const p = worldToPixel(this.grid, q);
+    const x = Math.floor(p.x);
+    const y = Math.floor(p.y);
+    if (x < 0 || y < 0 || x >= this.grid.width || y >= this.grid.height) return false;
+    const i = y * this.grid.width + x;
+    return this.pixRun[i] === k && (this.pixCone[i] ?? 0) >= this.hmin + 0.3;
+  }
+
+  /**
+   * The convex hull of `base` and `pts` as a valid piece, if there is one
+   * close to it. The bins step a near-radial edge into a staircase a convex
+   * side cannot follow, and the hull may come too near a neighbour; so
+   * wherever `evaluate` finds it breaking a rule, the added points near
+   * there are drawn back towards the base a little, and it tries again.
+   */
+  private fitHull(
+    base: Ring,
+    pts: readonly Vec2[],
+    role: PieceRole,
+    plane: TopPlane,
+    run: number,
+    skip: number,
+  ): Candidate | null {
+    if (pts.length === 0) return null;
+    const c = base.length > 0 ? centroid(base) : centroid(convexHull(pts));
+    const moved = pts.map((q) => ({ x: q.x, y: q.y }));
+    for (let iter = 0; iter < FIT_ITERATIONS; iter++) {
+      const ring = chipHull([...base, ...moved]);
+      if (ring.length < 3) return null;
+      const cand = this.evaluate(ring, role, plane, run, this.gap, skip);
+      if (cand) return cand;
+      const at = this.failAt;
+      if (!at) return null;
+      // The added points that make the hull's side there: the ends of the
+      // side nearest the break, if they are added ones; else those near it.
+      let side = 0;
+      let dSide = Number.POSITIVE_INFINITY;
+      for (let j = 0; j < ring.length; j++) {
+        const a = ring[j];
+        const b = ring[(j + 1) % ring.length];
+        if (!a || !b) continue;
+        const d = distanceToSegment(at, a, b);
+        if (d < dSide) {
+          dSide = d;
+          side = j;
+        }
+      }
+      const ends = [ring[side], ring[(side + 1) % ring.length]];
+      let give = moved.filter((q) => ends.some((e) => e?.x === q.x && e.y === q.y));
+      if (give.length === 0) {
+        let dNear = Number.POSITIVE_INFINITY;
+        for (const q of moved) dNear = Math.min(dNear, Math.hypot(q.x - at.x, q.y - at.y));
+        const reach = Math.max(FIT_GIVE_RADIUS_MM, dNear + 2);
+        give = moved.filter((q) => Math.hypot(q.x - at.x, q.y - at.y) <= reach);
+      }
+      for (const q of give) {
+        const len = Math.hypot(c.x - q.x, c.y - q.y);
+        if (len < 1e-9) continue;
+        const t = Math.min(1, FIT_GIVE_STEP_MM / len);
+        q.x += (c.x - q.x) * t;
+        q.y += (c.y - q.y) * t;
+      }
+    }
+    return null;
+  }
+
+  /** Swap placed piece `idx` for candidate `c`, re-counting the cells it draws. */
+  private replace(idx: number, c: Candidate): void {
+    const p = this.placed[idx];
+    if (!p) return;
+    for (const cell of p.cells) this.coverage[cell] = (this.coverage[cell] ?? 1) - 1;
+    for (const cell of c.cells) this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
+    this.placed[idx] = {
+      piece: { ...p.piece, footprint: c.ring, plane: c.plane },
+      box: bounds(c.ring),
+      run: p.run,
+      cells: c.cells,
+    };
+  }
+
+  /** Repair candidates for one lit patch, most conservative first (see `repair`). */
+  private *repairEdits(
+    region: LitRegion,
+    ledger: ShadowLedger,
+    mayAdd: boolean,
+  ): Generator<RepairEdit[]> {
+    const pitch = ledger.grid.board.width / ledger.grid.width;
+    // The patch's pixels on their own rays, and the run each lies in.
+    interface Px {
+      readonly r: number;
+      readonly ux: number;
+      readonly uy: number;
+      readonly k: number;
+      readonly a: number;
+    }
+    const pix: Px[] = [];
+    const votes = new Map<number, number>();
+    for (const i of region.pixels) {
+      const w = ledger.at(i);
+      const dx = w.x - this.cx;
+      const dy = w.y - this.cy;
+      const r = Math.hypot(dx, dy);
+      if (r < 1e-6) continue;
+      const runs = this.profile.runs[binOfDirection(this.bins, dx, dy)] ?? [];
+      // The raw picture and the filtered profile differ by up to a pixel or so.
+      const k = runs.findIndex((q) => r >= q.a - pitch && r <= q.b + pitch);
+      const run = runs[k];
+      if (!run) continue;
+      pix.push({ r, ux: dx / r, uy: dy / r, k, a: run.a });
+      votes.set(k, (votes.get(k) ?? 0) + 1);
+    }
+    let k = -1;
+    for (const [run, n] of votes) if (k < 0 || n > (votes.get(k) ?? 0)) k = run;
+    const own = pix.filter((p) => p.k === k);
+    if (k < 0 || own.length === 0) return;
+
+    // Where a blocker must stand: on the rays from a_k (or, on the first
+    // run, from inside the cluster) out to each lit pixel.
+    const front: Vec2[] = [];
+    const seen = new Set<number>();
+    const half = pitch / 2;
+    for (const p of own) {
+      const start = k === 0 ? Math.max(SOCKET_KEEP_OUT_MM + 1, 0.6 * p.r) : p.a + 0.2;
+      for (let t = p.r; t >= start; t -= half) {
+        const x = this.cx + t * p.ux;
+        const y = this.cy + t * p.uy;
+        const key = Math.round(x / half) * 100003 + Math.round(y / half);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const hit = runAt(this.profile, x, y);
+        if (hit?.index !== k || this.lz * (1 - hit.r / hit.run.b) < this.hmin + 0.3) continue;
+        front.push({ x, y });
+      }
+    }
+    if (front.length === 0) return;
+    // Pieces each front point is too close to; a point is usable by piece i
+    // if no other piece is that close.
+    const clear = this.gap + 0.15;
+    const near: number[][] = front.map((q) => {
+      const out: number[] = [];
+      this.placed.forEach((pl, i) => {
+        const b = pl.box;
+        if (q.x < b.minX - clear || q.x > b.maxX + clear || q.y < b.minY - clear || q.y > b.maxY + clear) return;
+        if (pointInRing(pl.piece.footprint, q) || ringPointDistance(pl.piece.footprint, q) < clear) out.push(i);
+      });
+      return out;
+    });
+    const usable = (skip: number): Vec2[] =>
+      front.filter((_, j) => (near[j] ?? []).every((i) => i === skip));
+
+    // 1. Stretch a cone-topped piece of this run over the patch. A lit
+    // patch in a run is mostly the strip between a_k and the pieces that
+    // should hug it: light enters at a_k and runs along that strip, however
+    // the edge lies to the rays. So each nearby piece takes the part of the
+    // patch nearer to it than to any other piece (pixel corners that are
+    // still in its run and clear of the rest), and failing that its own rays
+    // pulled back to a_k.
+    const okFor = (q: Vec2, skip: number): boolean => {
+      if (!this.inRunPixel(q, k)) return false;
+      for (let i = 0; i < this.placed.length; i++) {
+        const pl = this.placed[i];
+        if (!pl || i === skip) continue;
+        const b = pl.box;
+        if (q.x < b.minX - clear || q.x > b.maxX + clear || q.y < b.minY - clear || q.y > b.maxY + clear) continue;
+        if (pointInRing(pl.piece.footprint, q) || ringPointDistance(pl.piece.footprint, q) < clear) return false;
+      }
+      return true;
+    };
+    /** Patch pixels a ring stands in front of (or on), so a trial can be skipped. */
+    const served = (ring: Ring): number => {
+      let n = 0;
+      for (const p of own) {
+        const seg = clipRayConvex(ring, { x: this.cx, y: this.cy }, { x: p.ux, y: p.uy });
+        if (seg && seg.t0 <= p.r + half) n++;
+      }
+      return n;
+    };
+    const minServed = Math.max(3, 0.05 * own.length);
+    const fb = bounds(front);
+    const cand = this.placed
+      .map((pl, i) => ({ pl, i }))
+      .filter(({ pl }) => pl.piece.plane === null && pl.run === k && boundsOverlap(pl.box, fb, REPAIR_REACH_MM));
+    // Each patch pixel's nearest candidate piece.
+    const owner = own.map((p) => {
+      const q = { x: this.cx + p.r * p.ux, y: this.cy + p.r * p.uy };
+      let best = -1;
+      let bd = REPAIR_REACH_MM;
+      for (const { pl, i } of cand) {
+        const d = ringPointDistance(pl.piece.footprint, q);
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      }
+      return { q, best, bd };
+    });
+    const tally = new Map<number, number>();
+    for (const o of owner) if (o.best >= 0) tally.set(o.best, (tally.get(o.best) ?? 0) + 1);
+    const ranked = [...tally].sort((p, q) => q[1] - p[1]).slice(0, 3);
+    const fitPiece = (i: number): RepairEdit | null => {
+      const pl = this.placed[i];
+      if (!pl) return null;
+      const ring = pl.piece.footprint;
+      const corners = (q: Vec2): Vec2[] => [
+        { x: q.x - half, y: q.y - half },
+        { x: q.x + half, y: q.y - half },
+        { x: q.x + half, y: q.y + half },
+        { x: q.x - half, y: q.y + half },
+      ];
+      const mine = owner.filter((o) => o.best === i);
+      const pull: Vec2[] = [];
+      for (const p of own) {
+        const seg = clipRayConvex(ring, { x: this.cx, y: this.cy }, { x: p.ux, y: p.uy });
+        if (!seg || seg.t0 <= p.r - half) continue;
+        // March out from a_k to where the run really starts on this ray.
+        for (let t = p.a + 0.1; t < seg.t0; t += 0.25) {
+          const q = { x: this.cx + t * p.ux, y: this.cy + t * p.uy };
+          const q2 = { x: this.cx + (t + REPAIR_EDGE_MM) * p.ux, y: this.cy + (t + REPAIR_EDGE_MM) * p.uy };
+          if (this.inRunPixel(q, k)) {
+            pull.push(q2);
+            break;
+          }
+        }
+      }
+      // Nearest first, so a prefix is the part of the patch beside the piece.
+      const byDistance = (pts: Vec2[]): Vec2[] =>
+        pts
+          .filter((q) => okFor(q, i))
+          .map((q) => ({ q, d: ringPointDistance(ring, q) }))
+          .sort((p, q) => p.d - q.d)
+          .map((e) => e.q);
+      for (const set of [byDistance(mine.flatMap((o) => corners(o.q))), byDistance(pull)]) {
+        if (set.length === 0) continue;
+        // The whole set may not fit — a curved edge, a neighbour — so,
+        // failing that, the part of it nearest the piece.
+        let best: Candidate | null = null;
+        for (const share of [1, 0.5, 0.25]) {
+          best = this.fitHull(ring, set.slice(0, Math.ceil(share * set.length)), pl.piece.role, pl.piece.plane, pl.run, i);
+          if (best) break;
+        }
+        if (best && served(best.ring) - served(ring) >= minServed) return { index: i, cand: best };
+      }
+      return null;
+    };
+    // Every nearby piece takes its share at once, each fitted with the ones
+    // before it already stretched (so they keep the gap between them); then,
+    // should that fail as a whole, each alone.
+    const fits: RepairEdit[] = [];
+    const saved: [number, Placed][] = [];
+    for (const [i] of ranked) {
+      const f = fitPiece(i);
+      const pl = this.placed[i];
+      if (!f || !pl) continue;
+      fits.push(f);
+      saved.push([i, pl]);
+      this.placed[i] = { ...pl, piece: { ...pl.piece, footprint: f.cand.ring }, box: bounds(f.cand.ring) };
+    }
+    for (const [i, pl] of saved) this.placed[i] = pl;
+    if (fits.length > 1) yield fits;
+    for (const f of fits) yield [f];
+    // 2. A cone top on a low piece standing on the rays.
+    if (k === 0) {
+      for (let i = 0; i < this.placed.length; i++) {
+        const pl = this.placed[i];
+        if (!pl) continue;
+        if (pl.piece.plane === null || !front.some((q) => pointInRing(pl.piece.footprint, q))) continue;
+        const c = this.evaluate(pl.piece.footprint, pl.piece.role, null, 0, this.gap, i);
+        if (c && served(c.ring) >= minServed) yield [{ index: i, cand: c }];
+      }
+    }
+    if (!mayAdd) return;
+    // 3. A new chip on the rays, as wide as the patch's angular span.
+    const role: PieceRole = k === 0 ? 'rim' : 'stray';
+    const free = usable(-1);
+    if (free.length === 0) return;
+    const cands: { c: Candidate; n: number }[] = [];
+    const hull = this.fitHull([], free, role, null, k, -1);
+    if (hull) cands.push({ c: hull, n: served(hull.ring) });
+    const mid = Math.atan2(
+      own.reduce((t, p) => t + p.uy, 0),
+      own.reduce((t, p) => t + p.ux, 0),
+    );
+    let lo = 0;
+    let hi = 0;
+    let rSum = 0;
+    for (const p of own) {
+      let d = Math.atan2(p.uy, p.ux) - mid;
+      if (d > Math.PI) d -= 2 * Math.PI;
+      if (d < -Math.PI) d += 2 * Math.PI;
+      lo = Math.min(lo, d);
+      hi = Math.max(hi, d);
+      rSum += p.r;
+    }
+    const span = (hi - lo) * (rSum / own.length);
+    for (let j = 0; j < REPAIR_CHIPS; j++) {
+      const at = free[Math.floor(this.rng() * free.length)];
+      if (!at) continue;
+      const th = Math.atan2(at.y - this.cy, at.x - this.cx);
+      const angle = j % 2 === 0 ? th + Math.PI / 2 + uniform(this.rng, -0.3, 0.3) : uniform(this.rng, 0, Math.PI);
+      const len = Math.min(CHIP_MAX_MM * this.scale, Math.max(10 * this.scale, span + 4)) * uniform(this.rng, 0.8, 1.15);
+      const ring = makeChip(this.rng, at, angle, len);
+      if (isNearRotationallySymmetric(ring)) continue;
+      const c = this.evaluate(ring, role, null, k);
+      if (c) cands.push({ c, n: served(c.ring) });
+    }
+    cands.sort((p, q) => q.n - p.n);
+    for (const { c, n } of cands.slice(0, 3)) {
+      if (n < 0.25 * own.length) break;
+      yield [{ index: this.placed.length, cand: this.settle(c) }];
+    }
   }
 
   /** Slide a chip towards its nearest placed neighbour until 1–3 mm apart. */
@@ -1078,9 +1597,11 @@ export function solveScatter(
   // Once the holes are spent, a last round of growth closes what is left to
   // the 1–3 mm near-touching gaps of photo 1.
   s.growAll();
+  const ledger = options.repair ? s.repair(options.repair, REPAIR_MAX_ADDS) : null;
   let infeasibleBins = 0;
   for (const v of s.infeasible) infeasibleBins += v;
   if (infeasibleBins > 0) s.notes.push(`${String(infeasibleBins)} outline bins could not be covered`);
+  if (s.repairs > 0) s.notes.push(`repair pass: ${String(s.repairs)} fixes where the simulated shadow left the picture lit`);
   if (s.sticks > 0) {
     s.notes.push(`${String(s.sticks)} slim chips pointing at the lamp close gaps nothing else fitted`);
   }
@@ -1092,5 +1613,8 @@ export function solveScatter(
     infeasibleBins,
     droppedFeatures: s.dropped,
     notes: s.notes,
+    ...(ledger && options.repair
+      ? { shadow: { hf: ledger.hf, field: ledger.field, mmPerPx: options.repair.mmPerPx, samples: options.repair.samples } }
+      : {}),
   };
 }

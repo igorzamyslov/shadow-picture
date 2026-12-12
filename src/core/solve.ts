@@ -149,6 +149,8 @@ export function solve(options: SolveOptions): Assembly {
   const gapMm = Number.isFinite(options.gapMm) ? Math.max(MIN_SOLVE_GAP_MM, options.gapMm) : DEFAULT_GAP_MM;
   if (gapMm !== options.gapMm) notes.push(`gap ${String(options.gapMm)} mm is not printable; using ${gapMm.toFixed(1)} mm`);
 
+  const metricsPitch = options.metricsMmPerPx ?? DEFAULT_METRICS_MM_PER_PX;
+  const metricsSamples = Math.max(DEFAULT_SHADOW_SAMPLES, options.metricsSamples ?? DEFAULT_SHADOW_SAMPLES);
   const finish = (
     profile: PolarProfile,
     pieces: readonly Piece[],
@@ -156,11 +158,12 @@ export function solve(options: SolveOptions): Assembly {
     coverage?: { readonly runStride: number; readonly coverage: Int32Array },
     clusterSize = rho,
     placement?: SilhouettePlacement,
+    shadow?: ScatterResult['shadow'],
   ): Assembly => {
-    const hf = rasterizeAssembly(scene, profile, pieces, options.metricsMmPerPx ?? DEFAULT_METRICS_MM_PER_PX);
-    const field = renderShadow(scene, hf, hf.grid, {
-      samples: Math.max(DEFAULT_SHADOW_SAMPLES, options.metricsSamples ?? DEFAULT_SHADOW_SAMPLES),
-    });
+    // The repair pass already simulated these very pieces at this pitch.
+    const reuse = shadow?.mmPerPx === metricsPitch && shadow.samples === metricsSamples ? shadow : null;
+    const hf = reuse ? reuse.hf : rasterizeAssembly(scene, profile, pieces, metricsPitch);
+    const field = reuse ? reuse.field : renderShadow(scene, hf, hf.grid, { samples: metricsSamples });
     const metrics = computeMetrics({
       scene,
       profile,
@@ -254,7 +257,7 @@ export function solve(options: SolveOptions): Assembly {
     grid,
     filtered,
     profile,
-    { clusterSize: rho, pieces: pieceDial, gapMm },
+    { clusterSize: rho, pieces: pieceDial, gapMm, repair: { target: raw, mmPerPx: metricsPitch, samples: metricsSamples } },
     rng,
   );
   return finish(
@@ -268,5 +271,8 @@ export function solve(options: SolveOptions): Assembly {
       notes: [...notes, ...res.notes],
     },
     res,
+    rho,
+    undefined,
+    res.shadow,
   );
 }

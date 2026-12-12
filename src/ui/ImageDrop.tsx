@@ -2,13 +2,17 @@
  * A picture field. Empty: a dashed drop area with "Choose a file". Set: the picture as it was given
  * beside the black-and-white version the solver sees, so the threshold's effect is in sight, with
  * Change (and Remove, where the picture is optional). A drop here goes to this field; a drop
- * anywhere else on the page is the main picture (App).
+ * anywhere else on the page is the main picture (App). `data-drop` names the field, so the page's
+ * drop message can say where a file held over it will go. A file that is not a picture says so.
  */
 
 import { type DragEvent, type JSX, useRef, useState } from 'react';
 import { dragHasFiles, pictureFrom } from '../io/imageLoader';
 import { Button } from './kit/Button';
 import { Icon } from './kit/icons';
+
+/** What a drop of anything but a picture says. */
+export const NOT_A_PICTURE = "That isn't a picture. Use a PNG, JPEG, GIF or WebP file.";
 
 export interface PictureView {
   readonly name: string;
@@ -21,15 +25,28 @@ export interface PictureView {
 export interface ImageDropProps {
   /** The field's name, read with every control ("Picture", "Silhouette"). */
   readonly label: string;
+  /** What a drop here is used as; the page's drop message reads it. */
+  readonly kind: 'picture' | 'silhouette';
   readonly hint: string;
   readonly picture: PictureView | null;
   readonly onFile: (file: File) => void;
   readonly onClear?: () => void;
+  /** A file dropped here that is not a picture. */
+  readonly onReject: (message: string) => void;
   /** A problem reading the last file, shown under the field. */
   readonly error?: string | null;
 }
 
-export function ImageDrop({ label, hint, picture, onFile, onClear, error }: ImageDropProps): JSX.Element {
+export function ImageDrop({
+  label,
+  kind,
+  hint,
+  picture,
+  onFile,
+  onClear,
+  onReject,
+  error,
+}: ImageDropProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const [hovering, setHovering] = useState(false);
   const choose = (): void => inputRef.current?.click();
@@ -41,11 +58,11 @@ export function ImageDrop({ label, hint, picture, onFile, onClear, error }: Imag
     setHovering(false);
     const file = pictureFrom(event.dataTransfer);
     if (file) onFile(file);
+    else onReject(NOT_A_PICTURE);
   };
   const onDragOver = (event: DragEvent<HTMLDivElement>): void => {
     if (!dragHasFiles(event.dataTransfer)) return;
     event.preventDefault();
-    event.stopPropagation();
     setHovering(true);
   };
   const lower = label.toLowerCase();
@@ -53,11 +70,14 @@ export function ImageDrop({ label, hint, picture, onFile, onClear, error }: Imag
   return (
     <div
       className="pic"
+      data-drop={kind}
       data-hover={hovering ? 'true' : undefined}
       onDrop={onDrop}
       onDragOver={onDragOver}
-      onDragLeave={(): void => {
-        setHovering(false);
+      onDragLeave={(event): void => {
+        // Moving onto a child is not leaving the field.
+        const to = event.relatedTarget;
+        if (!(to instanceof Node && event.currentTarget.contains(to))) setHovering(false);
       }}
     >
       {picture ? (
@@ -68,7 +88,10 @@ export function ImageDrop({ label, hint, picture, onFile, onClear, error }: Imag
               <figcaption>As given</figcaption>
             </figure>
             <figure className="pic__thumb">
-              <img src={picture.maskUrl} alt={`${label} in black and white, as the blocks will cast it`} />
+              <img
+                src={picture.maskUrl}
+                alt={`${label} in black and white, as the blocks will cast it`}
+              />
               <figcaption>As a shadow</figcaption>
             </figure>
           </div>

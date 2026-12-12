@@ -61,3 +61,37 @@ export function lampHeightFromGnomon(shadowTipMm: number): number | null {
   if (!(shadowTipMm > GNOMON_RADIUS_MM)) return null;
   return (GNOMON_HEIGHT_MM * shadowTipMm) / (shadowTipMm - GNOMON_RADIUS_MM);
 }
+
+/**
+ * The settings under "More options", in their order there: what "<n> changed" counts and what
+ * "Reset all" puts back. The rail's own sliders and Shuffle are not among them.
+ */
+export const MORE_OPTIONS: readonly (keyof Settings)[] = [
+  'threshold',
+  'boardLongMm',
+  'gapMm',
+  'tileStyle',
+  'lampHeightMm',
+  'glassDiameterMm',
+  'emitterLateralMm',
+  'emitterAxialMm',
+  'autoLamp',
+];
+
+/** How many of `keys` differ from their defaults. */
+export function changedCount(
+  settings: Settings,
+  keys: readonly (keyof Settings)[] = MORE_OPTIONS,
+): number {
+  return keys.filter((k) => settings[k] !== DEFAULT_SETTINGS[k]).length;
+}
+
+/** `settings` with `keys` back at their defaults. */
+export function resetKeys(
+  settings: Settings,
+  keys: readonly (keyof Settings)[] = MORE_OPTIONS,
+): Settings {
+  const out: Record<string, unknown> = { ...settings };
+  for (const k of keys) out[k] = DEFAULT_SETTINGS[k];
+  return out as unknown as Settings;
+}

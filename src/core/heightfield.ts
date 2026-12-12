@@ -37,26 +37,37 @@ export function rasterizeOnto(
   pieces: readonly Piece[],
   grid: GridSpec,
 ): Heightfield {
-  const heights = new Float32Array(grid.width * grid.height);
-  const ids = new Int32Array(grid.width * grid.height).fill(-1);
+  const hf = { grid, heights: new Float32Array(grid.width * grid.height), ids: new Int32Array(grid.width * grid.height).fill(-1) };
   pieces.forEach((piece, index) => {
-    forEachPixelInRing(grid, piece.footprint, (i, px, py) => {
-      const w = pixelToWorld(grid, px, py);
-      const r = Math.hypot(w.x - scene.lamp.x, w.y - scene.lamp.y);
-      const h = Math.max(
-        piece.minHeightMm,
-        Math.min(
-          coneHeight(scene, profile, w.x, w.y),
-          planeHeight(piece.plane, w.x, w.y),
-          glassClearHeight(scene, r),
-        ),
-      );
-      heights[i] = h;
-      ids[i] = index;
-      return true;
-    });
+    rasterizePiece(scene, profile, piece, index, hf);
   });
-  return { grid, heights, ids };
+  return hf;
+}
+
+/** Write one piece's pixels, as `index`, into a heightfield (over whatever was there). */
+export function rasterizePiece(
+  scene: Scene,
+  profile: PolarProfile,
+  piece: Piece,
+  index: number,
+  hf: Heightfield,
+): void {
+  const { grid, heights, ids } = hf;
+  forEachPixelInRing(grid, piece.footprint, (i, px, py) => {
+    const w = pixelToWorld(grid, px, py);
+    const r = Math.hypot(w.x - scene.lamp.x, w.y - scene.lamp.y);
+    const h = Math.max(
+      piece.minHeightMm,
+      Math.min(
+        coneHeight(scene, profile, w.x, w.y),
+        planeHeight(piece.plane, w.x, w.y),
+        glassClearHeight(scene, r),
+      ),
+    );
+    heights[i] = h;
+    ids[i] = index;
+    return true;
+  });
 }
 
 /** Tallest solid in the field. */
