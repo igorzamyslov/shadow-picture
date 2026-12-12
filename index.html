@@ -3,10 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Turn a picture into 3D-printable blocks round a lamp: lit, their shadow draws the picture."
+    />
+    <meta name="theme-color" content="#f4f3ef" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <title>Shadow Picture</title>
+    <!-- The colour scheme before first paint, so there is no flash (src/ui/theme.ts does the rest). -->
+    <!-- prettier-ignore -->
+    <script>(function(){var t="system";try{var s=localStorage.getItem("shadow-picture:theme");if(s==="light"||s==="dark")t=s}catch(e){}var d=t==="dark"||(t==="system"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";var m=document.querySelector('meta[name="theme-color"]');if(m&&d)m.setAttribute("content","#1b1a17")})();</script>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>This app needs JavaScript.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

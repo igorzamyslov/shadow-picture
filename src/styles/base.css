@@ -1,0 +1,103 @@
+/*
+ * Base: the page, its type, the focus ring, and the helper classes. The insert generator's
+ * styles/base.css, on the tokens.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font: 400 15px/normal var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+/* A phone reads at 16 px (and iOS does not zoom into a 16 px field). */
+@media (width < 760px) {
+  body {
+    font-size: 16px;
+  }
+}
+
+p {
+  line-height: 1.5;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+/* Every control shows where the keyboard is. */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* A field with focus: a 1.5 px ink border and a glow, and no outline on top. */
+.field-box:focus-within,
+input[type="text"]:focus-visible,
+select:focus-visible {
+  border: 1.5px solid var(--ink);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--field-glow);
+}
+
+.field-box input:focus-visible {
+  outline: none;
+}
+
+input[type="range"] {
+  width: 100%;
+  min-height: var(--control-h);
+  margin: 0;
+  accent-color: var(--focus);
+  cursor: pointer;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Motion is short and functional; reduced motion has none. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+}

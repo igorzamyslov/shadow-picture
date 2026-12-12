@@ -1,0 +1,70 @@
+/**
+ * The pill button (the insert generator's src/kit/Button.tsx). A blocked action stays focusable and
+ * says why: `aria-disabled="true"` and `aria-describedby` pointing at a visually hidden sentence,
+ * never the `disabled` attribute.
+ */
+
+import { type JSX, type ReactNode, useId } from 'react';
+import { Icon, type IconName } from './icons';
+
+export interface ButtonProps {
+  readonly variant?: 'primary' | 'secondary' | 'quiet' | 'soft';
+  readonly icon?: IconName;
+  /** Present: the button is blocked and this says why. */
+  readonly blockedReason?: string | undefined;
+  readonly wide?: boolean;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+  readonly title?: string;
+}
+
+export function Button({
+  variant = 'secondary',
+  icon,
+  blockedReason,
+  wide = false,
+  onClick,
+  children,
+  title,
+}: ButtonProps): JSX.Element {
+  const id = useId();
+  const blocked = blockedReason !== undefined;
+  return (
+    <>
+      <button
+        type="button"
+        className={`k-btn k-btn--${variant}${wide ? ' k-btn--wide' : ''}`}
+        aria-disabled={blocked ? 'true' : undefined}
+        aria-describedby={blocked ? id : undefined}
+        title={blocked ? blockedReason : title}
+        onClick={(): void => {
+          if (!blocked) onClick();
+        }}
+      >
+        {icon && <Icon name={icon} size={16} />}
+        {children}
+      </button>
+      {blocked && (
+        <span id={id} className="visually-hidden">
+          {blockedReason}
+        </span>
+      )}
+    </>
+  );
+}
+
+export function IconButton({
+  icon,
+  label,
+  onClick,
+}: {
+  readonly icon: IconName;
+  readonly label: string;
+  readonly onClick: () => void;
+}): JSX.Element {
+  return (
+    <button type="button" className="k-iconbtn" aria-label={label} title={label} onClick={onClick}>
+      <Icon name={icon} size={18} />
+    </button>
+  );
+}

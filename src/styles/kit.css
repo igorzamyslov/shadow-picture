@@ -1,0 +1,539 @@
+/*
+ * The kit: the insert generator's primitives (its src/kit/kit.css), same class names and anatomy,
+ * tokens only. Components in src/ui/kit/. Breakpoints are the reference's: 760 (phone).
+ */
+
+/* ---- Button: a pill, 44 px ---- */
+.k-btn {
+  --k-bg: var(--sheet);
+  --k-fg: var(--ink);
+  --k-edge: transparent;
+
+  display: inline-flex;
+  flex: none;
+  gap: var(--s-6);
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  margin: 0;
+  padding: 0 var(--s-14);
+  border: 1px solid var(--k-edge);
+  border-radius: var(--r-pill);
+  background: var(--k-bg);
+  color: var(--k-fg);
+  font: 600 var(--text-sm) / 1.2 var(--font-ui);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* Ink with white words: the one thing to do next. */
+.k-btn--primary {
+  --k-bg: var(--ink);
+  --k-fg: var(--sheet);
+
+  padding: 0 var(--s-18);
+  font-size: inherit;
+}
+
+.k-btn--secondary {
+  --k-bg: var(--sheet);
+  --k-edge: var(--field-line);
+}
+
+.k-btn--quiet {
+  --k-bg: transparent;
+  --k-fg: var(--muted-strong);
+}
+
+.k-btn--soft {
+  --k-bg: var(--page);
+}
+
+.k-btn--wide {
+  width: 100%;
+}
+
+/* Blocked: still focusable, and its reason is read with it. */
+.k-btn[aria-disabled="true"] {
+  --k-bg: var(--rule);
+  --k-fg: var(--muted-strong);
+  --k-edge: transparent;
+
+  cursor: not-allowed;
+}
+
+.k-btn:hover:not([aria-disabled="true"]) {
+  filter: brightness(0.97);
+}
+
+.k-btn--primary:hover:not([aria-disabled="true"]) {
+  filter: none;
+  opacity: 0.9;
+}
+
+/* ---- IconButton: 44 px round, an icon and no words ---- */
+.k-iconbtn {
+  --k-bg: transparent;
+  --k-fg: var(--ink);
+  --k-edge: transparent;
+
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--k-edge);
+  border-radius: var(--r-pill);
+  background: var(--k-bg);
+  color: var(--k-fg);
+  cursor: pointer;
+}
+
+.k-iconbtn:hover {
+  background: var(--fill-quiet);
+}
+
+/* ---- Field: the label above, a box with the value and its unit ---- */
+.k-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  min-width: 0;
+}
+
+.k-field__label {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.k-field__box {
+  display: flex;
+  gap: var(--s-4);
+  align-items: center;
+  height: var(--field-h-compact);
+  padding: 0 var(--s-12);
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-field);
+  background: var(--sheet);
+}
+
+.k-field .k-field__input {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 var(--text-field) / 1.2 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.k-field .k-field__input::-webkit-inner-spin-button,
+.k-field .k-field__input::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.k-field .k-field__box .k-field__input:focus-visible {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+
+.k-field__unit {
+  flex: none;
+  color: var(--muted);
+}
+
+.k-field__error {
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: var(--text-xs);
+}
+
+/* A slider: its label and value over the track, the two ends' words under it. */
+.k-slider__head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-8);
+}
+
+.k-slider__label {
+  font-weight: 600;
+}
+
+.k-slider__value {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-slider__ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: calc(-1 * var(--s-8));
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+/* ---- Segmented: one of a few, a raised thumb on a pill track ---- */
+.k-seg {
+  display: inline-flex;
+  padding: var(--s-3);
+  border-radius: var(--r-pill);
+  background: var(--fill-quiet);
+}
+
+.k-seg[data-tone="track"] {
+  background: var(--track);
+}
+
+.k-seg--stretch {
+  display: flex;
+}
+
+.k-seg__item {
+  --k-bg: transparent;
+
+  flex: 0 1 auto;
+  height: var(--control-h);
+  margin: 0;
+  padding: 0 var(--s-16);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--k-bg);
+  color: var(--muted-strong);
+  font: 500 var(--text-sm) / 1.2 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.k-seg--stretch .k-seg__item {
+  flex: 1 1 0;
+  padding: 0 var(--s-4);
+}
+
+.k-seg__item[aria-pressed="true"] {
+  --k-bg: var(--thumb);
+
+  box-shadow: var(--shadow-thumb);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ---- ChoiceChips: pressed pills ---- */
+.k-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+
+.k-chip {
+  --k-bg: var(--sheet);
+
+  display: inline-flex;
+  gap: var(--s-8);
+  align-items: center;
+  height: var(--control-h);
+  margin: 0;
+  padding: 0 var(--s-14);
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-pill);
+  background: var(--k-bg);
+  color: var(--ink);
+  font: 400 var(--text-sm) / 1.2 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.k-chip[aria-pressed="true"] {
+  --k-bg: var(--ink);
+
+  border: 1.5px solid var(--ink);
+  color: var(--sheet);
+  font-weight: 600;
+}
+
+/* The colour a chip stands for (an outline in the 3D view). */
+.k-chip__swatch {
+  width: 12px; /* one-off */
+  height: 3px; /* one-off: a line */
+  border-radius: var(--r-pill);
+  background: var(--swatch);
+  box-shadow: 0 0 0 1px var(--sheet);
+}
+
+/* ---- CheckRow: the words on the left, a 22 px checkbox on the right ---- */
+.k-check {
+  display: flex;
+  gap: var(--s-12);
+  align-items: center;
+  min-height: var(--row-min);
+  cursor: pointer;
+}
+
+.k-check__text {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.k-check__label {
+  font-weight: 600;
+}
+
+.k-check__hint {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.k-check .k-check__box {
+  flex: none;
+  width: 22px; /* the boards' checkbox */
+  height: 22px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+/* ---- StatusHeading: a tone's round icon, the h1 and a line; controls to the right ---- */
+.k-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-14);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.k-status__lead {
+  display: flex;
+  gap: var(--s-14);
+  align-items: center;
+  min-width: 0;
+}
+
+.k-status__icon {
+  --status-bg: var(--icon-ground);
+  --status-fg: var(--muted);
+
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--status-icon);
+  height: var(--status-icon);
+  border-radius: var(--r-pill);
+  background: var(--status-bg);
+  color: var(--status-fg);
+}
+
+.k-status[data-tone="fit"] .k-status__icon {
+  --status-bg: var(--fit-bg);
+  --status-fg: var(--ok);
+}
+
+.k-status[data-tone="info"] .k-status__icon {
+  --status-bg: var(--info-bg);
+  --status-fg: var(--focus);
+}
+
+/* The arc of a solve under way turns, so a cold start does not look like a stuck page. */
+.k-status[data-tone="info"] .k-status__icon > svg {
+  animation: k-spin 0.9s linear infinite;
+}
+
+@keyframes k-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.k-status[data-tone="warn"] .k-status__icon {
+  --status-bg: var(--warn-bg);
+  --status-fg: var(--warn-icon);
+}
+
+.k-status[data-tone="error"] .k-status__icon {
+  --status-bg: var(--danger-bg);
+  --status-fg: var(--danger);
+}
+
+.k-status__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  min-height: calc(var(--h1) * 1.2 + var(--s-2) + 18px);
+}
+
+.k-status__title {
+  margin: 0;
+  font: 700 var(--h1) / 1.2 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.k-status__line {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.k-status__extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-10);
+  align-items: center;
+}
+
+@media (width < 760px) {
+  .k-status__icon {
+    width: var(--status-icon-phone);
+    height: var(--status-icon-phone);
+  }
+
+  .k-status__title {
+    font-size: var(--h1-phone);
+  }
+
+  .k-status__text {
+    min-height: 0;
+  }
+}
+
+/* ---- Notice: a banner with a bold lead, its words and up to two pills ---- */
+.k-notice {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-12);
+  align-items: center;
+  padding: var(--s-12) var(--s-14);
+  border-radius: var(--r-card);
+  background: var(--info-bg);
+  color: var(--info-ink);
+}
+
+.k-notice[data-tone="warn"] {
+  background: var(--warn-bg);
+  color: var(--warn-ink-strong);
+}
+
+.k-notice[data-tone="error"] {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.k-notice__text {
+  flex: 1 1 280px;
+  margin: 0;
+  line-height: 1.45;
+}
+
+.k-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+
+.k-notice .k-btn--secondary {
+  --k-edge: var(--line-strong);
+}
+
+.k-notice[data-closable="true"] {
+  min-height: 48px;
+  padding-inline-end: 60px;
+}
+
+.k-notice__close {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: var(--s-8);
+  display: flex;
+  transform: translateY(-50%);
+}
+
+.k-notice__close .k-iconbtn {
+  width: 40px;
+  height: 40px;
+  color: inherit;
+}
+
+/* ---- Disclosure: "More options" ---- */
+.k-disclosure {
+  display: flex;
+  flex-direction: column;
+  border-block: 1px solid var(--rule-soft);
+}
+
+.k-disclosure + .k-disclosure {
+  border-top: 0;
+}
+
+.k-disclosure__button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 60px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.k-disclosure__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.k-disclosure__title {
+  font-weight: 600;
+}
+
+.k-disclosure__summary {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.k-disclosure__chevron {
+  display: flex;
+  flex: none;
+  transition: transform 200ms;
+}
+
+.k-disclosure__button[aria-expanded="true"] .k-disclosure__chevron {
+  transform: rotate(180deg);
+}
+
+.k-disclosure__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-18);
+  padding: var(--s-4) 0 var(--s-18);
+}
+
+/* ---- Pill: a one-line message over the 3D view ---- */
+.k-pill {
+  display: inline-flex;
+  gap: var(--s-8);
+  align-items: center;
+  max-width: 100%;
+  padding: var(--s-8) var(--s-14);
+  border-radius: var(--r-pill);
+  background: var(--sheet);
+  box-shadow: var(--shadow-bar);
+  color: var(--ink);
+  font: 600 var(--text-sm) / 1.2 var(--font-ui);
+  white-space: nowrap;
+}

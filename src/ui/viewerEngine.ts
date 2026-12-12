@@ -32,7 +32,7 @@ const FRAME_MARGIN = 1.12;
 const FRAME_THICKNESS_MM = 14;
 const FRAME_DEPTH_FRACTION = 0.16;
 
-const ROOM_OFF = 0x2a2928;
+const ROOM_OFF_DEFAULT = 0xf4f3ef;
 const ROOM_ON = 0x0b0908;
 const WARM = 0xffd29a;
 
@@ -50,6 +50,12 @@ export interface ViewerEngine {
   readonly setLampOn: (on: boolean) => void;
   readonly setOutlines: (outlines: ViewerOutlines) => void;
   readonly setBoardClick: (handler: ((p: Vec2) => void) | null) => void;
+  /** The room's colour with the lamp off: the page's own (`--page`), so the board sits on the page. */
+  readonly setRoomColor: (css: string) => void;
+  /** Back to the camera the view opened with. */
+  readonly resetView: () => void;
+  /** Smooth orbiting (damping) unless the person asked for less motion. */
+  readonly setReducedMotion: (reduce: boolean) => void;
   readonly dispose: () => void;
 }
 
@@ -108,7 +114,8 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   container.appendChild(renderer.domElement);
 
   const world = new THREE.Scene();
-  world.background = new THREE.Color(ROOM_OFF);
+  let roomOff = new THREE.Color(ROOM_OFF_DEFAULT);
+  world.background = roomOff.clone();
   const camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 1, 10000);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -197,7 +204,7 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   let boardSize = { width: 400, height: 400 };
 
   function applyLampState(): void {
-    world.background = new THREE.Color(lampOn ? ROOM_ON : ROOM_OFF);
+    world.background = lampOn ? new THREE.Color(ROOM_ON) : roomOff.clone();
     hemi.visible = !lampOn;
     sun.visible = !lampOn;
     ambientOn.visible = lampOn;
@@ -231,6 +238,28 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     wall(t, height, -width / 2 - t / 2, 0);
     wall(t, height, width / 2 + t / 2, 0);
 
+    placeCamera();
+
+    const span = Math.max(width, height) / 2 + t;
+    const cam = sun.shadow.camera;
+    cam.left = -span;
+    cam.right = span;
+    cam.top = span;
+    cam.bottom = -span;
+    cam.near = 1;
+    cam.far = span * 8;
+    cam.updateProjectionMatrix();
+    // Top-front, a little left: the soft key light of a room ceiling.
+    sun.position.set(-0.25 * span, 1.1 * span, 2.2 * span);
+    sun.target.position.set(0, 0, 0);
+    lamp.shadow.camera.far = Math.hypot(width, height) * 1.2;
+  }
+
+  /** The opening camera: the framed board, a few degrees off axis, filling the view's aspect. */
+  function placeCamera(): void {
+    const { width, height } = boardSize;
+    const depth = FRAME_DEPTH_FRACTION * Math.max(width, height);
+    const t = FRAME_THICKNESS_MM;
     const outerW = width + 2 * t;
     const outerH = height + 2 * t;
     const half = (FOV_DEG * Math.PI) / 360;
@@ -248,20 +277,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     camera.updateProjectionMatrix();
     controls.target.set(0, 0, 0);
     controls.update();
-
-    const span = Math.max(width, height) / 2 + t;
-    const cam = sun.shadow.camera;
-    cam.left = -span;
-    cam.right = span;
-    cam.top = span;
-    cam.bottom = -span;
-    cam.near = 1;
-    cam.far = span * 8;
-    cam.updateProjectionMatrix();
-    // Top-front, a little left: the soft key light of a room ceiling.
-    sun.position.set(-0.25 * span, 1.1 * span, 2.2 * span);
-    sun.target.position.set(0, 0, 0);
-    lamp.shadow.camera.far = Math.hypot(width, height) * 1.2;
   }
 
   function setScene(scene: Scene): void {
@@ -362,6 +377,66 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   renderer.domElement.addEventListener('pointerdown', onDown);
   renderer.domElement.addEventListener('pointerup', onUp);
 
+  // --- keyboard: the canvas is a tab stop ----------------------------------
+  // Arrows turn the board about its centre, + and − zoom, 0 puts the camera back.
+  const spherical = new THREE.Spherical();
+  const offset = new THREE.Vector3();
+  const STEP = (6 * Math.PI) / 180;
+  const onKey = (e: KeyboardEvent): void => {
+    let turn = 0;
+    let tilt = 0;
+    let zoom = 1;
+    switch (e.key) {
+      case 'ArrowLeft':
+        turn = -STEP;
+        break;
+      case 'ArrowRight':
+        turn = STEP;
+        break;
+      case 'ArrowUp':
+        tilt = -STEP;
+        break;
+      case 'ArrowDown':
+        tilt = STEP;
+        break;
+      case '+':
+      case '=':
+        zoom = 0.9;
+        break;
+      case '-':
+      case '_':
+        zoom = 1 / 0.9;
+        break;
+      case '0':
+      case 'Home':
+        e.preventDefault();
+        placeCamera();
+        return;
+      default:
+        return;
+    }
+    e.preventDefault();
+    // The board stands in the xy-plane facing +z: orbit about the y axis and tilt towards it.
+    offset.copy(camera.position).sub(controls.target);
+    const y2z = new THREE.Quaternion().setFromUnitVectors(camera.up, new THREE.Vector3(0, 1, 0));
+    offset.applyQuaternion(y2z);
+    spherical.setFromVector3(offset);
+    spherical.theta += turn;
+    spherical.phi = Math.min(Math.PI - 0.05, Math.max(0.05, spherical.phi + tilt));
+    spherical.radius *= zoom;
+    offset.setFromSpherical(spherical).applyQuaternion(y2z.invert());
+    camera.position.copy(controls.target).add(offset);
+    camera.lookAt(controls.target);
+    controls.update();
+  };
+  renderer.domElement.tabIndex = 0;
+  renderer.domElement.setAttribute('role', 'img');
+  renderer.domElement.setAttribute(
+    'aria-label',
+    'The board and its blocks in 3D. Drag or use the arrow keys to turn it, scroll or press plus and minus to zoom, 0 to reset.',
+  );
+  renderer.domElement.addEventListener('keydown', onKey);
+
   function resize(): void {
     const w = container.clientWidth;
     const h = container.clientHeight;
@@ -398,11 +473,21 @@ export function createViewer(container: HTMLElement): ViewerEngine {
       clickHandler = handler;
       renderer.domElement.style.cursor = handler ? 'crosshair' : '';
     },
+    setRoomColor: (css: string): void => {
+      if (css === '') return;
+      roomOff = new THREE.Color(css);
+      applyLampState();
+    },
+    resetView: placeCamera,
+    setReducedMotion: (reduce: boolean): void => {
+      controls.enableDamping = !reduce;
+    },
     dispose: (): void => {
       cancelAnimationFrame(raf);
       observer.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointerup', onUp);
+      renderer.domElement.removeEventListener('keydown', onKey);
       controls.dispose();
       world.traverse((obj) => {
         // `instanceof Mesh` narrows to Mesh<any>; go through unknown.

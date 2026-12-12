@@ -15,6 +15,8 @@ import { DEFAULT_MOSAIC_GAP_MM, type TileStyle } from '../src/core/mosaic';
 import { type RasterImage, gridAtResolution } from '../src/core/raster';
 import { defaultScene } from '../src/core/scene';
 import { renderHeightMap, renderLitBoard, renderShadow } from '../src/core/simulate';
+import { CLUSTER_ZONE_FACTOR } from '../src/core/metrics';
+import { binOfDirection } from '../src/core/profile';
 import { defaultSolveOptions, solve } from '../src/core/solve';
 
 const OUT = new URL('./out/', import.meta.url).pathname;
@@ -88,11 +90,50 @@ function run(c: Case): void {
     tgt.data[i * 4 + 2] = v;
     tgt.data[i * 4 + 3] = 255;
   }
-  const strip = new PanelStrip(PANEL, PANEL, c.silhouette ? 4 : 3, 10);
+  const strip = new PanelStrip(PANEL, PANEL, 4, 10);
   blit(strip, 0, tgt);
   blit(strip, 1, lit);
   blit(strip, 2, heights);
-  if (c.silhouette) {
+  if (!c.silhouette) {
+    // Scatter: where the shadow is wrong. Red: picture left lit beyond the
+    // cluster; blue: shadow where the picture is light; pale red: lit inside
+    // the cluster zone (the intended inner leak); yellow: footprints.
+    const leak: RasterImage = { width: hf.grid.width, height: hf.grid.height, data: new Uint8ClampedArray(hf.grid.width * hf.grid.height * 4) };
+    const px = hf.grid.board.width / hf.grid.width;
+    const prof = assembly.profile;
+    for (let i = 0; i < hf.ids.length; i++) {
+      const x = -hf.grid.board.width / 2 + ((i % hf.grid.width) + 0.5) * px;
+      const y = hf.grid.board.height / 2 - (Math.floor(i / hf.grid.width) + 0.5) * px;
+      const dx = x - prof.center.x;
+      const dy = y - prof.center.y;
+      const b1 = prof.runs[binOfDirection(prof.bins, dx, dy)]?.[0]?.b;
+      const zone = b1 !== undefined && Math.hypot(dx, dy) <= assembly.clusterSize * b1 * CLUSTER_ZONE_FACTOR;
+      const inT = target.data[i] === 1;
+      const dark = (field.data[i] ?? 0) >= 0.5;
+      let rgb: [number, number, number] = inT ? (dark ? [70, 70, 70] : zone ? [240, 170, 170] : [230, 0, 0]) : dark ? [0, 90, 255] : [245, 245, 245];
+      if ((hf.ids[i] ?? -1) >= 0) rgb = [230, 200, 60];
+      leak.data.set([...rgb, 255], i * 4);
+    }
+    blit(strip, 3, leak);
+    // And at full resolution, to see a sliver: the whole board, or the
+    // window LEAK_WINDOW="x,y,size" (mm, board coordinates, y up) × 3.
+    const win = (process.env['LEAK_WINDOW'] ?? '').split(',').map(Number);
+    const [wx = 0, wy = 0, ws = 0] = win;
+    const zoom = win.length === 3 && ws > 0 ? 3 : 1;
+    const x0 = zoom > 1 ? Math.round((wx + hf.grid.board.width / 2) / px) : 0;
+    const y0 = zoom > 1 ? Math.round((hf.grid.board.height / 2 - wy - ws) / px) : 0;
+    const side = zoom > 1 ? Math.round(ws / px) : leak.width;
+    const full = new PanelStrip(side * zoom, side * zoom, 1, 0);
+    for (let y = 0; y < side * zoom; y++) {
+      for (let x = 0; x < side * zoom; x++) {
+        const sx = x0 + Math.floor(x / zoom);
+        const sy = y0 + Math.floor(y / zoom);
+        const k = (sy * leak.width + sx) * 4;
+        full.set(0, x, y, leak.data[k] ?? 0, leak.data[k + 1] ?? 0, leak.data[k + 2] ?? 0);
+      }
+    }
+    full.write(`${OUT}${c.file}-leak.png`);
+  } else {
     // Mosaic: the tiles up close — a 200 mm window round the lamp at 2 px/mm.
     const fine = rasterizeAssembly(assembly.scene, assembly.profile, assembly.pieces, 0.25);
     const zoom = renderHeightMap(assembly.scene, fine, assembly.pieces);
@@ -139,6 +180,7 @@ const cases: Case[] = [
   { file: 'blob', target: 'blob' },
   { file: 'head', target: 'head' },
   { file: 'bird', target: 'bird' },
+  { file: 'bird-thin', target: 'bird-thin' },
   { file: 'heart-face', target: 'head', silhouette: 'heart', style: 'shards' },
   { file: 'disc-face-masonry', target: 'head', silhouette: 'trench-disc', style: 'masonry' },
 ];

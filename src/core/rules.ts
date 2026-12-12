@@ -12,6 +12,7 @@ import {
   boundsOverlap,
   convexHull,
   convexInradius,
+  distanceToSegment,
   inradius,
   isConvex,
   minWidth,
@@ -64,6 +65,9 @@ export function footprintWidth(ring: Ring, inr: number): number {
  * stands alone. A convex ring gives its caliper width wherever the disc covers
  * it, and a sharp corner is judged with the body behind it, not as a fin.
  * Returns the worst `h − 3·w` (≤ 0 passes) and the height and width there.
+ * A failing worst is exact; when everything passes, the excess reported is
+ * ≤ 0 but not necessarily the tightest margin (points that clearly pass are
+ * not measured).
  */
 export function localWidthExcess(
   scene: Scene,
@@ -71,7 +75,9 @@ export function localWidthExcess(
   piece: Piece,
 ): { excess: number; heightMm: number; widthMm: number } {
   const ring = piece.footprint;
-  const pts = footprintSamples(piece, 0.5);
+  // The 0.5 mm samples and their hulls are the expensive part: built only
+  // for a point that might fail.
+  let pts: { x: number; y: number }[] | null = null;
   const whole = minWidth(convexHull(ring));
   let worst = { excess: Number.NEGATIVE_INFINITY, heightMm: 0, widthMm: whole };
   for (const p of footprintSamples(piece, 1)) {
@@ -81,11 +87,33 @@ export function localWidthExcess(
     const r2 = h * h;
     let all = true;
     for (const v of ring) if ((v.x - p.x) ** 2 + (v.y - p.y) ** 2 > r2) all = false;
-    const w = all ? whole : minWidth(convexHull(pts.filter((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 <= r2)));
+    let w: number;
+    if (all) w = whole;
+    else {
+      // The part within h of p holds the disc of radius min(h, depth) about
+      // p, so its width is at least twice that: a point deep enough inside
+      // passes without building the hull, and cannot set the worst excess
+      // once one is negative.
+      const lower = 2 * Math.min(h, depthInRing(ring, p));
+      if (h - MAX_HEIGHT_TO_WIDTH * lower <= Math.min(0, worst.excess)) continue;
+      pts ??= footprintSamples(piece, 0.5);
+      w = minWidth(convexHull(pts.filter((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 <= r2)));
+    }
     const excess = h - MAX_HEIGHT_TO_WIDTH * w;
     if (excess > worst.excess) worst = { excess, heightMm: h, widthMm: w };
   }
   return worst;
+}
+
+/** Distance from `p` to the nearest edge of `ring`. */
+function depthInRing(ring: Ring, p: { x: number; y: number }): number {
+  let d = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (a && b) d = Math.min(d, distanceToSegment(p, a, b));
+  }
+  return d;
 }
 
 /** Every build rule a single piece breaks; empty when it is printable and placeable. */

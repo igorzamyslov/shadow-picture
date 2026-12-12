@@ -1,0 +1,200 @@
+/*
+ * The tokens. Names and values are the insert generator's (its src/styles/tokens.css), so the two
+ * apps read as siblings: the same warm page, ink, meaning colours, spacing scale, radii and sizes.
+ * Only what this app uses is here; nothing specific to that app (kind hues, the logo's squares, the
+ * box's plan colours) came across.
+ *
+ * Hex lives only in this file. Light is the default; the dark block at the end is chosen by
+ * `data-theme="dark"` on <html> (src/ui/theme.ts, and the script in index.html before first paint).
+ * Text keeps 4.5:1 and edges 3:1 in both schemes.
+ */
+:root {
+  color-scheme: light;
+
+  /* Faces, with system fallbacks. The reference self-hosts Bricolage Grotesque and Figtree from @fontsource. */
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-ui: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Surfaces. */
+  --page: #f4f3ef;
+  --sheet: #ffffff;
+  --row: #faf9f6;
+  --fill-quiet: #efede7;
+  --chip: #e9e5db;
+  --track: #e9e7e0;
+  --thumb: var(--sheet);
+  --icon-ground: #edeae2;
+  --scrim-see: rgb(29 31 28 / 49%);
+
+  /* Lines. */
+  --rule: #e4e1d9;
+  --rule-soft: #eeebe4;
+  --field-line: #dad6cc;
+  --line-strong: #bdb7a9;
+
+  /* Ink. */
+  --ink: #1d1f1c;
+  --muted: #5f625c;
+  --muted-strong: #3e413c;
+  --ink-dim: #4a4d47;
+  --ink-off: #6b6e68;
+
+  /* The empty drop area: the insert generator's empty box. */
+  --box: #d3cdbf;
+  --box-edge: #bfb8a8;
+  --box-dash: #8c8778;
+  --edge: var(--box-dash);
+
+  /* Focus. */
+  --focus: #2f5bb8;
+  --focus-wash: #e6eefc;
+  --field-glow: #cfdcf6;
+
+  /* Meaning: info, fit, error, warning, changed. */
+  --info-bg: #e6eefc;
+  --info-ink: #1b3d7a;
+  --fit-bg: #ddf0e3;
+  --ok: #2b7247;
+  --danger: #b4321f;
+  --danger-bg: #fbe4e0;
+  --danger-ink: #8a2414;
+  --warn: #c2620f;
+  --warn-bg: #fce6cf;
+  --warn-ink: #7a3a08;
+  --warn-ink-strong: #5a2a06;
+  --warn-icon: #9a4a0b;
+  --changed: #3f6fd1;
+  --changed-ink: #22457e;
+
+  /* The 3D view's outline colours: the picture's and the silhouette's (also their chips' swatches). */
+  --outline-picture: #ff5544; /* the 3D view draws the lines in these (viewerEngine.ts) */
+  --outline-silhouette: #55c8ff;
+
+  /* Paper: thumbnails of the black-and-white picture are drawn on white whatever the theme. */
+  --paper-white: #ffffff;
+
+  /* Shadows and rings. */
+  --shadow-menu: 0 16px 40px rgba(29, 31, 28, 0.18);
+  --shadow-bar: 0 6px 18px rgba(29, 31, 28, 0.08);
+  --shadow-thumb: 0 1px 2px rgba(29, 31, 28, 0.12);
+  --shadow-toast: 0 10px 24px rgba(29, 31, 28, 0.18);
+  --shadow-sheet: 0 1px 0 rgb(29 31 28 / 8%), 0 10px 24px -14px rgb(29 31 28 / 30%);
+
+  /* Spacing scale. One-off values stay literal where used, with a comment. */
+  --s-2: 2px;
+  --s-3: 3px;
+  --s-4: 4px;
+  --s-5: 5px;
+  --s-6: 6px;
+  --s-8: 8px;
+  --s-10: 10px;
+  --s-12: 12px;
+  --s-14: 14px;
+  --s-16: 16px;
+  --s-18: 18px;
+  --s-20: 20px;
+  --s-22: 22px;
+  --s-24: 24px;
+  --s-28: 28px;
+  --s-32: 32px;
+  --s-40: 40px;
+
+  /* Radii. */
+  --r-pill: 999px;
+  --r-dialog: 22px;
+  --r-bar: 18px;
+  --r-panel: 16px; /* the 3D view's frame, the empty drop area */
+  --r-card: 14px; /* cards, notices, the example tiles */
+  --r-field: 12px; /* fields, drop zones, rows */
+  --r-tile: 10px; /* thumbnails */
+  --r-icon: 9px;
+  --r-logo: 8px;
+  --r-cell: 6px;
+
+  /* Sizes. */
+  --control-h: 44px; /* buttons and every target */
+  --field-h: 48px;
+  --field-h-compact: 44px;
+  --header-h: 60px;
+  --header-h-phone: 56px;
+  --rail-w: 340px; /* the insert generator's rail runs 300 to 480 px; two thumbnails side by side want 340 */
+  --stage-min: 360px;
+  --block-max: 1600px;
+  --rail-pad: 20px;
+  --stage-pad: 22px 36px 28px;
+  --stage-pad-focus: 28px 40px;
+  --row-min: 52px;
+  --status-icon: 40px;
+  --status-icon-phone: 32px;
+
+  /* Type. Base 15 px (phone 16 px, base.css); weights 400, 500, 600, 700. */
+  --text-sm: 14px;
+  --text-xs: 13px;
+  --text-2xs: 12px;
+  --text-field: 17px;
+  --text-wordmark: 18px;
+  --h1: 28px;
+  --h1-first: 40px;
+  --h1-first-phone: 30px;
+  --h1-phone: 21px;
+  --h2: 20px;
+  --h2-section: 17px;
+  --h3: 15px;
+}
+
+/* Dark. Only what differs from light; sizes, spacing and type are shared. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --page: #1b1a17;
+  --sheet: #25241f;
+  --row: #201f1b;
+  --fill-quiet: #1c1b17;
+  --thumb: #3f3d35;
+  --chip: #36342d;
+  --track: #2e2c26;
+  --icon-ground: #34322b;
+  --scrim-see: rgb(0 0 0 / 60%);
+
+  --rule: #3a382f;
+  --rule-soft: #2e2c26;
+  --field-line: #4d4a40;
+  --line-strong: #6e6a5c;
+
+  --ink: #edebe5;
+  --muted: #aaa79d;
+  --muted-strong: #d0cec5;
+  --ink-dim: #bebbb1;
+  --ink-off: #8f8c82;
+
+  --box: #3a372f;
+  --box-edge: #4e4a3f;
+  --box-dash: #8f8b7e;
+
+  --focus: #8faef0;
+  --focus-wash: #1f2c47;
+  --field-glow: #2c3e66;
+
+  --info-bg: #1f2c47;
+  --info-ink: #bdd0f6;
+  --fit-bg: #1f3527;
+  --ok: #7ccb98;
+  --danger: #ee9884;
+  --danger-bg: #3a2320;
+  --danger-ink: #f6bcae;
+  --warn: #e0a04e;
+  --warn-bg: #3b2c17;
+  --warn-ink: #f0c98f;
+  --warn-ink-strong: #f8dcb2;
+  --warn-icon: #e0a04e;
+  --changed: #8faef0;
+  --changed-ink: #b9ccf1;
+
+
+  --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-bar: 0 6px 18px rgba(0, 0, 0, 0.35);
+  --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-toast: 0 10px 24px rgba(0, 0, 0, 0.5);
+  --shadow-sheet: 0 1px 0 rgb(0 0 0 / 50%), 0 10px 24px -14px rgb(0 0 0 / 80%);
+}

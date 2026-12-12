@@ -1,12 +1,13 @@
 /**
- * Inputs that commit on release.
+ * Inputs that commit on release, in the kit's field anatomy (label above, a box with the value and
+ * its unit).
  *
  * Every committed value starts a solve, so a slider must not commit on each
  * pixel of a drag. Each field keeps a draft while the user is mid-gesture and
  * shows the committed prop otherwise — no effect syncing props into state.
  */
 
-import { type JSX, type ReactNode, useState } from 'react';
+import { type JSX, useId, useState } from 'react';
 
 export interface SliderProps {
   readonly label: string;
@@ -16,24 +17,40 @@ export interface SliderProps {
   readonly step: number;
   /** Words at the two ends, e.g. few ↔ many. */
   readonly ends?: readonly [string, string];
+  /** The value in words, shown at the right of the label and read by a screen reader. */
+  readonly format?: (value: number) => string;
   readonly onCommit: (value: number) => void;
 }
 
-export function Slider({ label, value, min, max, step, ends, onCommit }: SliderProps): JSX.Element {
+export function Slider({ label, value, min, max, step, ends, format, onCommit }: SliderProps): JSX.Element {
   const [draft, setDraft] = useState<number | null>(null);
+  const id = useId();
+  const shown = draft ?? value;
   const commit = (): void => {
     if (draft !== null && draft !== value) onCommit(draft);
     setDraft(null);
   };
+  const words = format?.(shown);
   return (
-    <label className="field">
-      <span className="field__label">{label}</span>
+    <div className="k-field">
+      <span className="k-slider__head">
+        <label className="k-slider__label" htmlFor={id}>
+          {label}
+        </label>
+        {words !== undefined && (
+          <span className="k-slider__value" aria-hidden="true">
+            {words}
+          </span>
+        )}
+      </span>
       <input
+        id={id}
         type="range"
         min={min}
         max={max}
         step={step}
-        value={draft ?? value}
+        value={shown}
+        aria-valuetext={words ?? (ends ? `${String(shown)} (${ends[0]} to ${ends[1]})` : undefined)}
         onChange={(e): void => {
           setDraft(Number(e.target.value));
         }}
@@ -42,17 +59,17 @@ export function Slider({ label, value, min, max, step, ends, onCommit }: SliderP
         onBlur={commit}
       />
       {ends && (
-        <span className="field__ends">
+        <span className="k-slider__ends" aria-hidden="true">
           <span>{ends[0]}</span>
           <span>{ends[1]}</span>
         </span>
       )}
-    </label>
+    </div>
   );
 }
 
 export interface NumberFieldProps {
-  readonly label: ReactNode;
+  readonly label: string;
   readonly value: number;
   readonly min?: number;
   readonly max?: number;
@@ -64,6 +81,7 @@ export interface NumberFieldProps {
 /** A number box that commits on Enter or blur, and ignores junk. */
 export function NumberField({ label, value, min, max, step, unit, onCommit }: NumberFieldProps): JSX.Element {
   const [draft, setDraft] = useState<string | null>(null);
+  const id = useId();
   const commit = (): void => {
     if (draft !== null) {
       const v = Number(draft);
@@ -77,11 +95,16 @@ export function NumberField({ label, value, min, max, step, unit, onCommit }: Nu
     setDraft(null);
   };
   return (
-    <label className="field field--row">
-      <span className="field__label">{label}</span>
-      <span className="field__num">
+    <div className="k-field">
+      <label className="k-field__label" htmlFor={id}>
+        {label}
+      </label>
+      <span className="k-field__box field-box">
         <input
+          id={id}
+          className="k-field__input"
           type="number"
+          inputMode="decimal"
           value={draft ?? String(Math.round(value * 100) / 100)}
           {...(min !== undefined ? { min } : {})}
           {...(max !== undefined ? { max } : {})}
@@ -94,8 +117,38 @@ export function NumberField({ label, value, min, max, step, unit, onCommit }: Nu
             if (e.key === 'Enter') commit();
           }}
         />
-        {unit && <span className="field__unit">{unit}</span>}
+        {unit && <span className="k-field__unit">{unit}</span>}
       </span>
+    </div>
+  );
+}
+
+/** A check row: the words on the left, the box on the right. */
+export function CheckRow({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  readonly label: string;
+  readonly hint?: string;
+  readonly checked: boolean;
+  readonly onChange: (checked: boolean) => void;
+}): JSX.Element {
+  return (
+    <label className="k-check">
+      <span className="k-check__text">
+        <span className="k-check__label">{label}</span>
+        {hint !== undefined && <span className="k-check__hint">{hint}</span>}
+      </span>
+      <input
+        type="checkbox"
+        className="k-check__box"
+        checked={checked}
+        onChange={(e): void => {
+          onChange(e.target.checked);
+        }}
+      />
     </label>
   );
 }

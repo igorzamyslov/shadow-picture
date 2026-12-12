@@ -100,9 +100,13 @@ export interface FilterParams {
 }
 
 /**
- * Amendments 3–4: filter at half the penumbra a rim chip throws at the
- * outline's median radius (never below 1.5 mm) and merge runs closer than the
- * penumbra (never below 10 mm). Detail finer than that cannot survive the lamp.
+ * Amendments 3–4: filter at a third of the penumbra a rim chip throws at
+ * the outline's median radius (never below 1.5 mm) and merge runs closer than
+ * the penumbra (never below 10 mm). Detail finer than that cannot survive the
+ * lamp. A third, not half: an opening that wide rounded off sharp tips (the
+ * bird's beak and wing ends) that the rim chips can still reach, and that
+ * rounding was a large share of the bird's lit area. A quarter sharpened
+ * further but left thin later runs the strays cannot fill densely.
  */
 export function filterParams(scene: Scene, grid: GridSpec, target: Mask, rho: number): FilterParams {
   const quick = buildProfile(grid, target, scene.lamp, { bins: 180, filterRadiusMm: 0, rStepMm: 1 });
@@ -110,7 +114,7 @@ export function filterParams(scene: Scene, grid: GridSpec, target: Mask, rho: nu
   for (const v of firstRunRadii(quick)) if (!Number.isNaN(v)) b1.push(v);
   const b = b1.length > 0 ? percentile(b1, 50) : 0;
   const pen = penumbraMm(scene, rho, b);
-  return { filterRadiusMm: Math.max(pen / 2, 1.5), mergeGapMm: Math.max(10, pen), penumbraMm: pen };
+  return { filterRadiusMm: Math.max(pen * 0.35, 1.5), mergeGapMm: Math.max(10, pen), penumbraMm: pen };
 }
 
 function emptyProfile(scene: Scene): PolarProfile {

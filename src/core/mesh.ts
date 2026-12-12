@@ -10,8 +10,15 @@
 
 import { pieceTopHeight } from './cone';
 import { glassClearHeight } from './scene';
-import { centroid, signedArea, toCounterClockwise } from './polygon';
-import { type Piece, type PolarProfile, type Ring, type Scene, type Vec2, type Vec3 } from './types';
+import { centroid, pointInRing, signedArea, toCounterClockwise } from './polygon';
+import {
+  type Piece,
+  type PolarProfile,
+  type Ring,
+  type Scene,
+  type Vec2,
+  type Vec3,
+} from './types';
 
 export interface TriangleMesh {
   /** 9 floats per triangle (3 vertices × xyz). */
@@ -258,6 +265,25 @@ export interface PrismOptions {
    * (centroid, edge midpoints, a quarter-lattice) is under it.
    */
   readonly ceilingAt?: (x: number, y: number) => number;
+  /**
+   * Make cliffs of the top walls. See `RadialBreaks`. Ignored (horizontal
+   * slabs are used) when the footprint has no cliff or wraps the axis.
+   */
+  readonly radial?: RadialBreaks;
+}
+
+/**
+ * The top steps wherever it crosses a bin-boundary ray out of `center` (the
+ * lamp axis) and the outline radius jumps. With this, the mesher finds those
+ * rays across the footprint and cuts along them, so that the step is a near-
+ * vertical wall instead of a ramp lowered under the low side.
+ */
+export interface RadialBreaks {
+  readonly center: Vec2;
+  /** Angular bins about `center`; boundaries are at multiples of 2π / bins. */
+  readonly bins: number;
+  /** A jump of the top across a boundary beyond this is a cliff, mm. Default `STEP_SLACK_MM`. */
+  readonly cliffMm?: number;
 }
 
 /**
@@ -274,19 +300,20 @@ interface Edge {
   readonly b: Vec2;
   /** Index into the ring's edge list, for per-edge caches. */
   readonly i: number;
+  /**
+   * Line parameter (y, or ray angle) and coordinate along that line (x, or
+   * radius) of each end, kept so a crossing at an end is exact.
+   */
+  readonly sa: number;
+  readonly sb: number;
+  readonly ta: number;
+  readonly tb: number;
 }
 
 /** A top vertex (mutable z, for the ceiling pass) and the base vertex under it. */
 interface Post {
   readonly top: { x: number; y: number; z: number };
   readonly base: Vec3;
-}
-
-/** x of a non-horizontal edge at height y; exact at its endpoints. */
-function edgeX(e: Edge, y: number): number {
-  if (y === e.a.y) return e.a.x;
-  if (y === e.b.y) return e.b.x;
-  return e.a.x + ((e.b.x - e.a.x) * (y - e.a.y)) / (e.b.y - e.a.y);
 }
 
 /** Drop repeated vertices (including a repeated closing vertex). */
@@ -303,7 +330,8 @@ function cleanRing(ring: Ring): Vec2[] {
   }
   const first = out[0];
   const last = out[out.length - 1];
-  if (out.length > 1 && first && last && Math.hypot(first.x - last.x, first.y - last.y) < 1e-9) out.pop();
+  if (out.length > 1 && first && last && Math.hypot(first.x - last.x, first.y - last.y) < 1e-9)
+    out.pop();
   return out;
 }
 
@@ -386,20 +414,276 @@ function triangulateConvex(poly: Post[], emit: (a: Post, b: Post, c: Post) => vo
   if (a && b && c && earArea(a.top, b.top, c.top) > 0) emit(a, b, c);
 }
 
+/** Where a line meets an edge, and how to place and lift a point on a line. */
+interface Frame {
+  /** Line parameters, ascending: y for horizontal lines, angle for rays. */
+  readonly lines: readonly number[];
+  readonly pointAt: (s: number, t: number) => Vec2;
+  /** Coordinate along line `s` where an edge not ending on it crosses it. */
+  readonly cross: (e: Edge, s: number) => number;
+  /**
+   * Ring vertices that were moved or computed off-axis, by line index then t.
+   * A post there must be the vertex itself, not a recomputation of it.
+   */
+  readonly exact: ReadonlyMap<number, ReadonlyMap<number, Vec2>>;
+  /**
+   * Lines whose posts may be spaced `COARSE_FACTOR` pitches apart: the thin
+   * ones flanking a cliff, whose top is ruled (linear along the ray) anyway.
+   */
+  readonly coarse: ReadonlySet<number>;
+  /** Top of a post at `(s, t)`, i.e. at `p`. */
+  readonly height: (s: number, t: number, p: Vec2) => number;
+}
+
+/** Coordinate along line `s` where `e` meets it; exact at the edge's own ends. */
+function edgeT(frame: Frame, e: Edge, s: number): number {
+  if (s === e.sa) return e.ta;
+  if (s === e.sb) return e.tb;
+  return frame.cross(e, s);
+}
+
+/** Frame of horizontal lines: parameter y, coordinate x. */
+function horizontalFrame(
+  heightAt: (x: number, y: number) => number,
+  lines: readonly number[],
+): Frame {
+  return {
+    lines,
+    pointAt: (s, t) => ({ x: t, y: s }),
+    cross: (e, s) => e.a.x + ((e.b.x - e.a.x) * (s - e.a.y)) / (e.b.y - e.a.y),
+    exact: new Map(),
+    coarse: new Set(),
+    height: (_s, _t, p) => heightAt(p.x, p.y),
+  };
+}
+
+/** Bin-boundary angle offset used to read the top just beside a ray, rad. */
+const RAY_PROBE_RAD = 1e-7;
+/** The lamp axis must be at least this far from the footprint to use rays, mm. */
+const MIN_POLAR_RADIUS_MM = 5;
+/** Largest angular span of a footprint about the axis that rays can parameterise, rad. */
+const MAX_POLAR_SPAN_RAD = 2.8;
+/** Arc spacing no two rays may have where the footprint is nearest the axis, mm. */
+const RAY_SNAP_ARC_MM = 5e-4;
+/** Arc between a cliff ray and the lines flanking it, at the nearest point, mm. */
+const CLIFF_FLANK_ARC_MM = 2e-3;
+/** Post spacing along the thin lines at a cliff, in pitches. */
+const COARSE_FACTOR = 4;
+
+function wrapPi(a: number): number {
+  const t = (a + Math.PI) % (2 * Math.PI);
+  return (t < 0 ? t + 2 * Math.PI : t) - Math.PI;
+}
+
+function distToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const u = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+  return Math.hypot(a.x + u * dx - p.x, a.y + u * dy - p.y);
+}
+
+/**
+ * Frame of rays out of `center`, with the cliffs of the top turned into walls.
+ *
+ * The top of a piece steps at every bin boundary ray where the outline radius
+ * jumps. A mesh whose facets cross such a ray ramps over the step and has to
+ * be lowered under it, shaving a pitch off the high side. Here the slab lines
+ * are rays instead, and each cliff ray gets three: the ray itself, with posts
+ * at the lower of its two sides, and one a hair to either side, each inside
+ * its own bin. The only facets crossing the cliff are then ~mm-thin ramps
+ * from the low post up to the true top of the high side: a wall.
+ *
+ * Returns nothing — the caller falls back to horizontal slabs — when the
+ * footprint has no cliff, wraps the axis, or is too close to it.
+ */
+function planRays(
+  pts: readonly Vec2[],
+  radial: RadialBreaks,
+  pitch: number,
+  heightAt: (x: number, y: number) => number,
+): { frame: Frame; edges: Edge[] } | undefined {
+  const { center: c, bins } = radial;
+  const cliffMm = radial.cliffMm ?? STEP_SLACK_MM;
+  const n = pts.length;
+  if (pointInRing(pts, c)) return undefined;
+  let rMin = Infinity;
+  let rMax = 0;
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    if (!a || !b) return undefined;
+    rMin = Math.min(rMin, distToSegment(c, a, b));
+    rMax = Math.max(rMax, Math.hypot(a.x - c.x, a.y - c.y));
+    mx += a.x / n;
+    my += a.y / n;
+  }
+  if (rMin < MIN_POLAR_RADIUS_MM) return undefined;
+
+  // Angles relative to the footprint's own direction, so its span is contiguous.
+  const phi = Math.atan2(my - c.y, mx - c.x);
+  const rel = pts.map((p) => wrapPi(Math.atan2(p.y - c.y, p.x - c.x) - phi));
+  const radius = pts.map((p) => Math.hypot(p.x - c.x, p.y - c.y));
+  const sLo = Math.min(...rel);
+  const sHi = Math.max(...rel);
+  if (sHi - sLo > MAX_POLAR_SPAN_RAD) return undefined;
+  const pointAt = (s: number, t: number): Vec2 => ({
+    x: c.x + t * Math.cos(phi + s),
+    y: c.y + t * Math.sin(phi + s),
+  });
+
+  // Cliff rays: bin boundaries across the footprint where its top jumps.
+  const binW = (2 * Math.PI) / bins;
+  const crossRing = (s: number): number[] => {
+    const ux = Math.cos(phi + s);
+    const uy = Math.sin(phi + s);
+    const ts: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      if ((rel[i] ?? 0) < s === (rel[j] ?? 0) < s) continue;
+      const a = pts[i];
+      const b = pts[j];
+      if (!a || !b) continue;
+      const fa = (a.x - c.x) * uy - (a.y - c.y) * ux;
+      const fb = (b.x - c.x) * uy - (b.y - c.y) * ux;
+      const w = fa / (fa - fb);
+      ts.push((a.x - c.x + w * (b.x - a.x)) * ux + (a.y - c.y + w * (b.y - a.y)) * uy);
+    }
+    return ts.sort((p, q) => p - q);
+  };
+  const beside = (s: number, t: number, side: number): number => {
+    const q = pointAt(s + side * RAY_PROBE_RAD, t);
+    return heightAt(q.x, q.y);
+  };
+  const cliffs: number[] = [];
+  const step = Math.min(pitch, 1);
+  for (let j = Math.ceil((phi + sLo) / binW); j * binW <= phi + sHi; j++) {
+    const s = j * binW - phi;
+    const ts = crossRing(s);
+    let steep = false;
+    for (let k = 0; k + 1 < ts.length && !steep; k += 2) {
+      const t0 = ts[k] ?? 0;
+      const t1 = ts[k + 1] ?? 0;
+      const m = Math.max(1, Math.ceil((t1 - t0) / step));
+      for (let q = 0; q <= m && !steep; q++) {
+        const t = t0 + ((t1 - t0) * q) / m;
+        steep = Math.abs(beside(s, t, 1) - beside(s, t, -1)) > cliffMm;
+      }
+    }
+    if (steep) cliffs.push(s);
+  }
+  if (cliffs.length === 0) return undefined;
+
+  // Lines: cliff rays and their flanks, ring vertices, then a regular grid.
+  // Angles within `tol` merge; a vertex moved onto a line stays at its radius.
+  const tol = RAY_SNAP_ARC_MM / rMin;
+  const flank = Math.min(CLIFF_FLANK_ARC_MM / rMin, binW / 4);
+  const fixed = uniqueSorted(
+    cliffs.flatMap((s) => [s - flank, s, s + flank]),
+    0,
+  );
+  const side: number[] = rel.map((a) => a);
+  const free: number[] = [];
+  rel.forEach((a, i) => {
+    const near = fixed[nearestIndex(fixed, a)];
+    if (near !== undefined && Math.abs(near - a) <= tol) side[i] = near;
+    else free.push(a);
+  });
+  free.sort((p, q) => p - q);
+  const owned: number[] = [];
+  const own = new Map<number, number>();
+  for (const a of free) {
+    const last = owned[owned.length - 1];
+    if (last !== undefined && a - last <= tol) own.set(a, last);
+    else {
+      owned.push(a);
+      own.set(a, a);
+    }
+  }
+  rel.forEach((a, i) => {
+    const o = own.get(a);
+    if (o !== undefined && side[i] === a) side[i] = o;
+  });
+  const sMin = Math.min(...side);
+  const sMax = Math.max(...side);
+  const base = uniqueSorted([...fixed, ...owned], 0).filter((s) => s >= sMin && s <= sMax);
+  const dTheta = pitch / rMax;
+  const all = [...base];
+  for (let k = Math.ceil(sMin / dTheta); k * dTheta < sMax; k++) {
+    const s = k * dTheta;
+    const near = base[nearestIndex(base, s)] ?? Infinity;
+    if (Math.abs(near - s) > 0.25 * dTheta) all.push(s);
+  }
+  const lines = uniqueSorted(all, 0);
+  const lineOf = new Map<number, number>();
+  lines.forEach((s, L) => lineOf.set(s, L));
+
+  // Ring on the lines. Vertices that moved are recomputed; the rest are kept.
+  const exact = new Map<number, Map<number, Vec2>>();
+  const ring: { s: number; t: number; p: Vec2 }[] = [];
+  pts.forEach((p, i) => {
+    const s = side[i] ?? 0;
+    const t = radius[i] ?? 0;
+    const q = s === rel[i] ? p : pointAt(s, t);
+    const prev = ring[ring.length - 1];
+    if (prev?.s === s && Math.abs(prev.t - t) < 1e-9) return;
+    ring.push({ s, t, p: q });
+    const L = lineOf.get(s);
+    if (L === undefined) return;
+    const row = exact.get(L) ?? new Map<number, Vec2>();
+    row.set(t, q);
+    exact.set(L, row);
+  });
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  if (first?.s === last?.s && Math.abs((first?.t ?? 0) - (last?.t ?? 1)) < 1e-9) ring.pop();
+  if (ring.length < 3) return undefined;
+  const edges: Edge[] = [];
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    if (b) edges.push({ a: a.p, b: b.p, i, sa: a.s, sb: b.s, ta: a.t, tb: b.t });
+  });
+
+  const cliffLines = new Set(cliffs.filter((s) => lineOf.has(s)));
+  const frame: Frame = {
+    lines,
+    pointAt,
+    cross: (e, s) => {
+      const ux = Math.cos(phi + s);
+      const uy = Math.sin(phi + s);
+      const fa = (e.a.x - c.x) * uy - (e.a.y - c.y) * ux;
+      const fb = (e.b.x - c.x) * uy - (e.b.y - c.y) * ux;
+      const w = fa / (fa - fb);
+      return (e.a.x - c.x + w * (e.b.x - e.a.x)) * ux + (e.a.y - c.y + w * (e.b.y - e.a.y)) * uy;
+    },
+    exact,
+    coarse: new Set([...cliffLines].flatMap((s) => [s - flank, s, s + flank])),
+    // On the cliff itself the top is ambiguous; take the lower side so the
+    // vertical wall stands on it.
+    height: (s, t, p) =>
+      cliffLines.has(s) ? Math.min(beside(s, t, -1), beside(s, t, 1)) : heightAt(p.x, p.y),
+  };
+  return { frame, edges };
+}
+
 /**
  * Closed solid over a simple footprint: base on z = 0, vertical walls, top at
  * `heightAt(x, y)` (which must be > 0 on the footprint, boundary included).
  *
- * The footprint is cut into horizontal slabs at every vertex y and at a
- * regular y pitch; within a slab the polygon is a set of trapezoids (found by
- * even-odd crossings), so this works for non-convex rings. Each horizontal
- * line carries one shared, sorted set of break points — every trapezoid corner
- * on it plus a global x grid — and both slabs touching the line use exactly
- * those points, so there are no T-junctions. A trapezoid's slanted sides are
- * split every ≤ pitch too (a nearly horizontal edge crosses a slab over tens
- * of mm, and a single chord there would cut across the top), with the same
- * points shared by the wall on that edge. The base mirrors the top's
- * triangulation at z = 0, which makes the solid watertight by construction.
+ * The footprint is cut into slabs by parallel lines — horizontal at every
+ * vertex y and at a regular pitch, or rays from `options.radial.center` when
+ * the top has cliffs there — and within a slab the polygon is a set of
+ * trapezoids (found by even-odd crossings), so this works for non-convex
+ * rings. Each line carries one shared, sorted set of break points — every
+ * trapezoid corner on it plus a global grid along it — and both slabs touching
+ * the line use exactly those points, so there are no T-junctions. A
+ * trapezoid's slanted sides are split every ≤ pitch too (a nearly horizontal
+ * edge crosses a slab over tens of mm, and a single chord there would cut
+ * across the top), with the same points shared by the wall on that edge. The
+ * base mirrors the top's triangulation at z = 0, which makes the solid
+ * watertight by construction.
  */
 export function heightfieldPrism(
   ring: Ring,
@@ -412,88 +696,105 @@ export function heightfieldPrism(
   const n = pts.length;
   if (n < 3 || Math.abs(signedArea(pts)) < 1e-9) return builder.build();
 
-  const edges: Edge[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % n];
-    if (a && b) edges.push({ a, b, i: edges.length });
+  const rays = options.radial ? planRays(pts, options.radial, pitch, heightAt) : undefined;
+  let edges: Edge[] = [];
+  let frame: Frame;
+  if (rays) {
+    ({ frame, edges } = rays);
+  } else {
+    for (let i = 0; i < n; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % n];
+      if (a && b) edges.push({ a, b, i: edges.length, sa: a.y, sb: b.y, ta: a.x, tb: b.x });
+    }
+    // Lines: every vertex y, plus grid lines not hugging a vertex y (slivers).
+    const vertexYs = uniqueSorted(
+      pts.map((p) => p.y),
+      0,
+    );
+    const minY = vertexYs[0] ?? 0;
+    const maxY = vertexYs[vertexYs.length - 1] ?? 0;
+    const lineYs = [...vertexYs];
+    for (let k = Math.ceil(minY / pitch); k * pitch < maxY; k++) {
+      const y = k * pitch;
+      const near = vertexYs[nearestIndex(vertexYs, y)] ?? Infinity;
+      if (Math.abs(near - y) > 0.25 * pitch) lineYs.push(y);
+    }
+    frame = horizontalFrame(heightAt, uniqueSorted(lineYs, 0));
   }
-
-  // Lines: every vertex y, plus grid lines not hugging a vertex y (slivers).
-  const vertexYs = uniqueSorted(
-    pts.map((p) => p.y),
-    0,
-  );
-  const minY = vertexYs[0] ?? 0;
-  const maxY = vertexYs[vertexYs.length - 1] ?? 0;
-  const lineYs = [...vertexYs];
-  for (let k = Math.ceil(minY / pitch); k * pitch < maxY; k++) {
-    const y = k * pitch;
-    const near = vertexYs[nearestIndex(vertexYs, y)] ?? Infinity;
-    if (Math.abs(near - y) > 0.25 * pitch) lineYs.push(y);
-  }
-  const lines = uniqueSorted(lineYs, 0);
+  const lines = frame.lines;
   const lineOf = new Map<number, number>();
-  lines.forEach((y, i) => lineOf.set(y, i));
+  lines.forEach((s, i) => lineOf.set(s, i));
+  const tAt = (e: Edge, s: number): number => edgeT(frame, e, s);
 
-  // Trapezoids per slab, and the corner x's each line must carry.
+  // Trapezoids per slab, and the corner t's each line must carry.
   const trapezoids: Trapezoid[] = [];
   const corners: number[][] = lines.map(() => []);
   const intervals: [number, number][][] = lines.map(() => []);
   for (let s = 0; s + 1 < lines.length; s++) {
-    const y0 = lines[s] ?? 0;
-    const y1 = lines[s + 1] ?? 0;
-    const ym = (y0 + y1) / 2;
-    const hits: { x: number; e: Edge }[] = [];
+    const s0 = lines[s] ?? 0;
+    const s1 = lines[s + 1] ?? 0;
+    const sm = (s0 + s1) / 2;
+    const hits: { t: number; e: Edge }[] = [];
     for (const e of edges) {
-      if (e.a.y < ym !== e.b.y < ym) hits.push({ x: edgeX(e, ym), e });
+      if (e.sa < sm !== e.sb < sm) hits.push({ t: tAt(e, sm), e });
     }
-    hits.sort((p, q) => p.x - q.x);
+    hits.sort((p, q) => p.t - q.t);
     for (let h = 0; h + 1 < hits.length; h += 2) {
       const l = hits[h];
       const r = hits[h + 1];
       if (!l || !r) continue;
       trapezoids.push({ line: s, left: l.e, right: r.e });
-      const xl0 = edgeX(l.e, y0);
-      const xr0 = edgeX(r.e, y0);
-      const xl1 = edgeX(l.e, y1);
-      const xr1 = edgeX(r.e, y1);
-      corners[s]?.push(xl0, xr0);
-      corners[s + 1]?.push(xl1, xr1);
-      intervals[s]?.push([xl0, xr0]);
-      intervals[s + 1]?.push([xl1, xr1]);
+      const tl0 = tAt(l.e, s0);
+      const tr0 = tAt(r.e, s0);
+      const tl1 = tAt(l.e, s1);
+      const tr1 = tAt(r.e, s1);
+      corners[s]?.push(tl0, tr0);
+      corners[s + 1]?.push(tl1, tr1);
+      intervals[s]?.push([tl0, tr0]);
+      intervals[s + 1]?.push([tl1, tr1]);
     }
   }
 
-  const post = (x: number, y: number): Post => ({ top: { x, y, z: heightAt(x, y) }, base: { x, y, z: 0 } });
+  const make = (p: Vec2, z: number): Post => ({
+    top: { x: p.x, y: p.y, z },
+    base: { x: p.x, y: p.y, z: 0 },
+  });
+  const locate = (L: number, t: number): Vec2 =>
+    frame.exact.get(L)?.get(t) ?? frame.pointAt(lines[L] ?? 0, t);
+  const postOn = (L: number, t: number): Post => {
+    const p = locate(L, t);
+    return make(p, frame.height(lines[L] ?? 0, t, p));
+  };
 
   // Break points per line and their vertices.
   const breaks: number[][] = [];
   const rows: Post[][] = [];
-  lines.forEach((y, L) => {
+  lines.forEach((_, L) => {
     const cs = uniqueSorted(corners[L] ?? [], SNAP_MM);
-    const xs = [...cs];
-    for (const [xl, xr] of intervals[L] ?? []) {
-      for (let k = Math.ceil(xl / pitch); k * pitch <= xr; k++) {
-        const x = k * pitch;
-        const near = cs[nearestIndex(cs, x)] ?? Infinity;
-        if (Math.abs(near - x) > 0.25 * pitch) xs.push(x);
+    const ts = [...cs];
+    const gap = frame.coarse.has(lines[L] ?? 0) ? COARSE_FACTOR * pitch : pitch;
+    for (const [tl, tr] of intervals[L] ?? []) {
+      for (let k = Math.ceil(tl / gap); k * gap <= tr; k++) {
+        const t = k * gap;
+        const near = cs[nearestIndex(cs, t)] ?? Infinity;
+        if (Math.abs(near - t) > 0.25 * gap) ts.push(t);
       }
     }
-    const row = uniqueSorted(xs, SNAP_MM);
+    const row = uniqueSorted(ts, SNAP_MM);
     breaks.push(row);
-    rows.push(row.map((x) => post(x, y)));
+    rows.push(row.map((t) => postOn(L, t)));
   });
 
-  const rowBetween = (L: number, x0: number, x1: number): number[] => {
-    const xs = breaks[L] ?? [];
-    const i0 = nearestIndex(xs, x0);
-    const i1 = nearestIndex(xs, x1);
+  const rowBetween = (L: number, t0: number, t1: number): number[] => {
+    const ts = breaks[L] ?? [];
+    const i0 = nearestIndex(ts, t0);
+    const i1 = nearestIndex(ts, t1);
     const out: number[] = [];
     for (let i = i0; i <= i1; i++) out.push(i);
     return out;
   };
-  const at = (L: number, i: number): Post => rows[L]?.[i] ?? post(0, 0);
+  const at = (L: number, i: number): Post => rows[L]?.[i] ?? make({ x: 0, y: 0 }, 0);
 
   // Points strictly inside each (edge, slab) span, bottom to top, ≤ pitch
   // apart. Shared by the trapezoid beside the edge and the wall on it.
@@ -502,13 +803,15 @@ export function heightfieldPrism(
     const key = e.i * lines.length + s;
     const hit = sideCache.get(key);
     if (hit) return hit;
-    const y0 = lines[s] ?? 0;
-    const y1 = lines[s + 1] ?? 0;
-    const x0 = edgeX(e, y0);
-    const x1 = edgeX(e, y1);
-    const m = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / pitch - 1e-9);
+    const p0 = locate(s, tAt(e, lines[s] ?? 0));
+    const p1 = locate(s + 1, tAt(e, lines[s + 1] ?? 0));
+    const m = Math.ceil(Math.hypot(p1.x - p0.x, p1.y - p0.y) / pitch - 1e-9);
     const out: Post[] = [];
-    for (let k = 1; k < m; k++) out.push(post(x0 + ((x1 - x0) * k) / m, y0 + ((y1 - y0) * k) / m));
+    for (let k = 1; k < m; k++) {
+      const x = p0.x + ((p1.x - p0.x) * k) / m;
+      const y = p0.y + ((p1.y - p0.y) * k) / m;
+      out.push(make({ x, y }, heightAt(x, y)));
+    }
     sideCache.set(key, out);
     return out;
   };
@@ -518,10 +821,10 @@ export function heightfieldPrism(
   for (const t of trapezoids) {
     const L0 = t.line;
     const L1 = t.line + 1;
-    const y0 = lines[L0] ?? 0;
-    const y1 = lines[L1] ?? 0;
-    const bottom = rowBetween(L0, edgeX(t.left, y0), edgeX(t.right, y0)).map((i) => at(L0, i));
-    const upper = rowBetween(L1, edgeX(t.left, y1), edgeX(t.right, y1)).map((i) => at(L1, i));
+    const s0 = lines[L0] ?? 0;
+    const s1 = lines[L1] ?? 0;
+    const bottom = rowBetween(L0, tAt(t.left, s0), tAt(t.right, s0)).map((i) => at(L0, i));
+    const upper = rowBetween(L1, tAt(t.left, s1), tAt(t.right, s1)).map((i) => at(L1, i));
     const poly: Post[] = [...bottom, ...sidePoints(t.right, L0), ...upper.reverse()];
     poly.push(...[...sidePoints(t.left, L0)].reverse());
     const dedup = poly.filter((p, k) => p !== poly[(k + 1) % poly.length]);
@@ -532,17 +835,17 @@ export function heightfieldPrism(
   const wallQuads: [Post, Post][] = [];
   for (const e of edges) {
     const chain: Post[] = [];
-    if (e.a.y === e.b.y) {
-      const L = lineOf.get(e.a.y) ?? 0;
-      const idx = rowBetween(L, Math.min(e.a.x, e.b.x), Math.max(e.a.x, e.b.x));
-      if (e.a.x > e.b.x) idx.reverse();
+    if (e.sa === e.sb) {
+      const L = lineOf.get(e.sa) ?? 0;
+      const idx = rowBetween(L, Math.min(e.ta, e.tb), Math.max(e.ta, e.tb));
+      if (e.ta > e.tb) idx.reverse();
       for (const i of idx) chain.push(at(L, i));
     } else {
-      const La = lineOf.get(e.a.y) ?? 0;
-      const Lb = lineOf.get(e.b.y) ?? 0;
+      const La = lineOf.get(e.sa) ?? 0;
+      const Lb = lineOf.get(e.sb) ?? 0;
       const step = Lb > La ? 1 : -1;
       for (let L = La; L !== Lb + step; L += step) {
-        chain.push(at(L, nearestIndex(breaks[L] ?? [], edgeX(e, lines[L] ?? 0))));
+        chain.push(at(L, nearestIndex(breaks[L] ?? [], tAt(e, lines[L] ?? 0))));
         if (L === Lb) break;
         const side = sidePoints(e, Math.min(L, L + step));
         chain.push(...(step > 0 ? side : [...side].reverse()));
@@ -593,7 +896,10 @@ const CEILING_PROBES: readonly (readonly [number, number, number])[] = (() => {
  * below c — so a facet bridging a step is chamfered on its high side instead
  * of dragging the low side down. Lowering never raises a neighbour.
  */
-function lowerUnderCeiling(tris: readonly [Post, Post, Post][], ceilingAt: (x: number, y: number) => number): void {
+function lowerUnderCeiling(
+  tris: readonly [Post, Post, Post][],
+  ceilingAt: (x: number, y: number) => number,
+): void {
   const MARGIN = 1e-5;
   const ceil = new Float64Array(tris.length * CEILING_PROBES.length);
   tris.forEach(([a, b, c], t) => {
@@ -655,7 +961,11 @@ export function pieceMesh(
   // of several mm, which would cast a spike. The glass keep-out is hard.
   const ceilingAt = (x: number, y: number): number =>
     Math.min(top(x, y) + STEP_SLACK_MM, glassClearHeight(scene, Math.hypot(x - lx, y - ly)));
-  return heightfieldPrism(piece.footprint, top, { ...options, ceilingAt });
+  return heightfieldPrism(piece.footprint, top, {
+    ...options,
+    ceilingAt,
+    radial: { center: profile.center, bins: profile.bins },
+  });
 }
 
 /**

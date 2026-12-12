@@ -23,6 +23,8 @@ import {
   boundsOverlap,
   clipHalfPlane,
   clipToConvex,
+  convexHull,
+  convexInradius,
   inradius,
   insetConvex,
   isSimple,
@@ -53,9 +55,19 @@ export const MIN_RIM_CUT_ANGLE_DEG = 22;
 const EDGE_MARGIN_MM = 0.5;
 /** Douglas–Peucker tolerance for traced tile outlines, after smoothing. */
 const TRACE_TOLERANCE_MM = 0.1;
-/** Spec §6.2: a cut may not leave a piece thinner than this (inradius). */
+/** Spec §6.2: a cut may not leave a piece thinner than this (inradius), at the usual tile size. */
 const MIN_CUT_INRADIUS_MM = 4;
+/**
+ * Where the dial asks for tiles so small that two 4 mm-inradius halves no
+ * longer fit in one (a 17 mm cell cannot be cut), the floor eases down with
+ * the tile size, never below this: the printable minimum with the gap.
+ */
+const MIN_CUT_INRADIUS_FLOOR_MM = 3;
+/** Wedges of a tile thinner than twice this are trimmed off it. */
+const OPEN_RADIUS_MM = 2;
 const SPLIT_CANDIDATES = 40;
+/** Valid cuts compared before one is taken. */
+const SPLIT_ENOUGH = 5;
 
 export interface TilingInput {
   readonly grid: GridSpec;
@@ -208,6 +220,31 @@ function pixelInradius(r: Raster, pix: readonly number[]): number {
   for (const v of dt.data) if (v > m) m = v;
   return (m - 0.5) * r.mm;
 }
+/**
+ * Share of a pixel set's convex hull that it fills (1 for a convex piece). A
+ * piece joined by a neck, or with an arm, fills little of it: such pieces
+ * fail the height-to-width rule locally and are lost whole.
+ */
+function solidity(r: Raster, pix: readonly number[]): number {
+  if (pix.length === 0) return 0;
+  // Only each row's two ends can be hull vertices.
+  const ends = new Map<number, [number, number]>();
+  for (const i of pix) {
+    const row = Math.floor(i / r.w);
+    const x = i % r.w;
+    const e = ends.get(row);
+    if (e) {
+      e[0] = Math.min(e[0], x);
+      e[1] = Math.max(e[1], x);
+    } else ends.set(row, [x, x]);
+  }
+  const pts: Vec2[] = [];
+  for (const [row, [lo, hi]] of ends) {
+    pts.push({ x: lo, y: row - 0.5 }, { x: lo, y: row + 0.5 }, { x: hi + 1, y: row - 0.5 }, { x: hi + 1, y: row + 0.5 });
+  }
+  const hull = area(convexHull(pts));
+  return hull > 0 ? Math.min(1, pix.length / hull) : 1;
+}
 /** Pixel sets above this size get their inradius from a half-resolution copy. */
 const COARSE_INRADIUS_PX = 6000;
 
@@ -243,6 +280,8 @@ class Cutter {
   readonly dtB: Float32Array;
   readonly keepOut: number;
   readonly half: number;
+  /** Thinnest piece a cut may leave: inradius, mm, before the half gap. */
+  readonly minCut: number;
   /** Cone height on pixels along B's outline (where rim tiles stand), else 0. */
   private readonly edgeCone: Float32Array | null;
   dropped = 0;
@@ -264,6 +303,13 @@ class Cutter {
       if (Math.hypot(r.x(i) - input.lamp.x, r.y(i) - input.lamp.y) < this.keepOut) continue;
       this.avail[i] = 1;
     }
+    let nAvail = 0;
+    for (let i = 0; i < n; i++) nAvail += this.avail[i] ?? 0;
+    const perTile = (nAvail * r.mm * r.mm) / Math.max(1, input.tileCount);
+    this.minCut = Math.min(
+      MIN_CUT_INRADIUS_MM,
+      Math.max(MIN_CUT_INRADIUS_FLOOR_MM * input.scale, 0.28 * Math.sqrt(perTile)),
+    );
     const coneAt = input.coneAt;
     if (coneAt) {
       const edge = (EDGE_MARGIN_MM + 2) / r.mm + 1;
@@ -319,7 +365,7 @@ class Cutter {
   needInradius(pix: readonly number[]): number {
     let h = 0;
     if (this.edgeCone) for (const i of pix) h = Math.max(h, this.edgeCone[i] ?? 0);
-    return Math.max(MIN_CUT_INRADIUS_MM, h / (2 * MAX_HEIGHT_TO_WIDTH) + 0.5) + this.half;
+    return Math.max(this.minCut, h / (2 * MAX_HEIGHT_TO_WIDTH) + 0.5) + this.half;
   }
 
   /**
@@ -337,18 +383,25 @@ class Cutter {
     if (a.length < minPx || b.length < minPx) return null;
     const d = { x: -nrm.y, y: nrm.x };
     if (this.radialAtEdge(cell.poly, p, d)) return null;
-    const ia = pixelInradius(this.r, a);
-    const ib = pixelInradius(this.r, b);
-    if (ia < this.needInradius(a) || ib < this.needInradius(b)) return null;
     const pa = clipHalfPlane(cell.poly, p, nrm);
     const pb = clipHalfPlane(cell.poly, p, { x: -nrm.x, y: -nrm.y });
     if (pa.length < 3 || pb.length < 3) return null;
+    // The distance transforms below are the cost of a cut. Pixels lie inside
+    // their cell's convex outline, so its inradius (cheap) bounds theirs from
+    // above: most cut lines leave one half too narrow, and fail here.
+    const floor = this.minCut + this.half - this.r.mm;
+    if (convexInradius(pa) < floor || convexInradius(pb) < floor) return null;
+    const ia = pixelInradius(this.r, a);
+    if (ia < this.needInradius(a)) return null;
+    const ib = pixelInradius(this.r, b);
+    if (ib < this.needInradius(b)) return null;
     const mm2 = this.r.mm * this.r.mm;
     // Compactness: inscribed-circle area over area, 1 for a disc.
     const ca = (Math.PI * ia * ia) / (a.length * mm2);
     const cb = (Math.PI * ib * ib) / (b.length * mm2);
     const triangles = (pa.length === 3 ? 1 : 0) + (pb.length === 3 ? 1 : 0);
-    const score = Math.min(ca, cb) - 0.3 * triangles - 0.1 * Math.abs(Math.log(a.length / b.length));
+    const full = Math.min(solidity(this.r, a), solidity(this.r, b));
+    const score = Math.min(ca, cb) - 0.3 * triangles - 0.1 * Math.abs(Math.log(a.length / b.length)) - 2 * (1 - full);
     return {
       cells: [
         { poly: pa, pix: a },
@@ -378,7 +431,7 @@ class Cutter {
         continue;
       }
       const own = new Set(cell.pix);
-      for (const comp of this.components(keep)) {
+      for (const comp of this.components(this.opened(keep))) {
         // Traced from its pixels the tile would stop up to half a pixel short
         // of the cut, and smoothing pulls it in further — cracks of 1.5 mm
         // where 1.2 was asked for. Traced from its pixels grown two pixels
@@ -392,6 +445,35 @@ class Cutter {
       }
     }
     return out;
+  }
+
+  /**
+   * `pix` less any part narrower than 2·`OPEN_RADIUS_MM`: the wedge where a
+   * course line or a cut meets B's round edge at a shallow angle. Such a tip
+   * stands at the minimum height on a footprint a millimetre wide, which the
+   * height-to-width rule turns down — and the whole tile with it.
+   */
+  private opened(pix: readonly number[]): number[] {
+    if (pix.length === 0) return [];
+    const { mask, x0, y0 } = windowMask(this.r, pix);
+    const rad = OPEN_RADIUS_MM / this.r.mm;
+    const dt = distanceTransform(mask);
+    const core = createMask(mask.width, mask.height);
+    let any = false;
+    for (let k = 0; k < core.data.length; k++) {
+      if ((dt.data[k] ?? 0) >= rad + 0.5) {
+        core.data[k] = 1;
+        any = true;
+      }
+    }
+    if (!any) return [...pix];
+    const away = createMask(mask.width, mask.height);
+    for (let k = 0; k < away.data.length; k++) away.data[k] = core.data[k] === 1 ? 0 : 1;
+    const reach = distanceTransform(away);
+    return pix.filter((i) => {
+      const k = (Math.floor(i / this.r.w) - y0) * mask.width + (i % this.r.w) - x0;
+      return core.data[k] === 1 || (reach.data[k] ?? 0) <= rad + 0.5;
+    });
   }
 
   /** `pix` grown by `steps` pixels (8-neighbourhood), staying inside `within`. */
@@ -595,6 +677,7 @@ function shardCells(cut: Cutter, input: TilingInput): Cell[] {
   const split = (cell: Cell): [Cell, Cell] | null => {
     const m = moments(cut.r, cell.pix);
     let best: { cells: [Cell, Cell]; score: number } | null = null;
+    let valid = 0;
     for (let k = 0; k < SPLIT_CANDIDATES; k++) {
       let p: Vec2;
       let nrm: Vec2;
@@ -644,8 +727,13 @@ function shardCells(cut: Cutter, input: TilingInput): Cell[] {
         } else nrm = rot(m.e1, uniform(rng, -0.7, 0.7));
       }
       const res = cut.trySplit(cell, p, nrm, minPx);
-      if (res && (!best || res.score > best.score)) best = res;
-      if (best && k >= SPLIT_CANDIDATES / 2) break;
+      if (res) {
+        valid++;
+        if (!best || res.score > best.score) best = res;
+      }
+      // Each valid cut costs two distance transforms: the best of a handful
+      // is as good as the best of a dozen.
+      if (best && (valid >= SPLIT_ENOUGH || k >= SPLIT_CANDIDATES / 2)) break;
     }
     return best ? best.cells : null;
   };
@@ -679,25 +767,25 @@ function shardCells(cut: Cutter, input: TilingInput): Cell[] {
 }
 
 /**
- * Masonry (photo 5): coursed bricks laid over the whole of B — a few degrees
- * off level, joints staggered with ±5° wobble — and simply cut off by B's
- * round edge, ragged, the way the photo's bricks run out to the rim. There is
- * no separate rim course: an even ring of slanted bricks round the outline
- * read as a rosette.
+ * Masonry (photo 5): level courses of true rectangles laid over the whole of
+ * B and simply cut off by B's round edge. Some courses are long plain
+ * bricks, others short and detailed, as in the photo.
  *
  * Only one thing is adjusted for the light: a crack that meets B's *outer*
  * edge nearly along a ray from the lamp would let a spoke of light through
- * the rim into the picture. A course line doing that (they all do, near the
- * lamp's height at the sides) is skewed for its last brick: it kinks 28–38°
- * at a joint about a course from the edge. A joint doing that (near the top
- * and bottom) is shifted, or failing that slanted.
+ * the rim into the picture. A vertical joint doing that (near the top and
+ * bottom) is moved, or left out so the brick is longer. A course line doing
+ * that (every one near the lamp's height at the sides) is not slanted: it
+ * stops a brick or two short of the edge, and the courses it separates join
+ * into one end brick that runs out to the rim — still a rectangle, clipped
+ * by the edge only.
  */
 function masonryCells(cut: Cutter, input: TilingInput): Cell[] {
   const all = cut.availPixels();
   const mm2 = cut.r.mm * cut.r.mm;
-  const target = (all.length * mm2) / Math.max(1, input.tileCount);
-  // A brick about 2.2 courses long: course height from the area per tile.
-  const course = Math.min(24 * input.scale, Math.max(9 * input.scale, Math.sqrt(target / 2.2)));
+  const target = (all.length * mm2) / Math.max(1, input.tileCount * bricksPerTile(input.tileCount));
+  // A brick is about 2.3 courses long on average: course height from the area per tile.
+  const course = Math.min(24 * input.scale, Math.max(9.6 * input.scale, Math.sqrt(target / 2)));
   const cells: Cell[] = [];
   // Courses laid separately on each piece of B, so each starts with a whole
   // course against its own straight edge (the trench), not a sliver.
@@ -705,38 +793,20 @@ function masonryCells(cut: Cutter, input: TilingInput): Cell[] {
   return cells;
 }
 
-interface Line {
-  /** Through `p`, with unit normal `n`; "above" is `(q − p)·n ≥ 0`. */
-  readonly p: Vec2;
-  readonly n: Vec2;
-}
-
-function side(l: Line, x: number, y: number): number {
-  return (x - l.p.x) * l.n.x + (y - l.p.y) * l.n.y;
-}
-
 /**
- * The last stretch of a course line, from `x0` outwards (`dir` = ±1 in x),
- * replaced by `line`. The course on the side the skew bends towards loses
- * that corner; the other gains it as the end of its own end brick, which
- * starts at a joint at exactly `x0`.
+ * Bricks cut per tile asked for. Joints thin the bricks out (slivers at the
+ * edge and the end bricks join), and a brick is cracked all round: past about
+ * 60 of them a 1 mm crack eats more than the 15 % of B that coverage may
+ * lose. So the few end of the dial is cut as asked and the many end is
+ * pushed up a little, to where the courses' minimum height stops it anyway.
  */
-interface EndSkew {
-  readonly x0: number;
-  readonly dir: number;
-  readonly line: Line;
+function bricksPerTile(tileCount: number): number {
+  return Math.min(1.35, Math.max(0.95, 0.95 + 0.011 * (tileCount - 38)));
 }
 
-/** A course line: its normal points into the course above it. */
-interface Boundary {
-  readonly base: Line;
-  readonly ends: readonly EndSkew[];
-}
-
-function aboveBoundary(b: Boundary, x: number, y: number): boolean {
-  for (const e of b.ends) if ((x - e.x0) * e.dir > 0) return side(e.line, x, y) >= 0;
-  return side(b.base, x, y) >= 0;
-}
+/** Joint spacing of a course, in course heights: long plain bricks or short detailed ones. */
+const PLAIN_BRICK: readonly [number, number] = [1.8, 3];
+const DETAIL_BRICK: readonly [number, number] = [1.05, 1.6];
 
 /**
  * Split `pix` into consecutive bands between `lines` (sorted, each "above"
@@ -796,6 +866,7 @@ function bands<T>(
   }
 }
 
+
 /** Where a line leaves or enters B, walking it across `span` in steps of half a pixel. */
 function crossings(cut: Cutter, p: Vec2, d: Vec2, t0: number, t1: number): { q: Vec2; t: number; entering: boolean }[] {
   const out: { q: Vec2; t: number; entering: boolean }[] = [];
@@ -818,11 +889,33 @@ function alongRay(lamp: Vec2, q: Vec2, d: Vec2): boolean {
   return rr > 1e-9 && Math.abs(d.x * dy - d.y * dx) / rr < SIN_RIM;
 }
 
+
+/** A line a crack runs along at `p` in direction `d`: does it meet B's outer edge along a lamp ray? */
+function unsafeLine(cut: Cutter, lamp: Vec2, p: Vec2, d: Vec2, length: number): boolean {
+  return crossings(cut, p, d, 0, length).some((c) => cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d));
+}
+
 /**
- * Coursed bricks over one connected pixel set: courses a little off level,
- * joints staggered with a few degrees of wobble, any course or brick too
- * thin to print (B's edge cuts slivers) merged into its neighbour, and every
- * crack kept off the lamp's rays where it meets B's outer edge.
+ * End brick of several courses: the course lines between them meet B's outer
+ * edge along the lamp's rays, so beyond the joint at `x0` they are left out
+ * and the courses run together as one rectangle out to the edge.
+ */
+interface EndBrick {
+  readonly left: boolean;
+  /** First and last course joined. */
+  readonly ca: number;
+  readonly cb: number;
+  /** Where the joint stands; the brick lies beyond it, towards `edge`. */
+  readonly x0: number;
+  /** B's outer edge on the course lines, the farthest of them. */
+  readonly edge: number;
+}
+
+/**
+ * Level courses of rectangular bricks over one connected pixel set: joints
+ * staggered, a course or brick too thin to print (B's edge cuts slivers)
+ * merged into its neighbour, and every crack kept off the lamp's rays where
+ * it meets B's outer edge.
  */
 function courses(cut: Cutter, pix: readonly number[], course: number, input: TilingInput): Cell[] {
   const { r } = cut;
@@ -837,16 +930,9 @@ function courses(cut: Cutter, pix: readonly number[], course: number, input: Til
     minX = Math.min(minX, r.x(i));
     maxX = Math.max(maxX, r.x(i));
   }
-  const big = boxRing(minX - 5, minY - 5, maxX + 5, maxY + 5);
-  const cx = (minX + maxX) / 2;
   const need = (part: readonly number[]): number => cut.needInradius(part);
-  const level = (y0: number, deg: number): Line => {
-    const t = Math.tan((deg * Math.PI) / 180);
-    return { p: { x: cx, y: y0 }, n: normalise({ x: -t, y: 1 }) };
-  };
-  // Course lines tilted ≤ 2.5° so neighbours never meet inside B, laid from
-  // whichever end of the piece is a long straight edge (the trench) so a
-  // whole course sits against it, not a sliver merged into a slab.
+  // Laid from whichever end of the piece is a long straight edge (the
+  // trench), so a whole course sits against it, not a sliver merged into a slab.
   let rowLo = 0;
   let rowHi = 0;
   for (const i of pix) {
@@ -857,154 +943,148 @@ function courses(cut: Cutter, pix: readonly number[], course: number, input: Til
   const ys: number[] = [];
   let y = down ? maxY + 2 * r.mm : minY - 2 * r.mm;
   ys.push(y);
+  // Courses of 1–1.3 times the nominal height: thinner ones come out too
+  // narrow to print once the edge has cut them, and are merged away. The
+  // first, against the straight edge, is thicker: a tile there is cone-topped
+  // where the lamp is near, and stands only if it is wide.
+  const edgeY = y;
+  let firstH = 1.25 * course;
+  for (let pass = 0; pass < 4; pass++) {
+    const wanted = 2 * need(pix.filter((i) => Math.abs(r.y(i) - edgeY) < firstH)) + 4;
+    if (wanted <= firstH) break;
+    firstH = wanted;
+  }
+  let first = true;
   while (down ? y > minY - 2 * r.mm : y < maxY + 2 * r.mm) {
-    y += (down ? -1 : 1) * course * uniform(rng, 0.8, 1.2);
+    y += (down ? -1 : 1) * (first ? firstH : course * uniform(rng, 1, 1.3));
+    first = false;
     ys.push(y);
   }
   ys.sort((a, b) => a - b);
-  const raw: Line[] = ys.map((yy, k) => level(yy, k === 0 || k === ys.length - 1 ? 0 : uniform(rng, -2.5, 2.5)));
-  // Merge thin courses on the plain lines first, then skew the survivors.
-  const merged = bands(r, pix, raw, (l, x, yy) => side(l, x, yy) >= 0, need);
-  /** Joints a course must have at exactly x (the start of a gained end brick). */
-  const gains = new Map<number, number[]>();
-  const boundaries: Boundary[] = merged.lines.map((base, k) => {
-    if (k === 0 || k === merged.lines.length - 1) return { base, ends: [] };
-    const d = { x: base.n.y, y: -base.n.x };
-    const ends: EndSkew[] = [];
-    for (const c of crossings(cut, base.p, d, minX - 6 - base.p.x, maxX + 6 - base.p.x)) {
-      if (!cut.isOuterEdge(c.q) || !alongRay(lamp, c.q, d)) continue;
-      const dir = c.entering ? -1 : 1;
-      const len = course * uniform(rng, 0.75, 0.95);
-      const x0 = c.q.x - dir * len;
-      const k0 = { x: x0, y: base.p.y + ((x0 - base.p.x) * -base.n.x) / base.n.y };
-      // Bend towards whichever course leaves the skew clear of the rays.
-      const beta = uniform(rng, 28, 38) * (Math.PI / 180);
-      const first = rng() < 0.5 ? 1 : -1;
-      for (const bend of [first, -first]) {
-        const sd = rot({ x: dir * d.x, y: dir * d.y }, bend * dir * beta);
-        const exit = crossings(cut, k0, sd, 0, 3 * course).find((e) => !e.entering);
-        if (exit && alongRay(lamp, exit.q, sd)) continue;
-        let n = { x: -sd.y, y: sd.x };
-        if (n.y < 0) n = { x: -n.x, y: -n.y };
-        ends.push({ x0, dir, line: { p: k0, n } });
-        // Bending up, the course below gains the corner; bending down, above.
-        const gainer = bend > 0 ? k - 1 : k;
-        gains.set(gainer, [...(gains.get(gainer) ?? []), x0]);
+  // Merge thin courses; `lines[k]` and `lines[k + 1]` bound course k.
+  const { lines } = bands(r, pix, ys, (l, _x, yy) => yy >= l, need);
+  const nCourse = lines.length - 1;
+  const line = (k: number): number => lines[k] ?? 0;
+  const rowOf = (yy: number): number => {
+    let k = 0;
+    while (k + 2 < lines.length && yy >= line(k + 1)) k++;
+    return k;
+  };
+  const lo = minX - 5;
+  const hi = maxX + 5;
+
+  // Course lines that meet B's outer edge along a ray, by side.
+  const hits: { line: number; left: boolean; edge: number }[] = [];
+  for (let k = 1; k < nCourse; k++) {
+    const d = { x: 1, y: 0 };
+    for (const c of crossings(cut, { x: 0, y: line(k) }, d, minX - 6, maxX + 6)) {
+      if (cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d)) hits.push({ line: k, left: c.entering, edge: c.q.x });
+    }
+  }
+  // Runs of consecutive lines on one side become one end brick each.
+  const ends: EndBrick[] = [];
+  for (const left of [true, false]) {
+    const mine = hits.filter((h) => h.left === left).sort((a, b) => a.line - b.line);
+    let run: { first: number; last: number; edge: number } | null = null;
+    const close = (): void => {
+      if (!run) return;
+      const y0 = line(run.first - 1);
+      const y1 = line(run.last + 1);
+      let x0 = Number.NaN;
+      for (let tries = 0; tries < 8; tries++) {
+        const len = course * uniform(rng, 1.1, 1.8);
+        const x = left ? run.edge + len : run.edge - len;
+        if (Number.isNaN(x0)) x0 = x;
+        if (!unsafeLine(cut, lamp, { x, y: y0 }, { x: 0, y: 1 }, y1 - y0)) {
+          x0 = x;
+          break;
+        }
+      }
+      ends.push({ left, ca: run.first - 1, cb: run.last, x0, edge: run.edge });
+    };
+    for (const h of mine) {
+      if (run && h.line === run.last + 1 && Math.abs(h.edge - run.edge) < 3 * course) {
+        run.last = h.line;
+        run.edge = left ? Math.min(run.edge, h.edge) : Math.max(run.edge, h.edge);
+      } else {
+        close();
+        run = { first: h.line, last: h.line, edge: h.edge };
+      }
+    }
+    close();
+  }
+
+  // Pixels to end bricks and courses. An end brick too thin to print, or one
+  // that would meet its opposite number, is given up: its courses keep their
+  // lines to the edge.
+  const endsOf = (c: number): EndBrick[] => ends.filter((e) => e.ca <= c && c <= e.cb);
+  const inEnd = (e: EndBrick, x: number): boolean => (e.left ? x < e.x0 && x >= e.edge - 3 : x >= e.x0 && x <= e.edge + 3);
+  const trial = new Map<EndBrick, number[]>();
+  for (const e of ends) trial.set(e, []);
+  for (const i of pix) {
+    const x = r.x(i);
+    for (const e of endsOf(rowOf(r.y(i)))) if (inEnd(e, x)) trial.get(e)?.push(i);
+  }
+  const live = ends.filter((e) => {
+    const own = trial.get(e) ?? [];
+    const clash = ends.some((o) => o !== e && o.left !== e.left && o.ca <= e.cb && e.ca <= o.cb && (e.left ? e.x0 + course > o.x0 : o.x0 + course > e.x0));
+    return own.length > 0 && !clash && pixelInradius(r, own) >= need(own);
+  });
+  const endCells: Cell[] = live.map((e) => {
+    const poly = e.left ? boxRing(lo, line(e.ca), e.x0, line(e.cb + 1)) : boxRing(e.x0, line(e.ca), hi, line(e.cb + 1));
+    return { poly, pix: trial.get(e) ?? [] };
+  });
+  const rowPix: number[][] = Array.from({ length: nCourse }, () => []);
+  for (const i of pix) {
+    const c = rowOf(r.y(i));
+    const x = r.x(i);
+    if (live.some((e) => e.ca <= c && c <= e.cb && inEnd(e, x))) continue;
+    rowPix[c]?.push(i);
+  }
+
+  const out: Cell[] = [...endCells];
+  let prevJoints: number[] = [];
+  for (let k = 0; k < nCourse; k++) {
+    const part = rowPix[k] ?? [];
+    const y0 = line(k);
+    const y1 = line(k + 1);
+    const fixedX = live.filter((e) => e.ca <= k && k <= e.cb).map((e) => e.x0);
+    // Long plain bricks in some courses, short detailed ones in others.
+    const [shortest, longest] = rng() < 0.25 ? PLAIN_BRICK : DETAIL_BRICK;
+    const joints: number[] = [];
+    let x = lo - uniform(rng, 0, longest * course);
+    for (;;) {
+      x += course * uniform(rng, shortest, longest);
+      if (x >= hi) break;
+      // A joint that meets the outer edge along a ray is moved a little; if
+      // that does not help it is left out and the brick runs on.
+      for (let tries = 0; tries < 6; tries++) {
+        const xx = tries === 0 ? x : x + uniform(rng, -0.4, 0.4) * course;
+        if (fixedX.some((f) => Math.abs(f - xx) < 0.7 * course)) continue;
+        if (prevJoints.some((q) => Math.abs(q - xx) < 0.3 * course)) continue;
+        if (unsafeLine(cut, lamp, { x: xx, y: y0 }, { x: 0, y: 1 }, y1 - y0)) continue;
+        joints.push(xx);
         break;
       }
     }
-    return { base, ends };
-  });
-
-  // Pixels to courses, through the skewed boundaries.
-  const layer: number[][] = boundaries.slice(1).map(() => []);
-  for (const i of pix) {
-    const x = r.x(i);
-    const yy = r.y(i);
-    let k = 0;
-    for (;;) {
-      const next = boundaries[k + 1];
-      if (k + 2 >= boundaries.length || next === undefined || !aboveBoundary(next, x, yy)) break;
-      k++;
-    }
-    layer[k]?.push(i);
-  }
-
-  const ko = cut.keepOut;
-  const out: Cell[] = [];
-  for (let k = 0; k + 1 < boundaries.length; k++) {
-    const lo = boundaries[k];
-    const hi = boundaries[k + 1];
-    const part = layer[k] ?? [];
-    if (!lo || !hi || part.length === 0) continue;
-    const midY = (lo.base.p.y + hi.base.p.y) / 2;
-    // No joint across the socket disc: the brick there is long and the disc
-    // bites it in two, rather than leaving offcuts too small to print.
-    const nearDisc = Math.abs(midY - lamp.y) < ko + course;
-    const banLo = lamp.x - ko - 0.6 * course;
-    const banHi = lamp.x + ko + 0.6 * course;
-    const fixedX = gains.get(k) ?? [];
-    const strip = clipHalfPlane(clipHalfPlane(big, lo.base.p, lo.base.n), hi.base.p, neg(hi.base.n));
-    const joints: (Line & { fixed?: boolean })[] = fixedX.map((x) => ({
-      p: { x, y: midY },
-      n: { x: 1, y: 0 },
-      fixed: true,
-    }));
-    let x = minX - 5 - uniform(rng, 0, 2.5 * course);
-    while (x < maxX + 5) {
-      x += course * uniform(rng, 1.2, 3.2);
-      if (nearDisc && x > banLo && x < banHi) x = banHi + uniform(rng, 0, 0.5 * course);
-      if (fixedX.some((f) => Math.abs(f - x) < 0.7 * course)) continue;
-      // Shift a joint that meets the outer edge along a ray; slant it if
-      // shifting does not help.
-      let joint: Line | null = null;
-      for (let tries = 0; tries < 8 && !joint; tries++) {
-        const xx = tries < 6 ? x + (tries === 0 ? 0 : uniform(rng, -0.4, 0.4) * course) : x;
-        const deg = tries < 6 ? uniform(rng, -5, 5) : (tries === 6 ? 1 : -1) * uniform(rng, 25, 32);
-        const cand = { p: { x: xx, y: midY }, n: rot({ x: 1, y: 0 }, deg * (Math.PI / 180)) };
-        const d = { x: -cand.n.y, y: cand.n.x };
-        const span = lineSpan(strip, cand.p, d);
-        const bad = span
-          ? crossings(cut, cand.p, d, span[0], span[1]).some((c) => cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d))
-          : false;
-        if (!bad) joint = cand;
-      }
-      if (joint) joints.push(joint);
-    }
-    joints.sort((a, b) => a.p.x - b.p.x);
-    const left: Line = { p: { x: minX - 10, y: midY }, n: { x: 1, y: 0 } };
-    const right: Line = { p: { x: maxX + 10, y: midY }, n: { x: 1, y: 0 } };
+    prevJoints = [...joints, ...fixedX];
     const res = bands(
       r,
       part,
-      [left, ...joints, right],
-      (l, px, py) => side(l, px, py) >= 0,
+      [lo - 5, ...[...joints, ...fixedX].sort((a, b) => a - b), hi + 5],
+      (l, px) => px >= l,
       need,
-      (l) => (l as { fixed?: boolean }).fixed === true,
+      (l) => fixedX.includes(l),
     );
     for (let j = 0; j + 1 < res.lines.length; j++) {
-      const a = res.lines[j];
-      const b = res.lines[j + 1];
+      const a = res.lines[j] ?? lo;
+      const b = res.lines[j + 1] ?? hi;
       const own = res.parts[j] ?? [];
-      if (!a || !b || own.length === 0) continue;
-      let poly = clipHalfPlane(big, a.p, a.n);
-      poly = clipHalfPlane(poly, b.p, neg(b.n));
-      poly = clipCourseSide(poly, r, own, lo, false);
-      poly = clipCourseSide(poly, r, own, hi, true);
-      if (poly.length >= 3) out.push({ poly: toCounterClockwise(poly), pix: own });
+      if (own.length === 0) continue;
+      out.push({ poly: boxRing(Math.max(a, lo), y0, Math.min(b, hi), y1), pix: own });
     }
   }
   return out;
-}
-
-function neg(v: Vec2): Vec2 {
-  return { x: -v.x, y: -v.y };
-}
-
-/**
- * Clip a brick by the course line on one side of it (`upper`: the line above
- * it). The straight line, unless the brick lies wholly past a skew's kink;
- * and the skew too, if any of it lies past the kink — for the course that
- * loses the corner that is both half-planes, for the one that gains it (its
- * end brick starts at the kink) the skew alone. Both are convex.
- */
-function clipCourseSide(poly: Ring, r: Raster, own: readonly number[], b: Boundary, upper: boolean): Ring {
-  const flip = (n: Vec2): Vec2 => (upper ? neg(n) : n);
-  let out = poly;
-  let wholly = false;
-  for (const e of b.ends) {
-    let past = 0;
-    for (const i of own) if ((r.x(i) - e.x0) * e.dir > 0) past++;
-    if (past === 0) continue;
-    out = clipHalfPlane(out, e.line.p, flip(e.line.n));
-    if (past === own.length) wholly = true;
-  }
-  return wholly ? out : clipHalfPlane(out, b.base.p, flip(b.base.n));
-}
-
-/** Parameter interval of the line `p + t·d` inside a convex ring (any winding). */
-function lineSpan(poly: Ring, p: Vec2, d: Vec2): [number, number] | null {
-  return lineInConvex(toCounterClockwise(poly), p, d);
 }
 
 /**
@@ -1036,11 +1116,6 @@ function edgeToEdge(poly: Ring, axis: Vec2, rng: Rng): { p: Vec2; n: Vec2 } | nu
     if (!best || s > best.s) best = { p, n: { x: -d.y, y: d.x }, s };
   }
   return best ? { p: best.p, n: best.n } : null;
-}
-
-function normalise(v: Vec2): Vec2 {
-  const l = Math.hypot(v.x, v.y);
-  return { x: v.x / l, y: v.y / l };
 }
 
 /**

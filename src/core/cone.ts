@@ -254,12 +254,15 @@ function rayInside(ring: Ring, c: Vec2, u: Vec2): [number, number][] {
  * the plane balances the cone or the glass (on the ray along or against its
  * gradient, or where all three meet). Each boundary segment is maximised
  * exactly (`segmentMax`), the interior points are solved in closed form, and
- * the 0.5 mm lattice is kept as a cross-check. Sampling alone missed the
+ * a 1 mm lattice is kept as a cross-check. Sampling alone missed the
  * cone–glass ridge by 0.2 mm.
  */
 export function pieceMaxHeight(scene: Scene, profile: PolarProfile, piece: Piece): number {
   let h = 0;
-  for (const p of footprintSamples(piece)) {
+  // A coarse cross-check only: the exact boundary and interior searches
+  // below find the peak, and a 0.5 mm lattice here was a third of the time
+  // the mosaic's rule re-check took.
+  for (const p of footprintSamples(piece, 1)) {
     h = Math.max(h, pieceTopHeight(scene, profile, piece, p.x, p.y));
   }
   const ring = piece.footprint;

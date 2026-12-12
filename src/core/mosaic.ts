@@ -12,7 +12,7 @@
  * it into tiles (`tiling.ts`), then give every tile a top.
  */
 
-import { coneHeight, footprintSamples, pieceTopHeight } from './cone';
+import { coneHeight, footprintSamples, pieceTopHeight, planeHeight } from './cone';
 import { bounds, boundsOverlap, centroid, inradius, isConvex, ringDistance } from './polygon';
 import { binAngle, buildProfile, firstRunRadii, percentile, runAt } from './profile';
 import {
@@ -122,10 +122,10 @@ export type MosaicSolver = (
   rng: Rng,
 ) => MosaicResult;
 
-/** Few↔many onto 40–100 tiles: photo 3 has about 65. An upper bound; see {@link tileCountFor}. */
+/** Few↔many onto 55–130 tiles: photo 3 has about 80. An upper bound; see {@link tileCountFor}. */
 export function tileBudget(pieces: number): number {
   const p = Math.min(1, Math.max(0, pieces));
-  return Math.round(40 + 60 * p);
+  return Math.round(55 + 75 * p);
 }
 
 /**
@@ -137,7 +137,8 @@ export function tileBudget(pieces: number): number {
  */
 export function tileSideMm(pieces: number): number {
   const p = Math.min(1, Math.max(0, pieces));
-  return 28 - 10 * p;
+  // Geometric, so equal dial steps multiply the tile count by equal factors.
+  return 22.5 * Math.pow(13 / 22.5, p);
 }
 
 /** Tiles to cut from `areaMm2` of B at the dial: area over the typical tile, within the budget. */
@@ -528,12 +529,6 @@ function scanRim(scene: Scene, profile: PolarProfile, rings: readonly Ring[]): R
   return { rim, exitCone, bare, covered };
 }
 
-function maxTop(scene: Scene, profile: PolarProfile, piece: Piece): number {
-  let h = 0;
-  for (const p of footprintSamples(piece, 1)) h = Math.max(h, pieceTopHeight(scene, profile, piece, p.x, p.y));
-  return h;
-}
-
 /** The narrowest dimension `h ≤ 3·w` is judged against — the same as `rules.ts`. */
 function ruleWidth(ring: Ring): number {
   return footprintWidth(ring, isConvex(ring) ? 0 : inradius(ring));
@@ -641,27 +636,35 @@ export function solveMosaic(
   });
   const n = tiling.rings.length;
   const planes: TopPlane[] = new Array<TopPlane>(n).fill(null);
-  const levels = new Float64Array(n);
   const limits = new Float64Array(n);
   const centres = tiling.rings.map((ring) => centroid(ring));
   const near = centres.map((c) => Math.hypot(c.x - lamp.x, c.y - lamp.y) < nearLamp);
-  /** A fresh low top for inner tile `i`: spec §6.3 relief, or the flat disc round the lamp. */
-  const innerTop = (i: number): void => {
-    const c = centres[i] ?? lamp;
-    const limit = limits[i] ?? 0;
-    if (near[i]) {
-      levels[i] = uniform(rng, 3, 5);
-      planes[i] = flat(levels[i] ?? 3);
-      return;
-    }
-    const level = Math.min(uniform(rng, 8, 15), limit);
-    levels[i] = level;
-    planes[i] = flat(level);
-    if (rng() < 0.2) {
-      const t = tilted(c, level, uniform(rng, 8, 20), uniform(rng, 0, 2 * Math.PI));
-      if (maxTop(scene, profile, tileOf(i, t)) <= limit) planes[i] = t;
-    }
+  // Where each tile's top is when only the cone and the glass hold it down: a
+  // plane is judged against these, since a tile under the cone stands lower
+  // than its plane says.
+  const unplaned = tiling.rings.map((_, i) => tileOf(i, null));
+  const samples = unplaned.map((piece) => footprintSamples(piece, 1));
+  const caps = samples.map((pts, i) => {
+    const piece = unplaned[i];
+    return Float64Array.from(pts, (q) => (piece ? pieceTopHeight(scene, profile, piece, q.x, q.y) : 0));
+  });
+  /** Mean top, and the highest point, of tile `i` under `plane`. */
+  const lookOf = (i: number, plane: TopPlane): { mean: number; max: number; min: number } => {
+    const pts = samples[i] ?? [];
+    const cap = caps[i];
+    let sum = 0;
+    let max = 0;
+    let min = Number.POSITIVE_INFINITY;
+    pts.forEach((q, k) => {
+      const h = Math.max(MIN_PIECE_HEIGHT_MM, Math.min(cap?.[k] ?? 0, planeHeight(plane, q.x, q.y)));
+      sum += h;
+      max = Math.max(max, h);
+      min = Math.min(min, h);
+    });
+    return { mean: sum / Math.max(1, pts.length), max, min };
   };
+  const means = new Float64Array(n);
+  const grads = Array.from({ length: n }, () => ({ x: 0, y: 0 }));
   for (let i = 0; i < n; i++) {
     const ring = tiling.rings[i] ?? [];
     limits[i] = Math.min(cap, MAX_HEIGHT_TO_WIDTH * ruleWidth(ring)) - 0.2;
@@ -669,27 +672,75 @@ export function solveMosaic(
       // Cone-topped. If its inner part would rise past a build limit, cap it
       // flat, no lower than the cone where it is outermost — all the drawing
       // needs.
-      if (maxTop(scene, profile, tileOf(i, null)) > (limits[i] ?? 0)) {
+      if (lookOf(i, null).max > (limits[i] ?? 0)) {
         planes[i] = flat(Math.max(MIN_PIECE_HEIGHT_MM, Math.min(limits[i] ?? 0, (scan.exitCone[i] ?? 0) + 0.05)));
       }
-      const c = centres[i] ?? lamp;
-      levels[i] = Math.min(coneHeight(scene, profile, c.x, c.y), planes[i]?.z0 ?? Number.POSITIVE_INFINITY);
-    } else innerTop(i);
+      means[i] = lookOf(i, planes[i] ?? null).mean;
+    }
   }
-  // No two neighbours at the same height: a flush pair reads as one tile.
-  const boxes = tiling.rings.map((r) => bounds(r));
+  // Inner tiles: spec §6.3 relief as in photo 4 — most flat at their own
+  // level, one in four a tilted plane, each unlike every neighbour already
+  // laid, so no two read as one. A flush pair does: neighbours must differ by
+  // 1.5 mm in mean height or by a tilt's few degrees. Tilted planes stay
+  // inside the build limits, and any top is under the cone anyway.
   const reachNb = options.gapMm + 1;
+  const boxes = tiling.rings.map((ring) => bounds(ring));
+  const neighbours: number[][] = tiling.rings.map(() => []);
   for (let i = 0; i < n; i++) {
-    if (scan.rim[i]) continue;
-    for (let j = 0; j < n; j++) {
+    for (let j = i + 1; j < n; j++) {
       const bi = boxes[i];
       const bj = boxes[j];
       const ri = tiling.rings[i];
       const rj = tiling.rings[j];
-      if (i === j || !bi || !bj || !ri || !rj || !boundsOverlap(bi, bj, reachNb)) continue;
-      if (ringDistance(ri, rj) > reachNb) continue;
-      for (let tries = 0; tries < 12 && Math.abs((levels[i] ?? 0) - (levels[j] ?? 0)) < 1; tries++) innerTop(i);
+      if (!bi || !bj || !ri || !rj || !boundsOverlap(bi, bj, reachNb) || ringDistance(ri, rj) > reachNb) continue;
+      neighbours[i]?.push(j);
+      neighbours[j]?.push(i);
     }
+  }
+  const done = tiling.rings.map((_, i) => scan.rim[i] === true);
+  /** How far `look` is from tile `j`'s, in units of "visibly different" (≥ 1 is). */
+  const apart = (mean: number, g: Vec2, j: number): number => {
+    const gj = grads[j] ?? g;
+    return Math.max(Math.abs(mean - (means[j] ?? 0)) / 1.5, Math.hypot(g.x - gj.x, g.y - gj.y) / 0.15);
+  };
+  for (let i = 0; i < n; i++) {
+    if (scan.rim[i]) continue;
+    const c = centres[i] ?? lamp;
+    const limit = limits[i] ?? 0;
+    if (near[i]) {
+      // The flat disc round the lamp: low, where the cone is tall.
+      planes[i] = flat(Math.min(uniform(rng, 3, 5), limit));
+      means[i] = lookOf(i, planes[i] ?? null).mean;
+      done[i] = true;
+      continue;
+    }
+    // A level above the cone is no level at all — the tile follows the cone
+    // — so levels are drawn below the highest the cone allows it.
+    let reach = 0;
+    for (const h of caps[i] ?? []) reach = Math.max(reach, h);
+    const top = Math.max(MIN_PIECE_HEIGHT_MM + 1, Math.min(16, reach, limit));
+    const bottom = Math.min(6, top - 1);
+    let best: { plane: TopPlane; mean: number; g: Vec2; score: number } | null = null;
+    for (let tries = 0; tries < 30; tries++) {
+      let plane: TopPlane;
+      let g = { x: 0, y: 0 };
+      if (rng() < 0.25) {
+        plane = tilted(c, uniform(rng, Math.min(8, top), Math.min(14, top)), uniform(rng, 10, 25), uniform(rng, 0, 2 * Math.PI));
+        g = { x: plane?.gx ?? 0, y: plane?.gy ?? 0 };
+      } else plane = flat(uniform(rng, bottom, top));
+      const look = lookOf(i, plane);
+      if (look.max > limit || look.min < MIN_PIECE_HEIGHT_MM + 0.3) continue;
+      let score = Number.POSITIVE_INFINITY;
+      for (const j of neighbours[i] ?? []) if (done[j]) score = Math.min(score, apart(look.mean, g, j));
+      if (!best || score > best.score) best = { plane, mean: look.mean, g, score };
+      if (score >= 1) break;
+    }
+    // No candidate stood within the limits: a flat top at the limit always does.
+    const pick = best ?? { plane: flat(Math.max(MIN_PIECE_HEIGHT_MM, Math.min(10, limit))), mean: 0, g: { x: 0, y: 0 }, score: 0 };
+    planes[i] = pick.plane;
+    means[i] = best ? pick.mean : lookOf(i, pick.plane).mean;
+    grads[i] = pick.g;
+    done[i] = true;
   }
   const pieces = planes.map((plane, i) => tileOf(i, plane));
 
