@@ -972,6 +972,22 @@ interface EndBrick {
   readonly edge: number;
 }
 
+/** The wall being laid over one connected pixel set, and its courses once they are known. */
+interface Wall {
+  readonly cut: Cutter;
+  readonly input: TilingInput;
+  readonly pix: readonly number[];
+  /** Nominal course height, mm. */
+  readonly course: number;
+  /** Extent of the pixels' centres. */
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  /** `lines[k]` and `lines[k + 1]` bound course k, bottom up. */
+  readonly lines: readonly number[];
+}
+
 /**
  * Level courses of rectangular bricks over one connected pixel set: joints
  * staggered, a course or brick too thin to print (B's edge cuts slivers)
@@ -980,7 +996,6 @@ interface EndBrick {
  */
 function courses(cut: Cutter, pix: readonly number[], course: number, input: TilingInput): Cell[] {
   const { r } = cut;
-  const { rng, lamp } = input;
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   let minX = Number.POSITIVE_INFINITY;
@@ -991,6 +1006,16 @@ function courses(cut: Cutter, pix: readonly number[], course: number, input: Til
     minX = Math.min(minX, r.x(i));
     maxX = Math.max(maxX, r.x(i));
   }
+  const bare: Wall = { cut, input, pix, course, minX, maxX, minY, maxY, lines: [] };
+  const wall: Wall = { ...bare, lines: courseLines(bare) };
+  const { cells, live, rows } = claimEnds(wall, endBricks(wall));
+  return [...cells, ...layBricks(wall, live, rows)];
+}
+
+/** The lines between courses, bottom up, those of courses too thin to print left out. */
+function courseLines(w: Wall): number[] {
+  const { cut, pix, course, minY, maxY } = w;
+  const { r } = cut;
   const need = (part: readonly number[]): number => cut.needInradius(part);
   // Laid from whichever end of the piece is a long straight edge (the
   // trench), so a whole course sits against it, not a sliver merged into a slab.
@@ -1001,9 +1026,8 @@ function courses(cut: Cutter, pix: readonly number[], course: number, input: Til
     if (r.y(i) > maxY - r.mm / 2) rowHi++;
   }
   const down = rowHi > rowLo;
-  const ys: number[] = [];
   let y = down ? maxY + 2 * r.mm : minY - 2 * r.mm;
-  ys.push(y);
+  const ys: number[] = [y];
   // Courses of 1–1.3 times the nominal height: thinner ones come out too
   // narrow to print once the edge has cut them, and are merged away. The
   // first, against the straight edge, is thicker: a tile there is cone-topped
@@ -1017,129 +1041,126 @@ function courses(cut: Cutter, pix: readonly number[], course: number, input: Til
   }
   let first = true;
   while (down ? y > minY - 2 * r.mm : y < maxY + 2 * r.mm) {
-    y += (down ? -1 : 1) * (first ? firstH : course * uniform(rng, 1, 1.3));
+    y += (down ? -1 : 1) * (first ? firstH : course * uniform(w.input.rng, 1, 1.3));
     first = false;
     ys.push(y);
   }
   ys.sort((a, b) => a - b);
-  // Merge thin courses; `lines[k]` and `lines[k + 1]` bound course k.
-  const { lines } = bands(r, pix, ys, (l, _x, yy) => yy >= l, need);
-  const nCourse = lines.length - 1;
-  const line = (k: number): number => lines[k] ?? 0;
-  const rowOf = (yy: number): number => {
-    let k = 0;
-    while (k + 2 < lines.length && yy >= line(k + 1)) k++;
-    return k;
-  };
-  const pad = cut.coarse;
-  const lo = minX - 5 * pad;
-  const hi = maxX + 5 * pad;
+  return bands(r, pix, ys, (l, _x, yy) => yy >= l, need).lines;
+}
 
-  // Course lines that meet B's outer edge along a ray, by side.
+/** The course a height lies in. */
+function courseOf({ lines }: Wall, y: number): number {
+  let k = 0;
+  while (k + 2 < lines.length && y >= (lines[k + 1] ?? 0)) k++;
+  return k;
+}
+
+/**
+ * Where course lines meet B's outer edge along a lamp's ray, by side: runs of
+ * consecutive lines become one end brick each.
+ */
+function endBricks(w: Wall): EndBrick[] {
+  const { cut, course, lines, minX, maxX } = w;
+  const { rng, lamp } = w.input;
+  const line = (k: number): number => lines[k] ?? 0;
+  const pad = cut.coarse;
   const hits: { line: number; left: boolean; edge: number }[] = [];
-  for (let k = 1; k < nCourse; k++) {
+  for (let k = 1; k < lines.length - 1; k++) {
     const d = { x: 1, y: 0 };
     for (const c of crossings(cut, { x: 0, y: line(k) }, d, minX - 6 * pad, maxX + 6 * pad)) {
       if (cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d)) hits.push({ line: k, left: c.entering, edge: c.q.x });
     }
   }
-  // Runs of consecutive lines on one side become one end brick each.
+  const joined = (left: boolean, run: { first: number; last: number; edge: number }): EndBrick => {
+    const y0 = line(run.first - 1);
+    const y1 = line(run.last + 1);
+    let x0 = Number.NaN;
+    for (let tries = 0; tries < 8; tries++) {
+      const len = course * uniform(rng, 1.1, 1.8);
+      const x = left ? run.edge + len : run.edge - len;
+      if (Number.isNaN(x0)) x0 = x;
+      if (!unsafeLine(cut, lamp, { x, y: y0 }, { x: 0, y: 1 }, y1 - y0)) {
+        x0 = x;
+        break;
+      }
+    }
+    return { left, ca: run.first - 1, cb: run.last, x0, edge: run.edge };
+  };
   const ends: EndBrick[] = [];
   for (const left of [true, false]) {
-    const mine = hits.filter((h) => h.left === left).sort((a, b) => a.line - b.line);
     let run: { first: number; last: number; edge: number } | null = null;
-    const close = (): void => {
-      if (!run) return;
-      const y0 = line(run.first - 1);
-      const y1 = line(run.last + 1);
-      let x0 = Number.NaN;
-      for (let tries = 0; tries < 8; tries++) {
-        const len = course * uniform(rng, 1.1, 1.8);
-        const x = left ? run.edge + len : run.edge - len;
-        if (Number.isNaN(x0)) x0 = x;
-        if (!unsafeLine(cut, lamp, { x, y: y0 }, { x: 0, y: 1 }, y1 - y0)) {
-          x0 = x;
-          break;
-        }
-      }
-      ends.push({ left, ca: run.first - 1, cb: run.last, x0, edge: run.edge });
-    };
-    for (const h of mine) {
+    for (const h of hits.filter((q) => q.left === left).sort((a, b) => a.line - b.line)) {
       if (run && h.line === run.last + 1 && Math.abs(h.edge - run.edge) < 3 * course) {
         run.last = h.line;
         run.edge = left ? Math.min(run.edge, h.edge) : Math.max(run.edge, h.edge);
       } else {
-        close();
+        if (run) ends.push(joined(left, run));
         run = { first: h.line, last: h.line, edge: h.edge };
       }
     }
-    close();
+    if (run) ends.push(joined(left, run));
   }
+  return ends;
+}
 
-  // Pixels to end bricks and courses. An end brick too thin to print, or one
-  // that would meet its opposite number, is given up: its courses keep their
-  // lines to the edge.
-  const endsOf = (c: number): EndBrick[] => ends.filter((e) => e.ca <= c && c <= e.cb);
-  const inEnd = (e: EndBrick, x: number): boolean => (e.left ? x < e.x0 && x >= e.edge - 3 * pad : x >= e.x0 && x <= e.edge + 3 * pad);
-  const trial = new Map<EndBrick, number[]>();
-  for (const e of ends) trial.set(e, []);
+/**
+ * Pixels to end bricks and courses. An end brick too thin to print, or one
+ * that would meet its opposite number, is given up: its courses keep their
+ * lines to the edge.
+ */
+function claimEnds(w: Wall, ends: readonly EndBrick[]): { cells: Cell[]; live: EndBrick[]; rows: number[][] } {
+  const { cut, pix, course, lines, minX, maxX } = w;
+  const { r } = cut;
+  const pad = cut.coarse;
+  const inEnd = (e: EndBrick, c: number, x: number): boolean =>
+    e.ca <= c && c <= e.cb && (e.left ? x < e.x0 && x >= e.edge - 3 * pad : x >= e.x0 && x <= e.edge + 3 * pad);
+  const claims = new Map<EndBrick, number[]>(ends.map((e) => [e, []]));
   for (const i of pix) {
     const x = r.x(i);
-    for (const e of endsOf(rowOf(r.y(i)))) if (inEnd(e, x)) trial.get(e)?.push(i);
+    const c = courseOf(w, r.y(i));
+    for (const e of ends) if (inEnd(e, c, x)) claims.get(e)?.push(i);
   }
   const live = ends.filter((e) => {
-    const own = trial.get(e) ?? [];
+    const own = claims.get(e) ?? [];
     const clash = ends.some((o) => o !== e && o.left !== e.left && o.ca <= e.cb && e.ca <= o.cb && (e.left ? e.x0 + course > o.x0 : o.x0 + course > e.x0));
-    return own.length > 0 && !clash && pixelInradius(r, own) >= need(own);
+    return own.length > 0 && !clash && pixelInradius(r, own) >= cut.needInradius(own);
   });
-  const endCells: Cell[] = live.map((e) => {
-    const poly = e.left ? boxRing(lo, line(e.ca), e.x0, line(e.cb + 1)) : boxRing(e.x0, line(e.ca), hi, line(e.cb + 1));
-    return { poly, pix: trial.get(e) ?? [] };
+  const cells = live.map((e): Cell => {
+    const [y0, y1] = [lines[e.ca] ?? 0, lines[e.cb + 1] ?? 0];
+    const poly = e.left ? boxRing(minX - 5 * pad, y0, e.x0, y1) : boxRing(e.x0, y0, maxX + 5 * pad, y1);
+    return { poly, pix: claims.get(e) ?? [] };
   });
-  const rowPix: number[][] = Array.from({ length: nCourse }, () => []);
+  const rows: number[][] = lines.slice(1).map(() => []);
   for (const i of pix) {
-    const c = rowOf(r.y(i));
+    const c = courseOf(w, r.y(i));
     const x = r.x(i);
-    if (live.some((e) => e.ca <= c && c <= e.cb && inEnd(e, x))) continue;
-    rowPix[c]?.push(i);
+    if (!live.some((e) => inEnd(e, c, x))) rows[c]?.push(i);
   }
+  return { cells, live, rows };
+}
 
-  const out: Cell[] = [...endCells];
-  let prevJoints: number[] = [];
-  for (let k = 0; k < nCourse; k++) {
-    const part = rowPix[k] ?? [];
-    const y0 = line(k);
-    const y1 = line(k + 1);
-    const fixedX = live.filter((e) => e.ca <= k && k <= e.cb).map((e) => e.x0);
-    // Long plain bricks in some courses, short detailed ones in others.
-    const [shortest, longest] = rng() < 0.25 ? PLAIN_BRICK : DETAIL_BRICK;
-    const joints: number[] = [];
-    let x = lo - uniform(rng, 0, longest * course);
-    for (;;) {
-      const length = course * uniform(rng, shortest, longest);
-      const most = input.maxSize?.width ?? Number.POSITIVE_INFINITY;
-      // Cut off at the bed they would all be one length; drawn anew they vary.
-      x += length > 0.95 * most ? most * uniform(rng, 0.65, 0.95) : length;
-      if (x >= hi) break;
-      // A joint that meets the outer edge along a ray is moved a little; if
-      // that does not help it is left out and the brick runs on.
-      for (let tries = 0; tries < 6; tries++) {
-        const xx = tries === 0 ? x : x + uniform(rng, -0.4, 0.4) * course;
-        if (fixedX.some((f) => Math.abs(f - xx) < 0.7 * course)) continue;
-        if (prevJoints.some((q) => Math.abs(q - xx) < 0.3 * course)) continue;
-        if (unsafeLine(cut, lamp, { x: xx, y: y0 }, { x: 0, y: 1 }, y1 - y0)) continue;
-        joints.push(xx);
-        break;
-      }
-    }
-    prevJoints = [...joints, ...fixedX];
+/** The bricks of every course, `rows` being the pixels each still owns beside the end bricks. */
+function layBricks(w: Wall, live: readonly EndBrick[], rows: readonly (readonly number[])[]): Cell[] {
+  const { cut, lines } = w;
+  const pad = cut.coarse;
+  const lo = w.minX - 5 * pad;
+  const hi = w.maxX + 5 * pad;
+  const out: Cell[] = [];
+  let above: number[] = [];
+  for (let k = 0; k < lines.length - 1; k++) {
+    const y0 = lines[k] ?? 0;
+    const y1 = lines[k + 1] ?? 0;
+    const fixed = live.filter((e) => e.ca <= k && k <= e.cb).map((e) => e.x0);
+    const joints = [...jointsOf(w, y0, y1, fixed, above), ...fixed];
+    above = joints;
     const res = bands(
-      r,
-      part,
-      [lo - 5 * pad, ...[...joints, ...fixedX].sort((a, b) => a - b), hi + 5 * pad],
+      cut.r,
+      rows[k] ?? [],
+      [lo - 5 * pad, ...[...joints].sort((a, b) => a - b), hi + 5 * pad],
       (l, px) => px >= l,
-      need,
-      (l) => fixedX.includes(l),
+      (part) => cut.needInradius(part),
+      (l) => fixed.includes(l),
     );
     for (let j = 0; j + 1 < res.lines.length; j++) {
       const a = res.lines[j] ?? lo;
@@ -1150,6 +1171,34 @@ function courses(cut: Cutter, pix: readonly number[], course: number, input: Til
     }
   }
   return out;
+}
+
+/** Joints of the course between `y0` and `y1`, clear of the `fixed` ones and staggered against those of the course before. */
+function jointsOf(w: Wall, y0: number, y1: number, fixed: readonly number[], before: readonly number[]): number[] {
+  const { cut, course } = w;
+  const { rng, lamp, maxSize } = w.input;
+  const most = maxSize?.width ?? Number.POSITIVE_INFINITY;
+  const hi = w.maxX + 5 * cut.coarse;
+  // Long plain bricks in some courses, short detailed ones in others.
+  const [shortest, longest] = rng() < 0.25 ? PLAIN_BRICK : DETAIL_BRICK;
+  const joints: number[] = [];
+  let x = w.minX - 5 * cut.coarse - uniform(rng, 0, longest * course);
+  for (;;) {
+    const length = course * uniform(rng, shortest, longest);
+    // Cut off at the bed they would all be one length; drawn anew they vary.
+    x += length > 0.95 * most ? most * uniform(rng, 0.65, 0.95) : length;
+    if (x >= hi) return joints;
+    // A joint that meets the outer edge along a ray is moved a little; if
+    // that does not help it is left out and the brick runs on.
+    for (let tries = 0; tries < 6; tries++) {
+      const xx = tries === 0 ? x : x + uniform(rng, -0.4, 0.4) * course;
+      if (fixed.some((f) => Math.abs(f - xx) < 0.7 * course)) continue;
+      if (before.some((q) => Math.abs(q - xx) < 0.3 * course)) continue;
+      if (unsafeLine(cut, lamp, { x: xx, y: y0 }, { x: 0, y: 1 }, y1 - y0)) continue;
+      joints.push(xx);
+      break;
+    }
+  }
 }
 
 /**

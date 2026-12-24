@@ -8,8 +8,7 @@
 
 import {
   DEFAULT_MOSAIC_CLUSTER_SIZE,
-  type MosaicOptions,
-  type MosaicSolver,
+  type SilhouetteFit,
   type TileStyle,
   fitSilhouette,
   solveMosaic,
@@ -32,7 +31,6 @@ import { clusterAt, clusterForHeight, clusterRange, compactness, maxPieceHeight,
 import { DEFAULT_SHADOW_SAMPLES, renderShadow } from './simulate';
 import {
   type Assembly,
-  type DroppedFeature,
   type Metrics,
   type Piece,
   type PieceLimit,
@@ -204,193 +202,254 @@ const NOTHING_CAST: Metrics = {
   droppedFeatures: 0,
 };
 
+/** The options checked and brought to the solver's terms; every step below works from this. */
+interface Job {
+  readonly options: SolveOptions;
+  readonly mode: SolveMode;
+  /** Solver raster, and the user's picture on it. */
+  readonly grid: GridSpec;
+  readonly raw: Mask;
+  readonly pieces: number;
+  readonly gapMm: number;
+  readonly limit: PieceLimit | undefined;
+  readonly metricsPitch: number;
+  readonly metricsSamples: number;
+  /** Diagnostics, added to by every step. */
+  readonly notes: string[];
+}
+
 export function solve(options: SolveOptions): Assembly {
-  const errors = validateScene(options.scene);
+  const job = readOptions(options);
+  const lit = options.autoLamp ? placeLamp(job) : options.scene;
+  if (!lit) return noLampRoom(job);
+  // Mosaic: B must fit round the lamp, so the lamp may move before the
+  // profile is taken about it.
+  const fitted = options.silhouette ? fitB(job, lit, options.silhouette) : null;
+  return fitted ? solveAsMosaic(job, fitted) : solveAsScatter(job, lit);
+}
+
+/** Refuse what cannot be solved at all, and clamp the dials. */
+function readOptions(options: SolveOptions): Job {
+  const { scene, silhouette, maxPieceMm: limit } = options;
+  const errors = validateScene(scene);
   if (errors.length > 0) throw new SolveInputError('scene', `invalid scene: ${errors.join('; ')}`);
-  const asked = options.clusterSize;
-  if (!(asked > 0 && asked < 1)) throw new SolveInputError('cluster-size', 'cluster size must be a share between 0 and 1');
-  const limit = options.maxPieceMm;
+  if (!(options.clusterSize > 0 && options.clusterSize < 1)) {
+    throw new SolveInputError('cluster-size', 'cluster size must be a share between 0 and 1');
+  }
   if (limit && !(limit.width > 0 && limit.depth > 0 && limit.height > MIN_PIECE_HEIGHT_MM)) {
     throw new SolveInputError('piece-limit', 'the largest block the printer takes must have a size');
   }
-  const notes: string[] = [];
-  let scene = options.scene;
   const grid = gridAtResolution(scene.board, options.solverMmPerPx ?? solverPitchFor(scene.board));
   const raw =
     options.target.width === grid.width && options.target.height === grid.height
       ? options.target
       : resampleMask(options.target, grid.width, grid.height);
-  const mode: SolveMode = options.silhouette ? 'mosaic' : 'scatter';
-  if (options.silhouette && !options.silhouette.data.includes(1)) {
+  if (silhouette && !silhouette.data.includes(1)) {
     throw new SolveInputError('silhouette-empty', 'silhouette is empty: the mosaic needs a dark shape to tile');
   }
   // Nothing dark: every score would be vacuously perfect, so say so instead.
   if (!raw.data.includes(1)) throw new SolveInputError('picture-empty', 'the picture is empty: nothing dark to cast a shadow of');
+  const notes: string[] = [];
   // UI dials can hand over NaN or out-of-range values; clamp, never pass on.
-  const pieceDial = Number.isFinite(options.pieces) ? Math.min(1, Math.max(0, options.pieces)) : DEFAULT_PIECES;
+  const pieces = Number.isFinite(options.pieces) ? Math.min(1, Math.max(0, options.pieces)) : DEFAULT_PIECES;
   const gapMm = Number.isFinite(options.gapMm) ? Math.max(MIN_SOLVE_GAP_MM, options.gapMm) : DEFAULT_GAP_MM;
   if (gapMm !== options.gapMm) notes.push(`gap ${String(options.gapMm)} mm is not printable; using ${gapMm.toFixed(1)} mm`);
-
-  const metricsPitch = options.metricsMmPerPx ?? metricsPitchFor(scene.board);
-  const metricsSamples = Math.max(DEFAULT_SHADOW_SAMPLES, options.metricsSamples ?? DEFAULT_SHADOW_SAMPLES);
-  const allDark = !raw.data.includes(0);
-  const finish = (r: Finished): Assembly => {
-    const { profile, pieces, report } = r;
-    const { clusterSize } = r;
-    // The repair pass already simulated these very pieces at this pitch.
-    const reuse = r.shadow?.mmPerPx === metricsPitch && r.shadow.samples === metricsSamples ? r.shadow : null;
-    const hf = reuse ? reuse.view : rasterizeAssembly(scene, profile, pieces, metricsPitch);
-    const solids = reuse ? reuse.hf : r.solidPitch < metricsPitch ? rasterizeAssembly(scene, profile, pieces, r.solidPitch) : hf;
-    const field = reuse ? reuse.field : renderShadow(scene, solids, hf.grid, { samples: metricsSamples });
-    const scored = computeMetrics({
-      scene,
-      profile,
-      pieces,
-      hf,
-      field,
-      solids,
-      clusterSize,
-      coverage: { runStride: r.coverage.runStride, counts: r.coverage.coverage },
-      infeasibleBins: report.infeasibleBins,
-      droppedFeatures: report.droppedFeatures.length,
-      // Scored against what the user drew, not the filtered profile.
-      target: raw,
-    });
-    const { status, reasons } = judge({
-      ...r.judging,
-      scene,
-      profile,
-      metrics: scored,
-      infeasibleBins: report.infeasibleBins,
-      clusterSize: r.solvedAt,
-      clusterAsked: r.asked,
-      ...(limit ? { bedHeightMm: limit.height } : {}),
-      allDark,
-      ...(report.lampGate ? { scaleNeeded: report.lampGate.scaleNeeded } : {}),
-      ...(report.silhouetteOverhang !== undefined ? { overhang: report.silhouetteOverhang } : {}),
-    });
-    const { visibleShare: _v, lostShare: _l, filledShare: _f, ...metrics } = scored;
-    return {
-      scene,
-      pieces,
-      mode,
-      metrics,
-      report,
-      status,
-      reasons,
-      shadow: { field, mmPerPx: metricsPitch, samples: metricsSamples },
-      profile,
-      clusterSize,
-      ...(r.placement ? { placement: r.placement } : {}),
-    };
+  return {
+    options,
+    mode: silhouette ? 'mosaic' : 'scatter',
+    grid,
+    raw,
+    pieces,
+    gapMm,
+    limit,
+    metricsPitch: options.metricsMmPerPx ?? metricsPitchFor(scene.board),
+    metricsSamples: Math.max(DEFAULT_SHADOW_SAMPLES, options.metricsSamples ?? DEFAULT_SHADOW_SAMPLES),
+    notes,
   };
+}
 
-  if (options.autoLamp) {
-    const choice = chooseLamp(grid, raw, scene);
-    if (!choice) {
-      notes.push('no lamp position: the picture has no spot wide enough to clear the glass');
-      let deepest = 0;
-      for (const d of distanceTransform(raw).data) if (d > deepest) deepest = d;
-      let area = 0;
-      for (const v of raw.data) area += v * mmPerPixel(grid) ** 2;
-      const report: SolveReport = { infeasibleBins: 0, droppedFeatures: [], notes };
-      return {
-        scene,
-        pieces: [],
-        mode,
-        metrics: { ...NOTHING_CAST, litBeyondClusterMm2: area },
-        report,
-        status: 'unsuitable',
-        reasons: [{ code: 'no-lamp-room', widestRadiusMm: deepest * mmPerPixel(grid), neededRadiusMm: keepOutRadius(scene) }],
-        profile: emptyProfile(scene),
-        clusterSize: asked,
-      };
-    }
-    scene = { ...scene, lamp: { ...scene.lamp, x: choice.x, y: choice.y } };
-    notes.push(
-      `lamp at (${choice.x.toFixed(1)}, ${choice.y.toFixed(1)}) mm, star-shaped ${(100 * choice.visibleFraction).toFixed(0)} %`,
-    );
-  }
+/** The scene with the lamp at the picture's best spot; null when no spot hides the glass. */
+function placeLamp(job: Job): Scene | null {
+  const { scene } = job.options;
+  const choice = chooseLamp(job.grid, job.raw, scene);
+  if (!choice) return null;
+  job.notes.push(
+    `lamp at (${choice.x.toFixed(1)}, ${choice.y.toFixed(1)}) mm, star-shaped ${(100 * choice.visibleFraction).toFixed(0)} %`,
+  );
+  return { ...scene, lamp: { ...scene.lamp, x: choice.x, y: choice.y } };
+}
 
-  // Mosaic: B must fit round the lamp, so the lamp may move before the
-  // profile is taken about it.
-  // Only the height the printer allows bounds a mosaic's: its tiles are as
-  // wide as the silhouette makes them.
-  const mosaicAsked = options.mosaicClusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE;
-  const mosaicRho = Math.max(mosaicAsked, Math.min(0.95, clusterForHeight(scene.lamp.heightMm, maxPieceHeight(scene, limit))));
-  const fit = options.silhouette
-    ? fitSilhouette(scene, grid, raw, options.silhouette, { clusterSize: mosaicRho, moveLamp: options.autoLamp })
-    : null;
-  if (fit) {
-    scene = { ...scene, lamp: { ...scene.lamp, x: fit.placement.lamp.x, y: fit.placement.lamp.y } };
-    if (fit.lampMoved) {
-      notes.push(`lamp moved to (${fit.placement.lamp.x.toFixed(1)}, ${fit.placement.lamp.y.toFixed(1)}) mm so the silhouette fits round it`);
-    }
-  }
+/** The result of a solve that found nowhere to put the lamp. */
+function noLampRoom(job: Job): Assembly {
+  const { options, grid, raw, notes } = job;
+  notes.push('no lamp position: the picture has no spot wide enough to clear the glass');
+  let deepest = 0;
+  for (const d of distanceTransform(raw).data) if (d > deepest) deepest = d;
+  let area = 0;
+  for (const v of raw.data) area += v * mmPerPixel(grid) ** 2;
+  return {
+    scene: options.scene,
+    pieces: [],
+    mode: job.mode,
+    metrics: { ...NOTHING_CAST, litBeyondClusterMm2: area },
+    report: { infeasibleBins: 0, droppedFeatures: [], notes },
+    status: 'unsuitable',
+    reasons: [
+      { code: 'no-lamp-room', widestRadiusMm: deepest * mmPerPixel(grid), neededRadiusMm: keepOutRadius(options.scene) },
+    ],
+    profile: emptyProfile(options.scene),
+    clusterSize: options.clusterSize,
+  };
+}
 
-  const outline = outlineRadius(scene, grid, raw);
-  const range = clusterRange(scene, outline, limit);
-  const position = options.clusterPosition;
-  const placed =
-    position !== undefined && Number.isFinite(position) ? clusterAt(range, position) : null;
-  const rho = placed ?? Math.min(range.max, Math.max(range.min, asked));
-  /**
-   * The ρ any printer could make; the printer is to blame only for what lies
-   * above it. A place on the dial asks for no size of its own, so there the
-   * printer is to blame once it spreads the cluster past the usual one.
-   */
-  const unbounded = clusterRange(scene, outline);
-  const wanted =
-    placed !== null && position !== undefined
-      ? Math.max(clusterAt(unbounded, position), Math.min(placed, DEFAULT_CLUSTER_SIZE))
-      : Math.max(asked, unbounded.min);
-  if (placed === null && rho !== asked && !fit) notes.push(`cluster size ${asked.toFixed(2)} does not work here; using ${rho.toFixed(2)}`);
-  const fp = filterParams(scene, grid, raw, fit ? mosaicRho : rho);
+/** Simulate the pieces, score them against the picture and judge the result. */
+function finish(job: Job, scene: Scene, r: Finished): Assembly {
+  const { raw, limit, metricsPitch, metricsSamples } = job;
+  const { profile, pieces, report, clusterSize } = r;
+  // The repair pass already simulated these very pieces at this pitch.
+  const reuse = r.shadow?.mmPerPx === metricsPitch && r.shadow.samples === metricsSamples ? r.shadow : null;
+  const hf = reuse ? reuse.view : rasterizeAssembly(scene, profile, pieces, metricsPitch);
+  const solids = reuse ? reuse.hf : r.solidPitch < metricsPitch ? rasterizeAssembly(scene, profile, pieces, r.solidPitch) : hf;
+  const field = reuse ? reuse.field : renderShadow(scene, solids, hf.grid, { samples: metricsSamples });
+  const scored = computeMetrics({
+    scene,
+    profile,
+    pieces,
+    hf,
+    field,
+    solids,
+    clusterSize,
+    coverage: { runStride: r.coverage.runStride, counts: r.coverage.coverage },
+    infeasibleBins: report.infeasibleBins,
+    droppedFeatures: report.droppedFeatures.length,
+    // Scored against what the user drew, not the filtered profile.
+    target: raw,
+  });
+  const { status, reasons } = judge({
+    ...r.judging,
+    scene,
+    profile,
+    metrics: scored,
+    infeasibleBins: report.infeasibleBins,
+    clusterSize: r.solvedAt,
+    clusterAsked: r.asked,
+    ...(limit ? { bedHeightMm: limit.height } : {}),
+    allDark: !raw.data.includes(0),
+    ...(report.lampGate ? { scaleNeeded: report.lampGate.scaleNeeded } : {}),
+    ...(report.silhouetteOverhang !== undefined ? { overhang: report.silhouetteOverhang } : {}),
+  });
+  const { visibleShare: _v, lostShare: _l, filledShare: _f, ...metrics } = scored;
+  return {
+    scene,
+    pieces,
+    mode: job.mode,
+    metrics,
+    report,
+    status,
+    reasons,
+    shadow: { field, mmPerPx: metricsPitch, samples: metricsSamples },
+    profile,
+    clusterSize,
+    ...(r.placement ? { placement: r.placement } : {}),
+  };
+}
+
+/** The picture as a cluster of size ρ round this lamp can draw it, and its polar profile. */
+function readPicture(job: Job, scene: Scene, rho: number): { filtered: Mask; profile: PolarProfile; judging: Pick<JudgeInput, keyof FilterParams> } {
+  const { grid, raw, notes } = job;
+  const fp = filterParams(scene, grid, raw, rho);
   const filtered = prefilterTarget(grid, raw, fp.filterRadiusMm);
   const profile = buildProfile(grid, filtered, scene.lamp, { filterRadiusMm: 0, mergeGapMm: fp.mergeGapMm });
   notes.push(`penumbra ≈ ${fp.penumbraMm.toFixed(1)} mm; picture filtered at ${fp.filterRadiusMm.toFixed(1)} mm`);
+  return { filtered, profile, judging: fp };
+}
 
-  const judging = {
-    penumbraMm: fp.penumbraMm,
-    outlineMm: fp.outlineMm,
-    filterRadiusMm: fp.filterRadiusMm,
-    mergeGapMm: fp.mergeGapMm,
-    ...(fit ? { fit } : {}),
-  };
+/** A mosaic's silhouette set in the picture, and the lamp where that put it. */
+interface FittedB {
+  readonly scene: Scene;
+  readonly silhouette: Mask;
+  readonly fit: SilhouetteFit;
+  /** ρ it was fitted at, and the one asked for. */
+  readonly rho: number;
+  readonly asked: number;
+}
 
-  const rng = mulberry32(options.seed);
-  if (options.silhouette && fit) {
-    const mosaicOptions: MosaicOptions = {
-      pieces: pieceDial,
-      gapMm,
+function fitB(job: Job, lit: Scene, silhouette: Mask): FittedB {
+  const { options, grid, raw, limit, notes } = job;
+  // Only the height the printer allows bounds a mosaic's: its tiles are as
+  // wide as the silhouette makes them.
+  const asked = options.mosaicClusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE;
+  const rho = Math.max(asked, Math.min(0.95, clusterForHeight(lit.lamp.heightMm, maxPieceHeight(lit, limit))));
+  const fit = fitSilhouette(lit, grid, raw, silhouette, { clusterSize: rho, moveLamp: options.autoLamp });
+  const { x, y } = fit.placement.lamp;
+  if (fit.lampMoved) notes.push(`lamp moved to (${x.toFixed(1)}, ${y.toFixed(1)}) mm so the silhouette fits round it`);
+  return { scene: { ...lit, lamp: { ...lit.lamp, x, y } }, silhouette, fit, rho, asked };
+}
+
+function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB): Assembly {
+  const { options, grid, limit } = job;
+  const { filtered, profile, judging } = readPicture(job, scene, rho);
+  const res = solveMosaic(
+    scene,
+    grid,
+    filtered,
+    profile,
+    silhouette,
+    {
+      pieces: job.pieces,
+      gapMm: job.gapMm,
       tileStyle: options.tileStyle ?? 'shards',
-      clusterSize: mosaicRho,
+      clusterSize: rho,
       placement: fit.placement,
       ...(limit ? { maxPieceMm: limit } : {}),
-    };
-    const runMosaic: MosaicSolver = solveMosaic;
-    const res = runMosaic(scene, grid, filtered, profile, options.silhouette, mosaicOptions, rng);
-    const dropped: readonly DroppedFeature[] = res.report.droppedFeatures ?? [];
-    return finish({
-      profile,
-      pieces: res.pieces,
-      report: {
-        infeasibleBins: res.report.infeasibleBins ?? 0,
-        droppedFeatures: dropped,
-        ...(res.report.silhouetteOverhang !== undefined ? { silhouetteOverhang: res.report.silhouetteOverhang } : {}),
-        mosaicCoverage: res.coverage,
-        notes: [...notes, ...(res.report.notes ?? [])],
-      },
-      judging: { ...judging, ruleDrops: res.ruleDrops },
-      coverage: { runStride: res.binCoverage.runStride, coverage: res.binCoverage.counts },
-      clusterSize: res.clusterSize,
-      solvedAt: mosaicRho,
-      asked: mosaicAsked,
-      solidPitch: metricsPitch,
-      placement: fit.placement,
-    });
-  }
+    },
+    mulberry32(options.seed),
+  );
+  return finish(job, scene, {
+    profile,
+    pieces: res.pieces,
+    report: {
+      infeasibleBins: res.report.infeasibleBins ?? 0,
+      droppedFeatures: res.report.droppedFeatures ?? [],
+      ...(res.report.silhouetteOverhang !== undefined ? { silhouetteOverhang: res.report.silhouetteOverhang } : {}),
+      mosaicCoverage: res.coverage,
+      notes: [...job.notes, ...(res.report.notes ?? [])],
+    },
+    judging: { ...judging, fit, ruleDrops: res.ruleDrops },
+    coverage: { runStride: res.binCoverage.runStride, coverage: res.binCoverage.counts },
+    clusterSize: res.clusterSize,
+    solvedAt: rho,
+    asked,
+    solidPitch: job.metricsPitch,
+    placement: fit.placement,
+  });
+}
 
+/** The cluster size to solve at, and the one the options meant before the printer had its say. */
+function chooseCluster(job: Job, scene: Scene): { rho: number; asked: number } {
+  const { options, limit } = job;
+  const outline = outlineRadius(scene, job.grid, job.raw);
+  const range = clusterRange(scene, outline, limit);
+  // The ρ any printer could make; the printer is to blame only for what lies
+  // above it.
+  const unbounded = clusterRange(scene, outline);
+  const position = options.clusterPosition;
+  if (position !== undefined && Number.isFinite(position)) {
+    const rho = clusterAt(range, position);
+    // A place on the dial asks for no size of its own, so there the printer is
+    // to blame once it spreads the cluster past the usual one.
+    return { rho, asked: Math.max(clusterAt(unbounded, position), Math.min(rho, DEFAULT_CLUSTER_SIZE)) };
+  }
+  const { clusterSize } = options;
+  const rho = Math.min(range.max, Math.max(range.min, clusterSize));
+  if (rho !== clusterSize) job.notes.push(`cluster size ${clusterSize.toFixed(2)} does not work here; using ${rho.toFixed(2)}`);
+  return { rho, asked: Math.max(clusterSize, unbounded.min) };
+}
+
+function solveAsScatter(job: Job, scene: Scene): Assembly {
+  const { options, grid, raw, limit, metricsPitch, notes } = job;
+  const { rho, asked } = chooseCluster(job, scene);
+  const { filtered, profile, judging } = readPicture(job, scene, rho);
   // Amendment 6, softened: a picture too small round the lamp is still
   // solved — rim chips are clamped clear of the socket — but the user is told
   // how much to enlarge it for a clean result.
@@ -398,12 +457,11 @@ export function solve(options: SolveOptions): Assembly {
   // No ray from the lamp meets the filtered picture: no enlargement helps.
   const surrounded = Number.isFinite(gate.scaleNeeded);
   const lampWarning = gate.pass || !surrounded ? undefined : { scaleNeeded: gate.scaleNeeded };
-  if (!gate.pass && surrounded) {
-    notes.push(`picture small around the lamp: rim pieces crowd the glass — enlarge ×${gate.scaleNeeded.toFixed(2)} for a clean result`);
-  } else if (!surrounded) {
+  if (!surrounded) {
     notes.push('no ray from the lamp meets the picture (or what does is finer than the penumbra): move the lamp onto the dark area');
+  } else if (!gate.pass) {
+    notes.push(`picture small around the lamp: rim pieces crowd the glass — enlarge ×${gate.scaleNeeded.toFixed(2)} for a clean result`);
   }
-
   // Shadows of a compact cluster are magnified the more, and with them the
   // steps of its raster, so the pieces are drawn finer than the shadow.
   const solidPitch = metricsPitch * compactness(rho);
@@ -414,14 +472,14 @@ export function solve(options: SolveOptions): Assembly {
     profile,
     {
       clusterSize: rho,
-      pieces: pieceDial,
-      gapMm,
+      pieces: job.pieces,
+      gapMm: job.gapMm,
       ...(limit ? { maxPieceMm: limit } : {}),
-      repair: { target: raw, mmPerPx: metricsPitch, samples: metricsSamples, solidMmPerPx: solidPitch },
+      repair: { target: raw, mmPerPx: metricsPitch, samples: job.metricsSamples, solidMmPerPx: solidPitch },
     },
-    rng,
+    mulberry32(options.seed),
   );
-  return finish({
+  return finish(job, scene, {
     profile,
     pieces: res.pieces,
     report: {
@@ -435,7 +493,7 @@ export function solve(options: SolveOptions): Assembly {
     coverage: res,
     clusterSize: rho,
     solvedAt: rho,
-    asked: wanted,
+    asked,
     solidPitch,
     ...(res.shadow ? { shadow: res.shadow } : {}),
   });

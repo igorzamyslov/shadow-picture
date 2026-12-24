@@ -626,44 +626,57 @@ export function heightfieldPrism(
   heightAt: (x: number, y: number) => number,
   options: PrismOptions = {},
 ): TriangleMesh {
-  const builder = new MeshBuilder();
   const pitch = Math.max(0.05, options.pitchMm ?? PRINT_PITCH_MM);
   const pts = cleanRing(ring);
-  const n = pts.length;
-  if (n < 3 || Math.abs(signedArea(pts)) < 1e-9) return builder.build();
+  if (pts.length < 3 || Math.abs(signedArea(pts)) < 1e-9) return new MeshBuilder().build();
+  const cut = (options.radial ? planRays(pts, options.radial, pitch, heightAt) : undefined) ?? planSlabs(pts, pitch, heightAt);
+  const slabs = cutSlabs(cut.frame, cut.edges);
+  const lattice = new PostLattice(cut.frame, slabs, pitch, heightAt);
+  const top = topFacets(slabs.trapezoids, lattice);
+  const walls = wallQuads(cut.edges, lattice);
+  if (options.ceilingAt) lowerUnderCeiling(top, options.ceilingAt);
+  return closeSolid(top, walls);
+}
 
-  const rays = options.radial ? planRays(pts, options.radial, pitch, heightAt) : undefined;
-  let edges: Edge[] = [];
-  let frame: Frame;
-  if (rays) {
-    ({ frame, edges } = rays);
-  } else {
-    for (let i = 0; i < n; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % n];
-      if (a && b) edges.push({ a, b, i: edges.length, sa: a.y, sb: b.y, ta: a.x, tb: b.x });
-    }
-    // Lines: every vertex y, plus grid lines not hugging a vertex y (slivers).
-    const vertexYs = uniqueSorted(
-      pts.map((p) => p.y),
-      0,
-    );
-    const minY = vertexYs[0] ?? 0;
-    const maxY = vertexYs[vertexYs.length - 1] ?? 0;
-    const lineYs = [...vertexYs];
-    for (let k = Math.ceil(minY / pitch); k * pitch < maxY; k++) {
-      const y = k * pitch;
-      const near = vertexYs[nearestIndex(vertexYs, y)] ?? Infinity;
-      if (Math.abs(near - y) > 0.25 * pitch) lineYs.push(y);
-    }
-    frame = horizontalFrame(heightAt, uniqueSorted(lineYs, 0));
+/** Horizontal lines at every vertex y, plus grid lines not hugging a vertex y (slivers). */
+function planSlabs(
+  pts: readonly Vec2[],
+  pitch: number,
+  heightAt: (x: number, y: number) => number,
+): { frame: Frame; edges: Edge[] } {
+  const edges: Edge[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    if (a && b) edges.push({ a, b, i: edges.length, sa: a.y, sb: b.y, ta: a.x, tb: b.x });
   }
-  const lines = frame.lines;
-  const lineOf = new Map<number, number>();
-  lines.forEach((s, i) => lineOf.set(s, i));
-  const tAt = (e: Edge, s: number): number => edgeT(frame, e, s);
+  const vertexYs = uniqueSorted(
+    pts.map((p) => p.y),
+    0,
+  );
+  const minY = vertexYs[0] ?? 0;
+  const maxY = vertexYs[vertexYs.length - 1] ?? 0;
+  const lineYs = [...vertexYs];
+  for (let k = Math.ceil(minY / pitch); k * pitch < maxY; k++) {
+    const y = k * pitch;
+    const near = vertexYs[nearestIndex(vertexYs, y)] ?? Infinity;
+    if (Math.abs(near - y) > 0.25 * pitch) lineYs.push(y);
+  }
+  return { frame: horizontalFrame(heightAt, uniqueSorted(lineYs, 0)), edges };
+}
 
-  // Trapezoids per slab, and the corner t's each line must carry.
+/** The footprint between its lines. */
+interface Slabs {
+  readonly trapezoids: readonly Trapezoid[];
+  /** By line, the coordinates of the trapezoid corners it must carry. */
+  readonly corners: readonly number[][];
+  /** By line, the stretches of it inside the footprint. */
+  readonly intervals: readonly (readonly [number, number])[][];
+}
+
+/** Trapezoids per slab, found by even-odd crossings half way up it. */
+function cutSlabs(frame: Frame, edges: readonly Edge[]): Slabs {
+  const { lines } = frame;
   const trapezoids: Trapezoid[] = [];
   const corners: number[][] = lines.map(() => []);
   const intervals: [number, number][][] = lines.map(() => []);
@@ -673,7 +686,7 @@ export function heightfieldPrism(
     const sm = (s0 + s1) / 2;
     const hits: { t: number; e: Edge }[] = [];
     for (const e of edges) {
-      if (e.sa < sm !== e.sb < sm) hits.push({ t: tAt(e, sm), e });
+      if (e.sa < sm !== e.sb < sm) hits.push({ t: edgeT(frame, e, sm), e });
     }
     hits.sort((p, q) => p.t - q.t);
     for (let h = 0; h + 1 < hits.length; h += 2) {
@@ -681,127 +694,174 @@ export function heightfieldPrism(
       const r = hits[h + 1];
       if (!l || !r) continue;
       trapezoids.push({ line: s, left: l.e, right: r.e });
-      const tl0 = tAt(l.e, s0);
-      const tr0 = tAt(r.e, s0);
-      const tl1 = tAt(l.e, s1);
-      const tr1 = tAt(r.e, s1);
+      const tl0 = edgeT(frame, l.e, s0);
+      const tr0 = edgeT(frame, r.e, s0);
+      const tl1 = edgeT(frame, l.e, s1);
+      const tr1 = edgeT(frame, r.e, s1);
       corners[s]?.push(tl0, tr0);
       corners[s + 1]?.push(tl1, tr1);
       intervals[s]?.push([tl0, tr0]);
       intervals[s + 1]?.push([tl1, tr1]);
     }
   }
+  return { trapezoids, corners, intervals };
+}
 
-  const make = (p: Vec2, z: number): Post => ({
-    top: { x: p.x, y: p.y, z },
-    base: { x: p.x, y: p.y, z: 0 },
-  });
-  const locate = (L: number, t: number): Vec2 =>
-    frame.exact.get(L)?.get(t) ?? frame.pointAt(lines[L] ?? 0, t);
-  const postOn = (L: number, t: number): Post => {
-    const p = locate(L, t);
-    return make(p, frame.height(lines[L] ?? 0, t, p));
-  };
+/**
+ * Every vertex of the solid: the posts at each line's break points, and those
+ * along the slanted sides between lines. Facets and walls both take them from
+ * here, which is what keeps the surface closed.
+ */
+class PostLattice {
+  private readonly lines: readonly number[];
+  private readonly lineOf = new Map<number, number>();
+  /** Break points per line, and their posts. */
+  private readonly breaks: number[][] = [];
+  private readonly rows: Post[][] = [];
+  private readonly sides = new Map<number, Post[]>();
 
-  // Break points per line and their vertices.
-  const breaks: number[][] = [];
-  const rows: Post[][] = [];
-  lines.forEach((_, L) => {
-    const cs = uniqueSorted(corners[L] ?? [], SNAP_MM);
-    const ts = [...cs];
-    const gap = frame.coarse.has(lines[L] ?? 0) ? COARSE_FACTOR * pitch : pitch;
-    for (const [tl, tr] of intervals[L] ?? []) {
-      for (let k = Math.ceil(tl / gap); k * gap <= tr; k++) {
-        const t = k * gap;
-        const near = cs[nearestIndex(cs, t)] ?? Infinity;
-        if (Math.abs(near - t) > 0.25 * gap) ts.push(t);
+  constructor(
+    private readonly frame: Frame,
+    slabs: Slabs,
+    private readonly pitch: number,
+    private readonly heightAt: (x: number, y: number) => number,
+  ) {
+    this.lines = frame.lines;
+    this.lines.forEach((s, L) => {
+      this.lineOf.set(s, L);
+      const cs = uniqueSorted(slabs.corners[L] ?? [], SNAP_MM);
+      const ts = [...cs];
+      const gap = frame.coarse.has(s) ? COARSE_FACTOR * pitch : pitch;
+      for (const [tl, tr] of slabs.intervals[L] ?? []) {
+        for (let k = Math.ceil(tl / gap); k * gap <= tr; k++) {
+          const t = k * gap;
+          const near = cs[nearestIndex(cs, t)] ?? Infinity;
+          if (Math.abs(near - t) > 0.25 * gap) ts.push(t);
+        }
       }
-    }
-    const row = uniqueSorted(ts, SNAP_MM);
-    breaks.push(row);
-    rows.push(row.map((t) => postOn(L, t)));
-  });
+      const row = uniqueSorted(ts, SNAP_MM);
+      this.breaks.push(row);
+      this.rows.push(
+        row.map((t) => {
+          const p = this.locate(L, t);
+          return makePost(p, frame.height(s, t, p));
+        }),
+      );
+    });
+  }
 
-  const rowBetween = (L: number, t0: number, t1: number): number[] => {
-    const ts = breaks[L] ?? [];
-    const i0 = nearestIndex(ts, t0);
-    const i1 = nearestIndex(ts, t1);
-    const out: number[] = [];
-    for (let i = i0; i <= i1; i++) out.push(i);
+  /** Index of the line an edge's end lies on. */
+  lineAt(s: number): number {
+    return this.lineOf.get(s) ?? 0;
+  }
+
+  private locate(L: number, t: number): Vec2 {
+    return this.frame.exact.get(L)?.get(t) ?? this.frame.pointAt(this.lines[L] ?? 0, t);
+  }
+
+  private at(L: number, i: number): Post {
+    return this.rows[L]?.[i] ?? makePost({ x: 0, y: 0 }, 0);
+  }
+
+  /** The posts of line `L` from `t0` to `t1`, both included. */
+  between(L: number, t0: number, t1: number): Post[] {
+    const ts = this.breaks[L] ?? [];
+    const last = nearestIndex(ts, t1);
+    const out: Post[] = [];
+    for (let i = nearestIndex(ts, t0); i <= last; i++) out.push(this.at(L, i));
     return out;
-  };
-  const at = (L: number, i: number): Post => rows[L]?.[i] ?? make({ x: 0, y: 0 }, 0);
+  }
 
-  // Points strictly inside each (edge, slab) span, bottom to top, ≤ pitch
-  // apart. Shared by the trapezoid beside the edge and the wall on it.
-  const sideCache = new Map<number, Post[]>();
-  const sidePoints = (e: Edge, s: number): Post[] => {
-    const key = e.i * lines.length + s;
-    const hit = sideCache.get(key);
+  /** The posts of line `L` from edge `left` to edge `right`. */
+  across(L: number, left: Edge, right: Edge): Post[] {
+    const s = this.lines[L] ?? 0;
+    return this.between(L, edgeT(this.frame, left, s), edgeT(this.frame, right, s));
+  }
+
+  /** The post where edge `e` meets line `L`. */
+  on(e: Edge, L: number): Post {
+    return this.at(L, nearestIndex(this.breaks[L] ?? [], edgeT(this.frame, e, this.lines[L] ?? 0)));
+  }
+
+  /**
+   * Posts strictly inside edge `e`'s span of slab `s`, bottom to top, ≤ pitch
+   * apart. Shared by the trapezoid beside the edge and the wall on it.
+   */
+  along(e: Edge, s: number): Post[] {
+    const key = e.i * this.lines.length + s;
+    const hit = this.sides.get(key);
     if (hit) return hit;
-    const p0 = locate(s, tAt(e, lines[s] ?? 0));
-    const p1 = locate(s + 1, tAt(e, lines[s + 1] ?? 0));
-    const m = Math.ceil(Math.hypot(p1.x - p0.x, p1.y - p0.y) / pitch - 1e-9);
+    const p0 = this.locate(s, edgeT(this.frame, e, this.lines[s] ?? 0));
+    const p1 = this.locate(s + 1, edgeT(this.frame, e, this.lines[s + 1] ?? 0));
+    const m = Math.ceil(Math.hypot(p1.x - p0.x, p1.y - p0.y) / this.pitch - 1e-9);
     const out: Post[] = [];
     for (let k = 1; k < m; k++) {
       const x = p0.x + ((p1.x - p0.x) * k) / m;
       const y = p0.y + ((p1.y - p0.y) * k) / m;
-      out.push(make({ x, y }, heightAt(x, y)));
+      out.push(makePost({ x, y }, this.heightAt(x, y)));
     }
-    sideCache.set(key, out);
+    this.sides.set(key, out);
     return out;
-  };
-
-  // Top: each trapezoid as a convex polygon, counter-clockwise.
-  const topTris: [Post, Post, Post][] = [];
-  for (const t of trapezoids) {
-    const L0 = t.line;
-    const L1 = t.line + 1;
-    const s0 = lines[L0] ?? 0;
-    const s1 = lines[L1] ?? 0;
-    const bottom = rowBetween(L0, tAt(t.left, s0), tAt(t.right, s0)).map((i) => at(L0, i));
-    const upper = rowBetween(L1, tAt(t.left, s1), tAt(t.right, s1)).map((i) => at(L1, i));
-    const poly: Post[] = [...bottom, ...sidePoints(t.right, L0), ...upper.reverse()];
-    poly.push(...[...sidePoints(t.left, L0)].reverse());
-    const dedup = poly.filter((p, k) => p !== poly[(k + 1) % poly.length]);
-    triangulateConvex(dedup, (a, b, c) => topTris.push([a, b, c]));
   }
+}
 
-  // Walls: one quad per pair of consecutive boundary vertices along each edge.
-  const wallQuads: [Post, Post][] = [];
+function makePost(p: Vec2, z: number): Post {
+  return { top: { x: p.x, y: p.y, z }, base: { x: p.x, y: p.y, z: 0 } };
+}
+
+/** The top: each trapezoid as a convex polygon, counter-clockwise, in triangles. */
+function topFacets(trapezoids: readonly Trapezoid[], lattice: PostLattice): [Post, Post, Post][] {
+  const out: [Post, Post, Post][] = [];
+  for (const { line, left, right } of trapezoids) {
+    const poly: Post[] = [
+      ...lattice.across(line, left, right),
+      ...lattice.along(right, line),
+      ...lattice.across(line + 1, left, right).reverse(),
+      ...[...lattice.along(left, line)].reverse(),
+    ];
+    const dedup = poly.filter((p, k) => p !== poly[(k + 1) % poly.length]);
+    triangulateConvex(dedup, (a, b, c) => out.push([a, b, c]));
+  }
+  return out;
+}
+
+/** The walls: one quad per pair of consecutive boundary posts along each edge. */
+function wallQuads(edges: readonly Edge[], lattice: PostLattice): [Post, Post][] {
+  const out: [Post, Post][] = [];
   for (const e of edges) {
-    const chain: Post[] = [];
+    let chain: Post[] = [];
+    const La = lattice.lineAt(e.sa);
     if (e.sa === e.sb) {
-      const L = lineOf.get(e.sa) ?? 0;
-      const idx = rowBetween(L, Math.min(e.ta, e.tb), Math.max(e.ta, e.tb));
-      if (e.ta > e.tb) idx.reverse();
-      for (const i of idx) chain.push(at(L, i));
+      chain = lattice.between(La, Math.min(e.ta, e.tb), Math.max(e.ta, e.tb));
+      if (e.ta > e.tb) chain.reverse();
     } else {
-      const La = lineOf.get(e.sa) ?? 0;
-      const Lb = lineOf.get(e.sb) ?? 0;
+      const Lb = lattice.lineAt(e.sb);
       const step = Lb > La ? 1 : -1;
       for (let L = La; L !== Lb + step; L += step) {
-        chain.push(at(L, nearestIndex(breaks[L] ?? [], tAt(e, lines[L] ?? 0))));
+        chain.push(lattice.on(e, L));
         if (L === Lb) break;
-        const side = sidePoints(e, Math.min(L, L + step));
+        const side = lattice.along(e, Math.min(L, L + step));
         chain.push(...(step > 0 ? side : [...side].reverse()));
       }
     }
     for (let k = 0; k + 1 < chain.length; k++) {
       const u = chain[k];
       const v = chain[k + 1];
-      if (u && v && u !== v) wallQuads.push([u, v]);
+      if (u && v && u !== v) out.push([u, v]);
     }
   }
+  return out;
+}
 
-  if (options.ceilingAt) lowerUnderCeiling(topTris, options.ceilingAt);
-
-  for (const [a, b, c] of topTris) {
+/** Top, walls, and the base as the top's mirror image at z = 0. */
+function closeSolid(top: readonly [Post, Post, Post][], walls: readonly [Post, Post][]): TriangleMesh {
+  const builder = new MeshBuilder();
+  for (const [a, b, c] of top) {
     // Top faces +z (counter-clockwise from above); the base mirrors it facing −z.
     builder.addTriangle(a.top, b.top, c.top);
     builder.addTriangle(a.base, c.base, b.base);
   }
-  for (const [u, v] of wallQuads) {
+  for (const [u, v] of walls) {
     builder.addTriangle(u.base, v.base, v.top);
     builder.addTriangle(u.base, v.top, u.top);
   }
