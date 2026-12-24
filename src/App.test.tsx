@@ -523,6 +523,15 @@ describe('a size for a wall or a ceiling', () => {
     await type('Fitting width', '10 cm');
     await settledRequest();
     expect(last().scene.lamp.socketRadiusMm).toBe(50);
+    // The kit is for that place too: its guide, and the width the blocks were kept clear of.
+    await reply(StubWorker.last, await settledRequest());
+    await press('Download');
+    await until('the summary', () => host.textContent.includes('Print plates'));
+    await press('Download the kit');
+    await until('the download', () => downloads.length > 0);
+    const kit = new TextDecoder().decode(await downloads[0]?.blob.arrayBuffer());
+    expect(kit).toMatch(/"mounting":\s*"surface"/);
+    expect(kit).toContain('At most 100 mm wide');
     await press('A board with a hole for the lamp');
     await settledRequest();
     expect(last().scene.lamp.socketRadiusMm).toBeUndefined();

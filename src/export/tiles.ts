@@ -221,8 +221,10 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
   y -= 10;
 
   const { width, height } = assembly.scene.board;
-  const xs = layout.tiles.flatMap((t) => [t.min.x, t.max.x]).concat(-width / 2, width / 2);
-  const ys = layout.tiles.flatMap((t) => [t.min.y, t.max.y]).concat(-height / 2, height / 2);
+  // A wall has no edges to show the pages against, and they would be tiny in the middle of it.
+  const edges = board ? [-0.5, 0.5] : [];
+  const xs = layout.tiles.flatMap((t) => [t.min.x, t.max.x]).concat(edges.map((e) => e * width));
+  const ys = layout.tiles.flatMap((t) => [t.min.y, t.max.y]).concat(edges.map((e) => e * height));
   const min = { x: Math.min(...xs), y: Math.min(...ys) };
   const max = { x: Math.max(...xs), y: Math.max(...ys) };
   // Room at the left and the top for the numbers of rows and columns, where the pages are too small

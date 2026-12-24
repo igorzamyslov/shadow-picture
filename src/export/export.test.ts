@@ -454,7 +454,7 @@ describe('the guide', () => {
     expect(stringTolerance(4600, 573)).toBe(9);
     const md = fileText(enlarged(20), 'guide.md', { meshPitchMm: 200 });
     expect(md).not.toContain('0.5 mm on');
-    expect(md).toMatch(/Blocks: within \d+ mm with the string, or 2 mm with paper/);
+    expect(md).toMatch(/Blocks: within \d+ mm with the string, or \d+ mm with paper/);
     expect(md).toContain('the most care with the outermost blocks');
   });
 

@@ -259,6 +259,18 @@
   gap: var(--s-8);
 }
 
+/* Short choices that share one row of the rail, however many there are. */
+.k-chips--row {
+  flex-wrap: nowrap;
+}
+
+.k-chips--row .k-chip {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: var(--control-h);
+  padding: 0 var(--s-4);
+}
+
 /* Choices too long to stand side by side. */
 .k-chips--stack {
   flex-direction: column;
@@ -407,6 +419,7 @@
   margin: 0;
   font: 700 var(--h1) / 1.2 var(--font-display);
   letter-spacing: -0.01em;
+  text-wrap: balance; /* "99" and "%" are not left on two lines */
 }
 
 .k-status__line {

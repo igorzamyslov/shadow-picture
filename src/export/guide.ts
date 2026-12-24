@@ -235,8 +235,8 @@ function buildGuide(input: GuideInput): Part[] {
   const hole = mm(manifest.lampHole.diameterMm);
   const holeLeft = mm(lamp.x + board.width / 2);
   const holeBottom = mm(lamp.y + board.height / 2);
-  const holeRight = mm(board.width / 2 - lamp.x);
-  const holeTop = mm(board.height / 2 - lamp.y);
+  // To see whether there is room, a tenth of a millimetre says nothing.
+  const wholeMm = (v: number): string => mm(Math.ceil(v));
   const tip = shadowTipRadius(gnomon.spec, lz);
   const useGauge = gaugeWorks(gnomon.spec, lz, rayToBoardEdge(scene, gnomon.angle));
   const plates = manifest.plates;
@@ -336,7 +336,7 @@ function buildGuide(input: GuideInput): Part[] {
         '**Switch the power off at the fuse box** before you work at the fitting, and take the bulb out.',
         'Everything is measured from the point on the surface right behind the middle of the bulb. Hold a ruler or a tight string across the middle of the socket, and mark where it passes the edge of the fitting on both sides. Do the same at a right angle to it.',
         'Join the marks to a cross whose lines run well past the fitting on all four sides. You need them to find the middle again once it is covered.',
-        `Choose which way is **up** in the picture. On a wall that is up; on a ceiling, take the way you face when you look at it most. Seen like that, the picture reaches ${holeLeft} mm to the left of the middle, ${holeRight} mm to the right, ${holeTop} mm up and ${holeBottom} mm down. Check that there is room.`,
+        `Choose which way is **up** in the picture. On a wall that is up; on a ceiling, take the way you face when you look at it most. Seen like that, the picture reaches ${wholeMm(board.width / 2 + lamp.x)} mm to the left of the middle, ${wholeMm(board.width / 2 - lamp.x)} mm to the right, ${wholeMm(board.height / 2 - lamp.y)} mm up and ${wholeMm(board.height / 2 + lamp.y)} mm down. Check that there is room.`,
       ],
       true,
     );
@@ -499,7 +499,8 @@ function buildGuide(input: GuideInput): Part[] {
   heading(2, 'How exact it must be');
   const enlarged = Math.max(1, Math.round(1 / assembly.clusterSize));
   const byString = stringTolerance(farthest, circle.radiusMm);
-  const byPaper = layout.wholeBoard ? 1 : 2;
+  // Half a millimetre a seam, over the seams between the lamp and the farthest page.
+  const byPaper = Math.ceil(1 + 0.5 * Math.floor(Math.max(layout.rows, layout.cols) / 2));
   bullets([
     `Height of the light: within ${String(lzTolerance)} mm. This matters most.`,
     `Middle of the ${surface ? 'lamp' : 'lamp hole'}: within 1 mm.`,

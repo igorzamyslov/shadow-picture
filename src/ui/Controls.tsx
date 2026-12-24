@@ -322,7 +322,7 @@ function SizeSection({ settings, scene, onChange }: ControlsProps): JSX.Element 
           onChange({ boardLongMm: v });
         }}
       />
-      <div className="k-chips" role="group" aria-label="Common sizes">
+      <div className="k-chips k-chips--row" role="group" aria-label="Common sizes">
         {QUICK_SIZES_MM.map((v) => (
           <button
             key={v}
@@ -390,7 +390,7 @@ function PrinterGroup({ settings, onPrinter }: ControlsProps): JSX.Element {
         <span className="k-field__label" aria-hidden="true">
           Common beds (mm)
         </span>
-        <div className="k-chips" role="group" aria-label="Common print beds">
+        <div className="k-chips k-chips--row" role="group" aria-label="Common print beds">
           {PRINTER_PRESETS.map(({ side, height }) => (
             <button
               key={side}
