@@ -8,7 +8,7 @@ import { DEFAULT_MOSAIC_GAP_MM } from '../core/mosaic';
 import { gridAtResolution } from '../core/raster';
 import { defaultScene } from '../core/scene';
 import { defaultSolveOptions, solve } from '../core/solve';
-import { type Assembly, type Metrics } from '../core/types';
+import { type Assembly, type Metrics, type Vec2 } from '../core/types';
 
 let cached: Assembly | null = null;
 
@@ -24,6 +24,22 @@ export function headAssembly(): Assembly {
     });
   }
   return cached;
+}
+
+/** The same picture `k` times as wide, its blocks too: geometry only, the lamp where it was. */
+export function enlarged(k: number): Assembly {
+  const base = headAssembly();
+  const { board, lamp } = base.scene;
+  const at = ({ x, y }: Vec2): Vec2 => ({ x: x * k, y: y * k });
+  return {
+    ...base,
+    scene: {
+      board: { width: board.width * k, height: board.height * k },
+      lamp: { ...lamp, ...at(lamp) },
+    },
+    profile: { ...base.profile, center: at(base.profile.center) },
+    pieces: base.pieces.map((p) => ({ ...p, footprint: p.footprint.map(at) })),
+  };
 }
 
 let cachedMosaic: Assembly | null = null;

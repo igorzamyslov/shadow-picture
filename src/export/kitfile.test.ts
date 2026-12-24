@@ -12,8 +12,8 @@ import { makeKit, planKit } from './index';
 import { orientationMark } from './parts';
 import { PdfPage, pdfString, writePdf } from './pdf';
 import { angleText, fromPolar, markingCircle, referencePoints, toPolar } from './placement';
-import { headAssembly, heartHeadMosaic } from './testAssembly';
-import { PAPER_MM, TILE_OVERLAP_MM, layoutTiles } from './tiles';
+import { enlarged, headAssembly, heartHeadMosaic } from './testAssembly';
+import { MANY_PAGES, PAPER_MM, TILE_OVERLAP_MM, layoutTiles } from './tiles';
 
 /** Store-only unzip, by the central directory; checks sizes and CRCs against zlib. */
 function unzip(archive: Uint8Array): Map<string, Uint8Array> {
@@ -220,30 +220,14 @@ describe('template.pdf', () => {
 
   it('tiles only the part with blocks on a big board, and the guide turns to the string', () => {
     const base = headAssembly();
-    // The same picture five times and twenty times as big, geometry only.
-    const scaled = (k: number): Assembly => ({
-      ...base,
-      scene: {
-        board: { width: 300 * k, height: 300 * k },
-        lamp: { ...base.scene.lamp, x: base.scene.lamp.x * k, y: base.scene.lamp.y * k },
-      },
-      profile: {
-        ...base.profile,
-        center: { x: base.profile.center.x * k, y: base.profile.center.y * k },
-      },
-      pieces: base.pieces.map((p) => ({
-        ...p,
-        footprint: p.footprint.map((q) => ({ x: q.x * k, y: q.y * k })),
-      })),
-    });
-    const five = makeKit(scaled(5), { meshPitchMm: 50, gnomon: gnomonSpec() });
+    const five = makeKit(enlarged(5), { meshPitchMm: 50, gnomon: gnomonSpec() });
     const text = (kit: typeof five): string =>
       kit.files.find((f) => f.name === 'guide.md')?.content as string;
-    expect(five.summary.templatePages).toBeLessThan(60);
+    expect(five.summary.templatePages).toBeLessThanOrEqual(MANY_PAGES);
     expect(text(five)).toContain('with the cross on the middle of the lamp hole and the UP line');
     expect(text(five)).not.toContain('the string is the practical one');
-    const twenty = makeKit(scaled(20), { meshPitchMm: 200 });
-    expect(twenty.summary.templatePages).toBeGreaterThan(60);
+    const twenty = makeKit(enlarged(20), { meshPitchMm: 200 });
+    expect(twenty.summary.templatePages).toBeGreaterThan(MANY_PAGES);
     expect(text(twenty)).toContain('the string is the practical one');
     const pdf = twenty.files.find((f) => f.name === 'template.pdf')?.content as ArrayBuffer;
     expect(readPdf(pdf).pages).toBe(twenty.summary.templatePages);

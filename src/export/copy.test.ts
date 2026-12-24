@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildKit } from './index';
-import { headAssembly, heartHeadMosaic, troubledAssembly } from './testAssembly';
+import { enlarged, headAssembly, heartHeadMosaic, troubledAssembly } from './testAssembly';
 
 /** File names and drawing ids are not copy; what is left is what a person reads. */
 function readable(name: string, content: string | ArrayBuffer): string {
@@ -39,15 +39,22 @@ const FORBIDDEN: readonly RegExp[] = [
 ];
 
 describe('the kit’s words', () => {
-  for (const [name, assembly, heightMm] of [
-    ['a scatter kit', headAssembly, 250],
-    ['a silhouette kit', heartHeadMosaic, 250],
+  for (const [name, assembly, heightMm, mounting] of [
+    ['a scatter kit', headAssembly, 250, 'board'],
+    ['a silhouette kit', heartHeadMosaic, 250, 'board'],
+    ['a kit for a wall or ceiling', headAssembly, 250, 'surface'],
+    ['a kit in batches', () => enlarged(20), 250, 'surface'],
     // The bed is too low for any block, so that problem is in the text too.
-    ['a kit with every problem', troubledAssembly, 5],
+    ['a kit with every problem', troubledAssembly, 5, 'board'],
   ] as const) {
     it(`${name} says "blocks" and uses none of the retired words`, () => {
       const project = { settings: {}, seed: 1, pictures: { target: 'data:,x' } };
-      const files = buildKit(assembly(), { project, bed: { heightMm }, meshPitchMm: 4 });
+      const files = buildKit(assembly(), {
+        project,
+        mounting,
+        bed: { heightMm },
+        meshPitchMm: 4,
+      });
       const found: string[] = [];
       let checked = 0;
       for (const f of files) {

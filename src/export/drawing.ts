@@ -10,6 +10,7 @@ import { type Assembly, type Ring, type Scene, type Vec2 } from '../core/types';
 import { type GnomonSpec, gnomonFootprints, shadowTipRadius } from './gnomon';
 import { type OrientationMark } from './parts';
 import { referencePoints } from './placement';
+import { type Mounting } from './template';
 
 export interface Pen {
   readonly width: number;
@@ -53,8 +54,10 @@ export interface Group {
 const TICK_MM = 3;
 /** The gauge label sits this far past the end of its ruler, clear of the cluster. */
 const GAUGE_LABEL_GAP_MM = 6;
-export const GROOVE_DOT_MM = 0.6;
-export const FAR_CORNER_RING_MM = 1;
+const GROOVE_DOT_MM = 0.6;
+const FAR_CORNER_RING_MM = 1;
+/** The least size of a number on the template: its digits stand 2.5 mm high. */
+export const MIN_NUMBER_MM = 3.6;
 
 /** Distance from the lamp along `angle` to the board edge. */
 export function rayToBoardEdge(scene: Scene, angle: number): number {
@@ -123,6 +126,7 @@ export interface DrawingInput {
   readonly marks: ReadonlyMap<number, OrientationMark | null>;
   readonly gnomon: { readonly spec: GnomonSpec; readonly angle: number };
   readonly holderDiameterMm: number;
+  readonly mounting: Mounting;
   /** Say on the sheet which blocks have no groove; off when grooves are switched off. */
   readonly flagNoGroove: boolean;
 }
@@ -146,8 +150,8 @@ function blockGroups(input: DrawingInput): Group[] {
     const c = centroid(piece.footprint);
     const bb = bounds(piece.footprint);
     const size = Math.max(
-      1.8,
-      Math.min(4, Math.sqrt(area(piece.footprint)) / 4, (bb.maxX - bb.minX) / 3),
+      MIN_NUMBER_MM,
+      Math.min(5, Math.sqrt(area(piece.footprint)) / 4, (bb.maxX - bb.minX) / 3),
     );
     const shapes: Shape[] = [
       {
@@ -176,8 +180,8 @@ function blockGroups(input: DrawingInput): Group[] {
       // No lamp-side groove could be cut: say so on the sheet, where the builder looks.
       shapes.push({
         kind: 'text',
-        at: { x: c.x, y: c.y - size * 1.2 },
-        size: Math.max(1.5, size * 0.45),
+        at: { x: c.x, y: c.y - size * 1.4 },
+        size: MIN_NUMBER_MM,
         text: 'no groove: match outline',
         cls: 'no-groove',
       });
@@ -209,7 +213,7 @@ function lampGroup(input: DrawingInput): Group {
   const { lamp } = input.assembly.scene;
   const hr = input.holderDiameterMm / 2;
   const pen: Pen = { width: 0.15 };
-  const size = hr / 5;
+  const size = Math.min(8, Math.max(MIN_NUMBER_MM, hr / 5));
   const label = (sx: number, sy: number, text: string): Shape => ({
     kind: 'text',
     at: { x: lamp.x + sx * hr * 0.42, y: lamp.y + sy * hr * 0.32 - size * 0.35 },
@@ -234,7 +238,7 @@ function lampGroup(input: DrawingInput): Group {
       },
       // Inside the hole, between the arms of the cross: outside it there are blocks.
       label(-1, 1, 'lamp'),
-      label(1, 1, 'hole'),
+      label(1, 1, input.mounting === 'board' ? 'hole' : 'fitting'),
       label(-1, -1, `Ø${String(input.holderDiameterMm)}`),
       label(1, -1, 'mm'),
     ],
@@ -279,7 +283,7 @@ function gaugeGroups(input: DrawingInput): Group[] {
     const half = major ? 2 : 1;
     ruler.push({ kind: 'line', a: at(r, -half), b: at(r, half), pen });
     if (major && r > spec.radiusMm + 5) {
-      ruler.push({ kind: 'text', at: at(r, 4.5), size: 2, text: String(r), grey: 0.33 });
+      ruler.push({ kind: 'text', at: at(r, 6), size: MIN_NUMBER_MM, text: String(r), grey: 0.33 });
     }
   }
   ruler.push({
@@ -303,7 +307,8 @@ function gaugeGroups(input: DrawingInput): Group[] {
 
 export function templateDrawing(input: DrawingInput): Group[] {
   return [
-    boardGroup(input.assembly),
+    // A wall has no edges to line up with.
+    ...(input.mounting === 'board' ? [boardGroup(input.assembly)] : []),
     ...blockGroups(input),
     lampGroup(input),
     upGroup(input),

@@ -13,6 +13,7 @@ import {
   lampHeightFromShadow,
   shadowTipRadius,
 } from './gnomon';
+import { stringTolerance } from './guide';
 import { type BuildKitOptions, buildKit, planKit, summariseKit } from './index';
 import { toJson } from './manifest';
 import {
@@ -25,7 +26,7 @@ import {
 import { type Placement, nestParts, plateMesh } from './plate';
 import { escapeXml } from './svg';
 import { templateSvg, templateTransform } from './template';
-import { headAssembly, heartHeadMosaic, troubledAssembly } from './testAssembly';
+import { enlarged, headAssembly, heartHeadMosaic, troubledAssembly } from './testAssembly';
 
 const rect = (
   id: number,
@@ -403,6 +404,66 @@ describe('the guide', () => {
     expect(gaugeWorks(gnomonSpec(), 40, 150)).toBe(true);
     expect(gaugeWorks(gnomonSpec(), 40, 100)).toBe(false);
     expect(gaugeWorks(gnomonSpec(), 25, 1e6)).toBe(false);
+  });
+
+  it('for a wall or ceiling speaks of no board, no hole and no holder from behind', () => {
+    const a = headAssembly();
+    const options = { mounting: 'surface', holderDiameterMm: 100 } as const;
+    const md = fileText(a, 'guide.md', options);
+    expect(md).not.toMatch(/\bboard\b|\bhole\b|from behind|\bglue\b/i);
+    const order = [
+      'Print the gauge',
+      'Mark the middle of the lamp',
+      'Measure the light',
+      'Set the height in the app',
+      'Print the blocks',
+      'Mark where the blocks go',
+      'Fix the blocks',
+      'Check the shadow',
+    ].map((s, i) => md.indexOf(`### Step ${String(i + 1)}. ${s}`));
+    expect(Math.min(...order)).toBeGreaterThan(0);
+    // The string is the way, whatever the number of pages; paper is the other one.
+    expect(md.indexOf('With a string from the lamp')).toBeLessThan(
+      md.indexOf('With paper instead'),
+    );
+    expect(md).toContain('`template.pdf` is optional');
+    expect(md).toContain('At most 100 mm wide');
+    const { manifest, drawing } = planKit(a, { ...options, meshPitchMm: 4 });
+    const heaviest = manifest.pieces.reduce((m, p) => (p.massGrams > m.massGrams ? p : m));
+    expect(md).toContain(`The heaviest block is number ${String(heaviest.id)}`);
+    expect(manifest).toMatchObject({ mounting: 'surface', lampHole: { diameterMm: 100 } });
+    // The drawings: no edges of a board, and a fitting where the hole was.
+    expect(drawing.some((g) => g.id === 'board')).toBe(false);
+    const svg = fileText(a, 'template.svg', options);
+    expect(svg).toContain('>fitting<');
+    expect(svg.replace(/id="[^"]*"/g, '')).not.toMatch(/\bboard\b|\bhole\b/i);
+  });
+
+  it('shares the filament out over the blocks, so that their weights add up to the total', () => {
+    const a = headAssembly();
+    const { manifest } = planKit(a, { meshPitchMm: 4 });
+    const sum = manifest.pieces.reduce((t, p) => t + p.massGrams, 0);
+    expect(manifest.pieces.every((p) => p.massGrams > 0)).toBe(true);
+    expect(Math.abs(sum - a.metrics.filamentGrams)).toBeLessThan(0.05 * a.pieces.length + 1e-6);
+  });
+
+  it('asks for what a string can give at that size, and most of the outermost blocks', () => {
+    // The same circle: twice as far, about twice the error.
+    expect(stringTolerance(250, 250)).toBe(2);
+    expect(stringTolerance(2300, 573)).toBe(5);
+    expect(stringTolerance(4600, 573)).toBe(9);
+    const md = fileText(enlarged(20), 'guide.md', { meshPitchMm: 200 });
+    expect(md).not.toContain('0.5 mm on');
+    expect(md).toMatch(/Blocks: within \d+ mm with the string, or 2 mm with paper/);
+    expect(md).toContain('the most care with the outermost blocks');
+  });
+
+  it('splits a job of many plates into batches, and asks for a brighter bulb over it', () => {
+    const big = fileText(enlarged(20), 'guide.md', { meshPitchMm: 200, mounting: 'surface' });
+    expect(big).toContain('### Work in batches');
+    expect(big).toContain('an ordinary bulb looks dim');
+    const small = fileText(headAssembly(), 'guide.md');
+    expect(small).not.toMatch(/batches|looks dim/);
   });
 
   it('lists every block, in both formats', () => {

@@ -22,8 +22,15 @@ import {
 import { type BlockPlacement, placementCsv, placementTable, referencePoints } from './placement';
 import { type NestOptions, type Nesting, nestParts, plateMesh } from './plate';
 import { type KitProblem, nestingProblems } from './problems';
-import { DEFAULT_HOLDER_DIAMETER_MM, plateMapSvg, templateSvg } from './template';
+import {
+  DEFAULT_HOLDER_DIAMETER_MM,
+  type Mounting,
+  type PlateMarks,
+  plateMapSvg,
+  templateSvg,
+} from './template';
 import { type Paper, type TileLayout, layoutTiles, templatePdf } from './tiles';
+import { blockGrams } from './weights';
 
 export interface ExportedFile {
   readonly name: string;
@@ -50,7 +57,9 @@ export interface BuildKitOptions {
   readonly meshPitchMm?: number;
   /** Orientation groove. */
   readonly part?: PartOptions;
-  /** Lamp hole diameter, mm (the holder's outside). Default 30 (E14). */
+  /** What the blocks are fixed to. Default a board with a hole. */
+  readonly mounting?: Mounting;
+  /** Lamp hole diameter, or the fitting's on a wall or ceiling, mm. Default 30 (E14). */
   readonly holderDiameterMm?: number;
   readonly gnomon?: GnomonOptions;
   /** Blank border round the board on `template.svg`, mm. */
@@ -125,20 +134,24 @@ function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
   const gnomonAngle = chooseGnomonAngle(assembly, spec);
   const gnomon = { spec, angle: gnomonAngle };
   const holderDiameterMm = options.holderDiameterMm ?? DEFAULT_HOLDER_DIAMETER_MM;
+  const mounting = options.mounting ?? 'board';
   const drawing = templateDrawing({
     assembly,
     footprints,
     marks,
     gnomon,
     holderDiameterMm,
+    mounting,
     flagNoGroove: part.notch !== false,
   });
-  const tiles = layoutTiles(assembly, drawing, options.paper ?? 'a4');
+  const tiles = layoutTiles(assembly, drawing, options.paper ?? 'a4', mounting);
   const manifest = buildManifest({
     assembly,
     nesting,
     marks,
     heights,
+    grams: blockGrams(assembly),
+    mounting,
     placement,
     problems,
     holderDiameterMm,
@@ -189,13 +202,26 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
   const { nesting, manifest, drawing, tiles } = plan;
   const { scene } = assembly;
   const spec = gnomonSpec(options.gnomon);
+  const points = new Map(
+    assembly.pieces.map((piece) => [
+      piece.id,
+      referencePoints(scene, piece.footprint, plan.marks.get(piece.id) ?? null),
+    ]),
+  );
+  const marksOf = (id: number): PlateMarks =>
+    points.get(id) ?? { at: { x: 0, y: 0 }, farCorner: { x: 0, y: 0 } };
+  const byId = new Map(manifest.pieces.map((p) => [p.id, p]));
   const words = guide({
     assembly,
     manifest,
     placement: plan.placement,
     problems: plan.problems,
     layout: tiles,
-    drawing,
+    blocks: assembly.pieces.map((p) => ({
+      id: p.id,
+      ring: plan.footprints.get(p.id) ?? p.footprint,
+      ...marksOf(p.id),
+    })),
     gnomon: { spec, angle: plan.gnomonAngle },
   });
   const files: ExportedFile[] = [
@@ -215,12 +241,6 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
       mime: 'model/stl',
     },
   ];
-  const points = new Map(
-    assembly.pieces.map((piece) => [
-      piece.id,
-      referencePoints(scene, piece.footprint, plan.marks.get(piece.id) ?? null),
-    ]),
-  );
   for (let plate = 1; plate <= nesting.plateCount; plate++) {
     const ids = nesting.placements.filter((p) => p.plate === plate).map((p) => String(p.id));
     files.push({
@@ -245,10 +265,17 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
     },
     {
       name: 'template.svg',
-      content: templateSvg(scene, drawing, options.templateMarginMm),
+      content: templateSvg(scene, drawing, options.templateMarginMm, manifest.mounting),
       mime: 'image/svg+xml',
     },
-    { name: 'placement.csv', content: placementCsv(plan.placement), mime: 'text/csv' },
+    {
+      name: 'placement.csv',
+      content: placementCsv(plan.placement, (id) => ({
+        plate: byId.get(id)?.plate ?? 0,
+        grams: byId.get(id)?.massGrams ?? 0,
+      })),
+      mime: 'text/csv',
+    },
     {
       name: 'assembly.json',
       content: JSON.stringify(manifest, null, 2),
@@ -276,4 +303,5 @@ export type { PartOptions } from './parts';
 export type { BlockPlacement } from './placement';
 export type { NestOptions, Nesting, Placement } from './plate';
 export type { BlockTooBig, KitProblem } from './problems';
+export type { Mounting } from './template';
 export type { Paper } from './tiles';

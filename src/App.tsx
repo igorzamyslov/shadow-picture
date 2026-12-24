@@ -158,12 +158,17 @@ const samePicture = (a: Picture | null, b: Picture | null): boolean =>
   a?.tone === b?.tone && a?.look.invert === b?.look.invert;
 
 /** What the kit is printed on, for the summary and the files alike. */
-function printOptions(assembly: Assembly, s: Printer): BuildKitOptions {
+function printOptions(
+  assembly: Assembly,
+  s: Printer & Pick<Settings, 'mounting' | 'fittingMm'>,
+): BuildKitOptions {
   return {
     // A large picture needs no finer mesh than its own detail, and its files would be huge.
     meshPitchMm: meshPitchFor(assembly.scene),
     bed: { widthMm: s.bedWidthMm, depthMm: s.bedDepthMm, heightMm: s.bedHeightMm },
     paper: s.paper,
+    mounting: s.mounting,
+    ...(s.mounting === 'surface' ? { holderDiameterMm: s.fittingMm } : {}),
   };
 }
 
@@ -856,7 +861,14 @@ export function App(): JSX.Element {
       const count = async (): Promise<void> => {
         const kit = await loadExport();
         if (!wanted) return;
-        const print = printOptions(countable, { bedWidthMm, bedDepthMm, bedHeightMm, paper });
+        const print = printOptions(countable, {
+          bedWidthMm,
+          bedDepthMm,
+          bedHeightMm,
+          paper,
+          mounting,
+          fittingMm,
+        });
         setCounted({ for: countable, kit: kit.summariseKit(countable, print) });
       };
       // The Download dialog asks again, and says so if it fails.
@@ -866,7 +878,7 @@ export function App(): JSX.Element {
       wanted = false;
       clearTimeout(t);
     };
-  }, [countable, bedWidthMm, bedDepthMm, bedHeightMm, paper]);
+  }, [countable, bedWidthMm, bedDepthMm, bedHeightMm, paper, mounting, fittingMm]);
 
   const openDownload = (): void => {
     if (!current) return;

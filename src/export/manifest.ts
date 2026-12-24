@@ -10,14 +10,10 @@ import { type OrientationMark } from './parts';
 import { type BlockPlacement, type PolarPosition } from './placement';
 import { type Nesting } from './plate';
 import { type KitProblem } from './problems';
+import { type Mounting } from './template';
 
 export type Json =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly Json[]
-  | { readonly [key: string]: Json };
+  null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 
 /** Deep copy with non-finite numbers as `null`, so the manifest survives JSON. */
 export function toJson(value: unknown): Json {
@@ -44,6 +40,8 @@ export interface ManifestPiece {
   /** Footprint bounding-box size, mm. */
   readonly size: { readonly x: number; readonly y: number };
   readonly maxHeightMm: number;
+  /** About, with 3 walls and 15 % infill. */
+  readonly massGrams: number;
   readonly plate: number;
   /** World → bed translation; the part is not rotated (`rotationDeg` 0). */
   readonly plateOffset: Vec2;
@@ -72,6 +70,8 @@ export interface KitManifest {
   /** Whatever else the assembly records about its solve. */
   readonly solve: Json;
   readonly scene: Json;
+  /** On `surface` the lamp hole is the room kept free for the fitting. */
+  readonly mounting: Mounting;
   readonly lampHole: { readonly x: number; readonly y: number; readonly diameterMm: number };
   readonly gnomon: {
     readonly heightMm: number;
@@ -98,6 +98,8 @@ export interface ManifestInput {
   readonly gnomon: { readonly spec: GnomonSpec; readonly angle: number };
   /** Tallest point of each block, mm. */
   readonly heights: ReadonlyMap<number, number>;
+  readonly grams: ReadonlyMap<number, number>;
+  readonly mounting: Mounting;
   readonly placement: readonly BlockPlacement[];
   readonly problems: readonly KitProblem[];
   readonly project?: { readonly settings: unknown; readonly seed: number };
@@ -149,6 +151,7 @@ export function buildManifest(input: ManifestInput): KitManifest {
       footprint: piece.footprint.map((q) => ({ x: round(q.x, 4), y: round(q.y, 4) })),
       centroid: { x: round(c.x), y: round(c.y) },
       size: { x: round(bb.maxX - bb.minX, 2), y: round(bb.maxY - bb.minY, 2) },
+      massGrams: round(input.grams.get(piece.id) ?? 0, 1),
       maxHeightMm: round(input.heights.get(piece.id) ?? 0, 2),
       plate: p?.plate ?? 0,
       plateOffset: { x: round(offset.x), y: round(offset.y) },
@@ -173,6 +176,7 @@ export function buildManifest(input: ManifestInput): KitManifest {
     settings: toJson(project?.settings),
     solve: solveRecord(assembly),
     scene: toJson(scene),
+    mounting: input.mounting,
     lampHole: { x: scene.lamp.x, y: scene.lamp.y, diameterMm: holderDiameterMm },
     gnomon: {
       heightMm: gnomon.spec.heightMm,

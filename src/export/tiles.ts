@@ -10,9 +10,9 @@
 
 import { bounds } from '../core/polygon';
 import { type Assembly, type Vec2 } from '../core/types';
-import { type Group, type Shape } from './drawing';
+import { type Group, MIN_NUMBER_MM, type Shape } from './drawing';
 import { PdfPage, type Stroke, writePdf } from './pdf';
-import { SCALE_BAR_MM } from './template';
+import { type Mounting, SCALE_BAR_MM } from './template';
 
 export type Paper = 'a4' | 'letter';
 
@@ -31,7 +31,7 @@ export const TILE_OVERLAP_MM = 10;
 /** Label and scale bar under each page's drawing. */
 const LABEL_STRIP_MM = 10;
 /** More pages than this: the guide sends the builder to the string method. */
-export const MANY_PAGES = 60;
+export const MANY_PAGES = 30;
 /** The whole board is tiled only while that is this few pages; else just the part with blocks. */
 const WHOLE_BOARD_PAGES = 12;
 const REGION_MARGIN_MM = 5;
@@ -52,6 +52,7 @@ export interface Tile {
 
 export interface TileLayout {
   readonly paper: Paper;
+  readonly mounting: Mounting;
   readonly rows: number;
   readonly cols: number;
   /** False when only the area round the blocks is covered, not the board's edges. */
@@ -136,6 +137,7 @@ export function layoutTiles(
   assembly: Assembly,
   drawing: readonly Group[],
   paper: Paper,
+  mounting: Mounting = 'board',
 ): TileLayout {
   const { width, height } = assembly.scene.board;
   const m = REGION_MARGIN_MM;
@@ -148,7 +150,7 @@ export function layoutTiles(
   );
   let grid = whole;
   let wholeBoard = true;
-  if (whole.tiles.length > WHOLE_BOARD_PAGES) {
+  if (mounting === 'surface' || whole.tiles.length > WHOLE_BOARD_PAGES) {
     const b = groupBox({
       id: 'blocks',
       shapes: drawing.filter((g) => g.id !== 'board').flatMap((g) => g.shapes),
@@ -159,7 +161,7 @@ export function layoutTiles(
     );
     wholeBoard = false;
   }
-  return { paper, ...grid, wholeBoard, pageCount: grid.tiles.length + 1 };
+  return { paper, mounting, ...grid, wholeBoard, pageCount: grid.tiles.length + 1 };
 }
 
 /** "2-3": row 2, column 3. */
@@ -196,7 +198,8 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
   const page = new PdfPage(paper.width, paper.height);
   const left = 15;
   let y = paper.height - 22;
-  page.text({ x: left, y }, 7, 'Board template');
+  const board = layout.mounting === 'board';
+  page.text({ x: left, y }, 7, board ? 'Board template' : 'Wall or ceiling template');
   y -= 9;
   const lines = [
     `${String(layout.tiles.length)} pages in ${String(layout.rows)} rows and ${String(layout.cols)} columns. 2-3 means row 2, column 3.`,
@@ -206,7 +209,7 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
     'dashed lines. The short grey lines that cross each seam must run on unbroken. Tape as you go.',
     layout.wholeBoard
       ? "The pages show the board's edges: line them up with your board."
-      : 'The pages cover only the area with blocks. Line up the lamp hole and the UP line.',
+      : `The pages cover only the area with blocks. Line up the ${board ? 'lamp hole' : 'cross on the middle of the lamp'} and the UP line.`,
   ];
   for (const l of lines) {
     page.text({ x: left, y }, 3.8, l);
@@ -214,7 +217,7 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
   }
   y -= 2;
   scaleBar(page, left, y);
-  page.text({ x: left + SCALE_BAR_MM + 3, y: y - 1.2 }, 3.4, '100 mm');
+  page.text({ x: left + SCALE_BAR_MM + 3, y: y - 1.2 }, 3.6, '100 mm');
   y -= 10;
 
   const { width, height } = assembly.scene.board;
@@ -222,8 +225,17 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
   const ys = layout.tiles.flatMap((t) => [t.min.y, t.max.y]).concat(-height / 2, height / 2);
   const min = { x: Math.min(...xs), y: Math.min(...ys) };
   const max = { x: Math.max(...xs), y: Math.max(...ys) };
-  const scale = Math.min((paper.width - 2 * left) / (max.x - min.x), (y - 15) / (max.y - min.y));
-  const to = (p: Vec2): Vec2 => ({ x: left + (p.x - min.x) * scale, y: y - (max.y - p.y) * scale });
+  // Room at the left and the top for the numbers of rows and columns, where the pages are too small
+  // on paper to hold their own names.
+  const head = 8;
+  const scale = Math.min(
+    (paper.width - 2 * left - head) / (max.x - min.x),
+    (y - 15 - head) / (max.y - min.y),
+  );
+  const to = (p: Vec2): Vec2 => ({
+    x: left + head + (p.x - min.x) * scale,
+    y: y - head - (max.y - p.y) * scale,
+  });
   for (const g of drawing) {
     if (g.id.startsWith('gnomon')) continue;
     for (const s of g.shapes) {
@@ -236,8 +248,32 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
     const a = to(t.min);
     const b = to(t.max);
     page.ring([a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }], { width: 0.25, grey: 0.45 });
-    const size = Math.max(1.6, Math.min(5, (b.x - a.x) * 0.22));
-    page.text({ x: a.x + size * 1.6, y: b.y - size * 1.5 }, size, tileName(t), 'middle', 0.3);
+  }
+  const { min: corner, max: opposite } = layout.tiles[0] ?? { min, max };
+  const wide = (opposite.x - corner.x) * scale;
+  const high = (opposite.y - corner.y) * scale;
+  const size = Math.max(MIN_NUMBER_MM, Math.min(5, wide * 0.22));
+  const longest = tileName({ row: layout.rows, col: layout.cols, min, max }).length;
+  if (longest * size * 0.56 + 1 <= wide && size * 1.5 <= high) {
+    for (const t of layout.tiles) {
+      const at = to({ x: (t.min.x + t.max.x) / 2, y: t.max.y });
+      page.text({ x: at.x, y: at.y - size * 1.2 }, size, tileName(t), 'middle', 0.3);
+    }
+  } else {
+    // Every row and column that leaves room for its number; the ones between are counted.
+    const every = (spanMm: number, neededMm: number): number =>
+      [1, 2, 5, 10].find((n) => n * spanMm >= neededMm) ?? 20;
+    const across = every(wide - TILE_OVERLAP_MM * scale, 2 * size * 0.56 + 1.5);
+    const down = every(high - TILE_OVERLAP_MM * scale, size + 1);
+    for (const t of layout.tiles) {
+      const at = to({ x: (t.min.x + t.max.x) / 2, y: (t.min.y + t.max.y) / 2 });
+      const top = to(max).y;
+      const numbered = (n: number, step: number): boolean => n === 1 || n % step === 0;
+      if (t.row === 1 && numbered(t.col, across))
+        page.text({ x: at.x, y: top + 2 }, MIN_NUMBER_MM, String(t.col), 'middle');
+      if (t.col === 1 && numbered(t.row, down))
+        page.text({ x: left + 2, y: at.y - 1.2 }, MIN_NUMBER_MM, String(t.row), 'middle');
+    }
   }
   return page;
 }
@@ -295,11 +331,11 @@ function tilePage(
   );
   page.text(
     { x: lo.x + 46, y: base },
-    3,
+    3.6,
     `page ${String(index + 2)} of ${String(layout.pageCount)}`,
   );
   scaleBar(page, hi.x - SCALE_BAR_MM - 1, base + 1);
-  page.text({ x: hi.x - SCALE_BAR_MM / 2, y: base + 2.2 }, 2.6, '100 mm', 'middle');
+  page.text({ x: hi.x - SCALE_BAR_MM / 2, y: base + 2.2 }, 3.6, '100 mm', 'middle');
   return page;
 }
 
@@ -314,6 +350,6 @@ export function templatePdf(
       overviewPage(assembly, drawing, layout),
       ...layout.tiles.map((t, i) => tilePage(groups, layout, t, i)),
     ],
-    'Shadow Picture board template',
+    `Shadow Picture ${layout.mounting === 'board' ? 'board' : 'wall or ceiling'} template`,
   );
 }

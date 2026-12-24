@@ -105,11 +105,16 @@ export function angleText(deg: number, digits: number): string {
  * The table as CSV. Three decimals of a degree keep the position within
  * 0.1 mm even 5 m from the lamp.
  */
-export function placementCsv(rows: readonly BlockPlacement[]): string {
+export function placementCsv(
+  rows: readonly BlockPlacement[],
+  /** To print and fix a large kit plate by plate. */
+  more: (block: number) => { readonly plate: number; readonly grams: number },
+): string {
   const lines = [
-    'block,point,angle clockwise from up (deg),distance from lamp centre (mm),far corner angle (deg),far corner distance (mm)',
+    'block,point,angle clockwise from up (deg),distance from lamp centre (mm),far corner angle (deg),far corner distance (mm),plate,weight (g)',
   ];
   for (const r of rows) {
+    const { plate, grams } = more(r.block);
     lines.push(
       [
         String(r.block),
@@ -118,6 +123,8 @@ export function placementCsv(rows: readonly BlockPlacement[]): string {
         r.at.distanceMm.toFixed(2),
         angleText(r.farCorner.angleDeg, 3),
         r.farCorner.distanceMm.toFixed(2),
+        String(plate),
+        grams.toFixed(0),
       ].join(','),
     );
   }
