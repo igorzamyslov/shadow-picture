@@ -6,7 +6,7 @@
 
 import { MIN_SOLVE_GAP_MM } from '../core/solve';
 import { GNOMON_RADIUS_MM, type Settings, lampHeightFromGnomon } from './settings';
-import { BOARD_MAX_MM, BOARD_MIN_MM } from './summary';
+import { BOARD_MAX_MM, BOARD_MIN_MM } from './limits';
 
 /**
  * Cluster-size range offered: below ~0.45 rim blocks crowd the lamp glass and above ~0.7 they grow
@@ -23,11 +23,13 @@ export interface Range {
   readonly max: number;
 }
 
+/** What a picture's threshold can be: greys below it are dark. */
+export const THRESHOLD: Range = { min: 1, max: 255 };
+
 /** What each field allows, and so what a stored setting must be inside to be taken back. */
 export const RANGES = {
   pieces: { min: 0, max: 1 },
   clusterSize: { min: CLUSTER_MIN, max: CLUSTER_MAX },
-  threshold: { min: 10, max: 245 },
   boardLongMm: { min: BOARD_MIN_MM, max: BOARD_MAX_MM },
   gapMm: { min: MIN_SOLVE_GAP_MM, max: 5 },
   lampHeightMm: { min: LAMP_MIN_MM, max: LAMP_MAX_MM },

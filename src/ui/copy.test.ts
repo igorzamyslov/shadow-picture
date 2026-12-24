@@ -147,6 +147,22 @@ describe('copy', () => {
   });
 });
 
+describe('the words the kit’s guide quotes', () => {
+  it.each([
+    'More options',
+    'Measure the lamp height',
+    'Set height',
+    'Height of the light',
+    'Where the lamp goes',
+    'Where I put it',
+    'Across',
+    'Up',
+  ])('are on the page as they are: %s', (label) => {
+    const controls = texts('ui/Controls.tsx', sources.get('ui/Controls.tsx') ?? '');
+    expect(controls.some((t) => t.text.trim() === label)).toBe(true);
+  });
+});
+
 describe('markup rules', () => {
   /** Every JSX element named `tag`, with its file and line. */
   function elements(
@@ -174,11 +190,13 @@ describe('markup rules', () => {
       (p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText() === name,
     );
 
-  it('has one h1 per screen: the status heading, or the first visit’s own', () => {
+  it('has one h1 per screen: the status heading, or the first visit’s own, and a dialog’s over it', () => {
     const files = elements('h1')
       .map((e) => e.path)
       .sort();
-    expect(files).toEqual(['ui/EmptyState.tsx', 'ui/kit/StatusHeading.tsx']);
+    expect(files).toEqual(['ui/EmptyState.tsx', 'ui/KitDialog.tsx', 'ui/kit/StatusHeading.tsx']);
+    // A modal dialog hides the page behind it, so its own title is the only heading then.
+    expect(sources.get('ui/KitDialog.tsx')).toContain('<Dialog labelledBy={titleId}');
     // App draws one of the two screens, never both.
     const app = sources.get('App.tsx') ?? '';
     expect(app).toMatch(/const stage = picture \? \(\s*<Stage[\s\S]*\) : \(\s*<EmptyState/);

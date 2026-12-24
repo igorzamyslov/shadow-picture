@@ -1,7 +1,8 @@
 /**
  * A picture field. Empty: a dashed drop area with "Choose a file". Set: the picture as it was given
- * beside the black-and-white version the solver sees, so the threshold's effect is in sight, with
- * Change (and Remove, where the picture is optional). A drop here goes to this field; a drop
+ * beside the black-and-white version the solver sees, with Change (and Remove, where the picture is
+ * optional), and under them how it is read: how much of it counts as dark, which the second
+ * thumbnail follows while the slider moves, and which way round. A drop here goes to this field; a drop
  * anywhere else on the page is the main picture (App). `data-drop` names the field, so the page's
  * drop message can say where a file held over it will go. A file that is not a picture says so.
  */
@@ -9,8 +10,13 @@
 import { type DragEvent, type JSX, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { dragHasFiles, pictureFrom } from '../io/imageLoader';
+import { BackTo, CheckRow, Slider } from './Fields';
+import { THRESHOLD } from './fieldRules';
 import { Button } from './kit/Button';
 import { Icon } from './kit/icons';
+import { type Look } from './prepare';
+import { kitFrom } from './project';
+import { percent } from './words';
 
 /** What a drop of anything but a picture says. */
 export const NOT_A_PICTURE = "That isn't a picture. Use a PNG, JPEG, GIF or WebP file.";
@@ -23,6 +29,13 @@ export interface PictureView {
   readonly seeThrough: boolean;
   /** The mask the solver sees (threshold applied, inverted if asked). */
   readonly maskUrl: string;
+  /** The same at another threshold. */
+  readonly maskUrlAt: (threshold: number) => string;
+  readonly look: Look;
+  /** The threshold in use, whoever chose it. */
+  readonly threshold: number;
+  /** There are empty margins that are cut off, or would be. */
+  readonly hasMargins: boolean;
 }
 
 export interface ImageDropProps {
@@ -33,6 +46,8 @@ export interface ImageDropProps {
   readonly hint: string;
   readonly picture: PictureView | null;
   readonly onFile: (file: File) => void;
+  readonly onLook: (look: Look) => void;
+  readonly onInvert: (invert: boolean) => void;
   readonly onClear?: () => void;
   /** A file dropped here that is not a picture. */
   readonly onReject: (message: string) => void;
@@ -46,6 +61,8 @@ export function ImageDrop({
   hint,
   picture,
   onFile,
+  onLook,
+  onInvert,
   onClear,
   onReject,
   error,
@@ -53,13 +70,17 @@ export function ImageDrop({
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [hovering, setHovering] = useState(false);
+  /** The threshold under the finger, while the slider moves. */
+  const [preview, setPreview] = useState<number | null>(null);
   const choose = (): void => inputRef.current?.click();
 
   const onDrop = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
+    setHovering(false);
+    // A kit is opened wherever it is dropped: the page takes it.
+    if (kitFrom(event.dataTransfer)) return;
     // This field's own drop: the page-wide one must not also take it.
     event.stopPropagation();
-    setHovering(false);
     const file = pictureFrom(event.dataTransfer);
     if (file) onFile(file);
     else onReject(NOT_A_PICTURE);
@@ -104,7 +125,7 @@ export function ImageDrop({
             </figure>
             <figure className="pic__thumb">
               <img
-                src={picture.maskUrl}
+                src={preview === null ? picture.maskUrl : picture.maskUrlAt(preview)}
                 alt={`${label} in black and white, as the blocks will cast it`}
               />
               <figcaption>As a shadow</figcaption>
@@ -121,6 +142,49 @@ export function ImageDrop({
               <Button variant="quiet" onClick={clear}>
                 Remove<span className="visually-hidden"> {lower}</span>
               </Button>
+            )}
+          </div>
+          <div className="k-field">
+            <Slider
+              label="What counts as dark"
+              value={picture.threshold}
+              {...THRESHOLD}
+              step={1}
+              ends={['less', 'more']}
+              format={(v): string =>
+                picture.look.threshold === 'auto' && preview === null
+                  ? 'Automatic'
+                  : percent(v / THRESHOLD.max)
+              }
+              onPreview={setPreview}
+              onCommit={(threshold): void => {
+                onLook({ ...picture.look, threshold });
+              }}
+            />
+            {picture.look.threshold !== 'auto' && (
+              <BackTo
+                words="automatic"
+                name={`what counts as dark in the ${lower}`}
+                onBack={(): void => {
+                  onLook({ ...picture.look, threshold: 'auto' });
+                }}
+              />
+            )}
+          </div>
+          <div className="pic__checks">
+            <CheckRow
+              label={`Invert the ${lower}`}
+              checked={picture.look.invert}
+              onChange={onInvert}
+            />
+            {picture.hasMargins && (
+              <CheckRow
+                label={`Keep the ${lower}'s own margins`}
+                checked={picture.look.keepMargins}
+                onChange={(keepMargins): void => {
+                  onLook({ ...picture.look, keepMargins });
+                }}
+              />
             )}
           </div>
         </>

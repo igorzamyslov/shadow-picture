@@ -73,7 +73,6 @@ describe('a stored setting no solve could run with', () => {
       gapMm: -1,
       pieces: 7,
       clusterSize: 0,
-      threshold: 300,
       glassDiameterMm: 30,
     });
     expect(loadSettings()).toEqual({ ...DEFAULT_SETTINGS, glassDiameterMm: 30 });

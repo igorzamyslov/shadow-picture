@@ -2,7 +2,8 @@
  * The workspace (the insert generator's workspace.css, header.css, rail.css and stage.css): a
  * header with its rule across the window, then the rail (on --sheet) and the stage (on --page),
  * one centred block at most --block-max wide. The page is one screen tall and never scrolls on a
- * desktop; the rail scrolls inside. Below 760 px the stage comes first and the page scrolls.
+ * desktop; the rail scrolls inside. Below 760 px the first visit comes first and the page scrolls; with a
+ * picture the stage scrolls behind a sheet that holds the rail.
  */
 
 .ws {
@@ -54,6 +55,11 @@
 .hd-name {
   flex: 0 1 auto;
   color: var(--muted-strong);
+}
+
+.hd-history {
+  display: flex;
+  flex: none;
 }
 
 .hd-grow {
@@ -165,6 +171,10 @@
   font-size: var(--text-xs);
 }
 
+.rail-examples + .rail-examples {
+  margin-top: calc(-1 * var(--s-12)); /* two lines of one thought: their 44 px targets are the gap */
+}
+
 /* ---- Picture field ---- */
 .pic {
   display: flex;
@@ -236,6 +246,11 @@
   background: var(--row);
   color: var(--muted);
   text-align: center;
+}
+
+.pic__checks {
+  display: flex;
+  flex-direction: column;
 }
 
 .pic__hint {
@@ -466,11 +481,113 @@
   outline-offset: -3px;
 }
 
-.viewer__fallback {
+.viewer-hold,
+.flat {
+  position: absolute;
+  inset: 0;
+}
+
+/* Hidden, not unmounted: it keeps its size and its camera while the flat view is shown. */
+.viewer-hold[data-hidden="true"] {
+  visibility: hidden;
+}
+
+.flat {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Neither side is set, so the board keeps its shape and a click on it is a place on the board. */
+.flat canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--r-tile);
+}
+
+.flat canvas[data-places-lamp="true"] {
+  cursor: crosshair;
+}
+
+/* What the flat view's two marks mean; the swatches are drawn the way the marks are. */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-16);
+  align-items: center;
+  min-height: var(--control-h);
   margin: 0;
-  padding: var(--s-16);
+  padding: 0;
+  color: var(--muted-strong);
+  font-size: var(--text-xs);
+  list-style: none;
+}
+
+.legend__item {
+  display: flex;
+  gap: var(--s-6);
+  align-items: center;
+}
+
+.legend__swatch {
+  width: var(--s-20);
+  height: var(--s-14);
+  border: 1px solid var(--edge);
+  border-radius: var(--s-3);
+}
+
+.legend__swatch[data-mark="leak"] {
+  background: var(--scene-flat-leak);
+}
+
+.legend__swatch[data-mark="spill"] {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--scene-flat-spill) 0 3px,
+    var(--scene-flat-shadow) 3px 6px
+  );
+}
+
+/* ---- The Download dialog ---- */
+.kit-dialog__head {
+  display: flex;
+  gap: var(--s-12);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.kit-dialog__title {
+  margin: 0;
+  font: 700 var(--h1) / 1.2 var(--font-display);
+}
+
+.kit-dialog__rows {
+  margin: 0;
+}
+
+.kit-dialog__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-16);
+  justify-content: space-between;
+  padding-block: var(--s-10);
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.kit-dialog__row dt {
   color: var(--muted);
-  font: 500 var(--text-sm) / 20px var(--font-ui);
+}
+
+.kit-dialog__row dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.kit-dialog__problems {
+  margin: var(--s-6) 0 0;
+  padding-left: var(--s-18);
 }
 
 .frame__pill {
@@ -632,7 +749,7 @@
   pointer-events: none;
 }
 
-/* ---- Phone: the stage first, then the rail; the page scrolls ---- */
+/* ---- Phone: the first visit is one scrolling page; with a picture, a stage and a sheet ---- */
 @media (width < 760px) {
   .ws {
     height: auto;
@@ -688,5 +805,68 @@
 
   .empty__examples {
     grid-template-columns: 1fr;
+  }
+
+  /* The picture's name says more than the app's once there is one, and there is room for one. */
+  .hd[data-picture] .hd-wordmark {
+    display: none;
+  }
+
+  .hd[data-picture] .hd-name {
+    display: block;
+  }
+
+  .hd[data-picture] {
+    gap: var(--s-8);
+  }
+
+  .ws[data-sheet] {
+    height: 100dvh;
+    min-height: 0;
+    overflow: clip;
+  }
+
+  .ws[data-sheet] .ws-body {
+    flex: 1;
+  }
+
+  .ws[data-sheet] .ws-stage {
+    flex: 1 1 0;
+    overflow-y: auto;
+    padding-bottom: calc(var(--sheet-peek) + var(--s-16));
+  }
+
+  .ws[data-sheet] .frame {
+    height: min(100cqw, calc(100dvh - var(--sheet-peek) - var(--frame-min-h)));
+  }
+
+  /* Open, the sheet leaves room for the heading, the view switch and the board. */
+  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .ws-stage {
+    padding-bottom: calc(var(--sheet-open) + var(--s-16));
+  }
+
+  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .frame {
+    height: max(
+      150px,
+      calc(48dvh - var(--header-h-phone) - 140px)
+    ); /* one-off: heading and switch */
+    min-height: 0;
+  }
+
+  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .k-status__line,
+  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .k-status__icon {
+    display: none;
+  }
+
+  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .k-status__text {
+    min-height: 0;
+  }
+
+  .k-dialog {
+    padding: var(--s-20);
+  }
+
+  .k-sheet .rail-body {
+    padding-top: var(--s-4);
   }
 }

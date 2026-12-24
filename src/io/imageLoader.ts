@@ -1,7 +1,14 @@
 import { type Mask, type RasterImage } from '../core/raster';
 
-/** The longer side of a picture as it is worked with. A drawing (SVG) is drawn at exactly this. */
-const MAX_RASTER_SIZE = 512;
+/**
+ * The longer side of a picture as it is worked with. A drawing (SVG) is drawn at exactly this.
+ * Finer than the board is solved at, because a small shape is cut out of its margins and enlarged.
+ */
+const MAX_RASTER_SIZE = 1024;
+/** The longer side of the copy a kit keeps, at most. */
+const MAX_KEPT_SIZE = 2048;
+/** File types every browser opens, so a kit can keep them as they are. */
+const KEPT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 /** Below this alpha a pixel counts as see-through. */
 const CLEAR_ALPHA = 16;
 /** A picture whose see-through share is above this has a transparent background. */
@@ -28,23 +35,65 @@ export interface LoadedPicture {
   readonly original: RasterImage;
   /** The file's own size when it is too small to draw a smooth outline from, else null. */
   readonly small: PixelSize | null;
+  /** The file as a data URL, made smaller when it is very large: what a kit keeps. */
+  readonly source: string;
 }
 
-/** Read a picture file into pixels. Rejects with a sentence for the person. */
+const SVG_TYPE = 'image/svg+xml';
+
+/**
+ * Read a picture file into pixels. Rejects with a sentence for the person.
+ *
+ * The pixels are always taken from `source`, not from a larger original: a kit keeps only that, and
+ * opening it must give the very same pixels, or the blocks would come out different.
+ */
 export async function readPictureFile(file: File): Promise<LoadedPicture> {
-  const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
-  let source: Blob & { readonly name?: string } = file;
-  if (svg) {
-    const sized = sizeSvg(await file.text(), MAX_RASTER_SIZE);
-    if (sized !== null) source = new Blob([sized], { type: 'image/svg+xml' });
+  if (file.type === SVG_TYPE || /\.svg$/i.test(file.name)) return readDrawing(file);
+  let img = await loadImageFromFile(file, file.name);
+  const size = { width: img.naturalWidth, height: img.naturalHeight };
+  let source: string;
+  if (KEPT_TYPES.includes(file.type) && Math.max(size.width, size.height) <= MAX_KEPT_SIZE) {
+    source = await dataUrlOf(file, file.type);
+  } else {
+    const canvas = drawn(img, MAX_KEPT_SIZE).canvas;
+    // A photo as a JPEG again: as a PNG it would be ten times the size.
+    source =
+      file.type === 'image/jpeg'
+        ? canvas.toDataURL('image/jpeg', 0.92)
+        : canvas.toDataURL('image/png');
+    img = await loadImageFromFile(fileFromDataUrl(source, file.name), file.name);
   }
-  const img = await loadImageFromFile(source, file.name);
   const original = rasterise(img);
+  return { image: flattenAlpha(original), original, small: smallSize(size), source };
+}
+
+async function readDrawing(file: File): Promise<LoadedPicture> {
+  const sized = sizeSvg(await file.text(), MAX_RASTER_SIZE);
+  const drawing = sized === null ? file : new Blob([sized], { type: SVG_TYPE });
+  const original = rasterise(await loadImageFromFile(drawing, file.name));
   return {
     image: flattenAlpha(original),
     original,
-    small: svg ? null : smallSize({ width: img.naturalWidth, height: img.naturalHeight }),
+    small: null,
+    source: await dataUrlOf(file, SVG_TYPE),
   };
+}
+
+/** A file's bytes as a data URL of the given type (a dropped file may not say its own). */
+async function dataUrlOf(file: Blob, type: string): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let text = '';
+  // In parts: a call takes only so many arguments.
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${type};base64,${btoa(text)}`;
+}
+
+/** The file a base64 data URL holds. */
+export function fileFromDataUrl(url: string, name: string): File {
+  const [head = '', body = ''] = url.split(',', 2);
+  const type = /^data:([^;,]+)/.exec(head)?.[1] ?? '';
+  return new File([Uint8Array.from(atob(body), (c) => c.charCodeAt(0))], name, { type });
 }
 
 /** `size` when it is too small for a smooth outline. */
@@ -150,27 +199,31 @@ function sizeSvg(source: string, longPx: number): string | null {
   return new XMLSerializer().serializeToString(doc);
 }
 
-/**
- * The pixels of an `HTMLImageElement`, transparency kept, downscaled so the longer side ≤
- * `maxSize`.
- */
-export function rasterise(img: HTMLImageElement, maxSize = MAX_RASTER_SIZE): RasterImage {
+/** An image on a canvas of its own, downscaled so the longer side ≤ `maxSize`. */
+function drawn(
+  img: HTMLImageElement,
+  maxSize: number,
+): { readonly canvas: HTMLCanvasElement; readonly ctx: CanvasRenderingContext2D } {
   const naturalW = img.naturalWidth;
   const naturalH = img.naturalHeight;
   if (naturalW === 0 || naturalH === 0) {
     throw new Error('That picture is empty.');
   }
   const scale = Math.min(1, maxSize / Math.max(naturalW, naturalH));
-  const width = Math.max(1, Math.round(naturalW * scale));
-  const height = Math.max(1, Math.round(naturalH * scale));
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.max(1, Math.round(naturalW * scale));
+  canvas.height = Math.max(1, Math.round(naturalH * scale));
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('This browser cannot read pictures.');
-  ctx.drawImage(img, 0, 0, width, height);
-  const { data } = ctx.getImageData(0, 0, width, height);
-  return { width, height, data };
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return { canvas, ctx };
+}
+
+/** The pixels of an image, transparency kept, downscaled so the longer side ≤ `maxSize`. */
+export function rasterise(img: HTMLImageElement, maxSize = MAX_RASTER_SIZE): RasterImage {
+  const { canvas, ctx } = drawn(img, maxSize);
+  const { width, height } = canvas;
+  return { width, height, data: ctx.getImageData(0, 0, width, height).data };
 }
 
 /** The see-through pixels' share and the strongest alpha in the picture. */
@@ -248,18 +301,6 @@ export function isSeeThrough({ data }: RasterImage): boolean {
   return false;
 }
 
-/** The picture with light and dark swapped. */
-export function invertRaster(image: RasterImage): RasterImage {
-  const out = new Uint8ClampedArray(image.data.length);
-  for (let i = 0; i < image.data.length; i += 4) {
-    out[i] = 255 - (image.data[i] ?? 0);
-    out[i + 1] = 255 - (image.data[i + 1] ?? 0);
-    out[i + 2] = 255 - (image.data[i + 2] ?? 0);
-    out[i + 3] = 255;
-  }
-  return { width: image.width, height: image.height, data: out };
-}
-
 /**
  * Whether a mask reads as a light shape on a dark ground: most of its border
  * is "dark". A picture's edge is nearly always its background.
@@ -283,8 +324,8 @@ export function looksInverted(mask: Mask): boolean {
   return total > 0 && dark / total > 0.6;
 }
 
-/** A picture as a PNG data URL, for a thumbnail. */
-export function rasterToDataUrl(image: RasterImage): string {
+/** A picture as a PNG data URL, its longer side at most `maxSize` (a thumbnail). */
+export function rasterToDataUrl(image: RasterImage, maxSize = Infinity): string {
   const canvas = document.createElement('canvas');
   canvas.width = image.width;
   canvas.height = image.height;
@@ -293,7 +334,13 @@ export function rasterToDataUrl(image: RasterImage): string {
   const imageData = ctx.createImageData(image.width, image.height);
   imageData.data.set(image.data);
   ctx.putImageData(imageData, 0, 0);
-  return canvas.toDataURL('image/png');
+  const scale = maxSize / Math.max(image.width, image.height);
+  if (scale >= 1) return canvas.toDataURL('image/png');
+  const small = document.createElement('canvas');
+  small.width = Math.max(1, Math.round(image.width * scale));
+  small.height = Math.max(1, Math.round(image.height * scale));
+  small.getContext('2d')?.drawImage(canvas, 0, 0, small.width, small.height);
+  return small.toDataURL('image/png');
 }
 
 /** Convert a `BinaryMask` to a CSS data-URL (1×1 bytes → b/w PNG-ish) for preview. */
