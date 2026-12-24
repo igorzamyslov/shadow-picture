@@ -5,20 +5,18 @@
  * thread it froze the page on every slider release. Each request carries a
  * sequence number so the UI can drop a reply that was superseded in flight.
  *
- * Besides the assembly the worker renders the lit board at ~1 mm/px: the
- * solver scores its own shadow but does not hand the field back, and the
- * view needs it as a texture.
+ * Besides the assembly the worker bakes the lit board as a texture for the
+ * view, from the very shadow the solver scored, so what is shown is what the
+ * numbers describe.
  */
 
-import { rasterizeAssembly } from '../core/heightfield';
-import { type RasterImage } from '../core/raster';
-import { DEFAULT_SHADOW_SAMPLES, renderShadow } from '../core/simulate';
-import { type SolveOptions, solve } from '../core/solve';
+import { type RasterImage, createField, gridAtResolution } from '../core/raster';
+import { SolveInputError, type SolveOptions, solve } from '../core/solve';
 import { type Assembly } from '../core/types';
 import { litBoardRgba } from './litBoard';
 
-/** Preview pitch: fine enough that the penumbra (several mm) is resolved. */
-const PREVIEW_MM_PER_PX = 1;
+/** Pitch of the evenly lit board shown when a solve had nothing to simulate. */
+const BARE_MM_PER_PX = 1;
 
 export interface SolveRequest {
   readonly kind: 'solve';
@@ -39,6 +37,8 @@ export interface SolveError {
   readonly kind: 'error';
   readonly id: number;
   readonly message: string;
+  /** Which input was at fault, when that is what failed. */
+  readonly code?: SolveInputError['code'];
 }
 
 export type WorkerMessage = SolveResponse | SolveError;
@@ -46,13 +46,16 @@ export type WorkerMessage = SolveResponse | SolveError;
 function handle(request: SolveRequest): SolveResponse {
   const started = performance.now();
   const assembly = solve(request.options);
-  // `assembly.scene` — not the request's — carries the lamp the solver chose.
-  const hf = rasterizeAssembly(assembly.scene, assembly.profile, assembly.pieces, PREVIEW_MM_PER_PX);
-  const field = renderShadow(assembly.scene, hf, hf.grid, { samples: DEFAULT_SHADOW_SAMPLES });
+  let field = assembly.shadow?.field;
+  if (!field) {
+    const bare = gridAtResolution(assembly.scene.board, BARE_MM_PER_PX);
+    field = createField(bare.width, bare.height);
+  }
   return {
     kind: 'solved',
     id: request.id,
     assembly,
+    // `assembly.scene` — not the request's — carries the lamp the solver chose.
     litBoard: litBoardRgba(assembly.scene, field),
     elapsedMs: performance.now() - started,
   };
@@ -62,12 +65,17 @@ self.onmessage = (event: MessageEvent<SolveRequest>): void => {
   const request = event.data;
   try {
     const response = handle(request);
-    self.postMessage(response, { transfer: [response.litBoard.data.buffer] });
+    const shadow = response.assembly.shadow;
+    // Both rasters are ours alone from here: hand them over, do not copy.
+    self.postMessage(response, {
+      transfer: [response.litBoard.data.buffer, ...(shadow ? [shadow.field.data.buffer] : [])],
+    });
   } catch (error) {
     self.postMessage({
       kind: 'error',
       id: request.id,
       message: error instanceof Error ? error.message : String(error),
+      ...(error instanceof SolveInputError ? { code: error.code } : {}),
     } satisfies SolveError);
   }
 };
