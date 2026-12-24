@@ -31,6 +31,32 @@ const ELEVATION_DEG = 4;
 const FRAME_MARGIN = 1.12;
 const FRAME_THICKNESS_MM = 14;
 const FRAME_DEPTH_FRACTION = 0.16;
+/** A picture larger than this is on a wall or a ceiling, not in a framed box. */
+const FRAMED_UP_TO_MM = 1200;
+/** What the lights and the shadow biases were set by eye on. */
+const REFERENCE_MM = 400;
+const REFERENCE_CLUSTER = 0.55;
+const LAMP_INTENSITY = 1400;
+const LAMP_DECAY = 1.5;
+
+/** How many times the reference board this one is, never less than one. */
+const timesReference = ({
+  width,
+  height,
+}: {
+  readonly width: number;
+  readonly height: number;
+}): number => Math.max(1, Math.max(width, height) / REFERENCE_MM);
+
+function frameOf({ width, height }: { readonly width: number; readonly height: number }): {
+  readonly thickness: number;
+  readonly depth: number;
+} {
+  const long = Math.max(width, height);
+  return long > FRAMED_UP_TO_MM
+    ? { thickness: 0, depth: 0 }
+    : { thickness: FRAME_THICKNESS_MM, depth: FRAME_DEPTH_FRACTION * long };
+}
 
 /** White light and an untinted texture: not a colour of the page, so not a token. */
 const WHITE = new THREE.Color(1, 1, 1);
@@ -176,6 +202,8 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   renderer.domElement.style.touchAction = 'pan-y';
   controls.enableDamping = true;
   controls.dampingFactor = 0.12;
+  // On a wall the blocks are a small group beside the middle: zooming goes to what is pointed at.
+  controls.zoomToCursor = true;
   /** The person turned or zoomed: a resize keeps their camera instead of fitting the board again. */
   let moved = false;
   const onStart = (): void => {
@@ -199,12 +227,11 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   // Room bounce: rim tops lie on lines through the emitter, so the lamp only
   // grazes them; without this they would render black, which the photos' do not.
   const ambientOn = new THREE.AmbientLight(colors.bounce, 0.7);
-  const lamp = new THREE.PointLight(colors.warm, 1400, 0, 1.5);
+  const lamp = new THREE.PointLight(colors.warm, LAMP_INTENSITY, 0, LAMP_DECAY);
   lamp.castShadow = true;
   lamp.shadow.mapSize.set(1024, 1024);
   lamp.shadow.radius = 2;
   lamp.shadow.bias = -0.002;
-  lamp.shadow.camera.near = 1;
   world.add(ambientOn, lamp);
 
   // --- board and frame ---------------------------------------------------
@@ -320,8 +347,7 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   }
 
   function frameBoard(width: number, height: number): void {
-    const depth = FRAME_DEPTH_FRACTION * Math.max(width, height);
-    const t = FRAME_THICKNESS_MM;
+    const { depth, thickness: t } = frameOf(boardSize);
     for (const child of frame.children) {
       const g: unknown = child instanceof THREE.Mesh ? child.geometry : null;
       if (g instanceof THREE.BufferGeometry) g.dispose();
@@ -334,10 +360,12 @@ export function createViewer(container: HTMLElement): ViewerEngine {
       m.receiveShadow = true;
       frame.add(m);
     };
-    wall(width + 2 * t, t, 0, height / 2 + t / 2);
-    wall(width + 2 * t, t, 0, -height / 2 - t / 2);
-    wall(t, height, -width / 2 - t / 2, 0);
-    wall(t, height, width / 2 + t / 2, 0);
+    if (t > 0) {
+      wall(width + 2 * t, t, 0, height / 2 + t / 2);
+      wall(width + 2 * t, t, 0, -height / 2 - t / 2);
+      wall(t, height, -width / 2 - t / 2, 0);
+      wall(t, height, width / 2 + t / 2, 0);
+    }
 
     placeCamera();
 
@@ -353,14 +381,15 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     // Top-front, a little left: the soft key light of a room ceiling.
     sun.position.set(-0.25 * span, 1.1 * span, 2.2 * span);
     sun.target.position.set(0, 0, 0);
+    // A texel of the shadow map covers more of a larger board, and the bias is measured in them.
+    sun.shadow.normalBias = 0.4 * timesReference(boardSize);
     lamp.shadow.camera.far = Math.hypot(width, height) * 1.2;
   }
 
   /** The opening camera: the framed board, a few degrees off axis, filling the view's aspect. */
   function placeCamera(): void {
     const { width, height } = boardSize;
-    const depth = FRAME_DEPTH_FRACTION * Math.max(width, height);
-    const t = FRAME_THICKNESS_MM;
+    const { depth, thickness: t } = frameOf(boardSize);
     const outerW = width + 2 * t;
     const outerH = height + 2 * t;
     const half = (FOV_DEG * Math.PI) / 360;
@@ -376,8 +405,12 @@ export function createViewer(container: HTMLElement): ViewerEngine {
       distance * Math.sin(el),
       distance * Math.cos(az) * Math.cos(el),
     );
-    camera.near = distance / 50;
+    // On a ceiling the blocks are a tenth of the picture: close enough to see them, but never
+    // through them, and never so far out that the picture is lost.
+    camera.near = distance / 200;
     camera.far = distance * 10;
+    controls.minDistance = distance / 25;
+    controls.maxDistance = distance * 4;
     camera.updateProjectionMatrix();
     controls.target.set(0, 0, 0);
     controls.update();
@@ -408,7 +441,11 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     socket.position.set(l.x, l.y, neckTop / 2);
     lamp.position.set(l.x, l.y, l.heightMm);
     glow.position.set(l.x, l.y, l.heightMm);
-    glow.scale.setScalar(l.glassDiameterMm * 4);
+    // Nothing blocks the light nearer than the glass, and a near plane there keeps the depth fine.
+    lamp.shadow.camera.near = Math.max(1, 0.8 * r);
+    lamp.shadow.camera.updateProjectionMatrix();
+    // The halo grows with the picture, slower than it, or a lit bulb on a ceiling would be a speck.
+    glow.scale.setScalar(l.glassDiameterMm * 4 * Math.sqrt(timesReference(scene.board)));
     glowCore.position.copy(glow.position);
     glowCore.scale.setScalar(l.glassDiameterMm * 1.7);
     requestRender();
@@ -417,6 +454,10 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   function setAssembly(assembly: Assembly | null): void {
     const geometry = new THREE.BufferGeometry();
     if (assembly && assembly.pieces.length > 0) {
+      // The blocks of a larger cluster stand farther from the lamp: as much light on them as on the reference's.
+      const spread =
+        (timesReference(assembly.scene.board) * assembly.clusterSize) / REFERENCE_CLUSTER;
+      lamp.intensity = LAMP_INTENSITY * Math.max(1, spread) ** LAMP_DECAY;
       const positions = previewPositions(assembly.scene, assembly.profile, assembly.pieces);
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.computeVertexNormals();
@@ -444,8 +485,8 @@ export function createViewer(container: HTMLElement): ViewerEngine {
       for (let i = 0; i < n; i++) {
         pos[i * 3] = segments[i * 2] ?? 0;
         pos[i * 3 + 1] = segments[i * 2 + 1] ?? 0;
-        // Just above the board, below every piece top.
-        pos[i * 3 + 2] = 0.3;
+        // Just above the board, below every piece top; higher on a large one, seen from farther off.
+        pos[i * 3 + 2] = 0.3 * timesReference(boardSize);
       }
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     }
@@ -535,7 +576,10 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     spherical.setFromVector3(offset);
     spherical.theta += turn;
     spherical.phi = Math.min(Math.PI - 0.05, Math.max(0.05, spherical.phi + tilt));
-    spherical.radius *= zoom;
+    spherical.radius = Math.min(
+      controls.maxDistance,
+      Math.max(controls.minDistance, spherical.radius * zoom),
+    );
     offset.setFromSpherical(spherical).applyQuaternion(y2z.invert());
     camera.position.copy(controls.target).add(offset);
     camera.lookAt(controls.target);
@@ -545,7 +589,7 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   renderer.domElement.setAttribute('role', 'img');
   renderer.domElement.setAttribute(
     'aria-label',
-    'The board and its blocks in 3D. Drag or use the arrow keys to turn it, scroll or press plus and minus to zoom, 0 to reset.',
+    'The picture and its blocks in 3D. Drag or use the arrow keys to turn it, scroll or press plus and minus to zoom, 0 to reset.',
   );
   renderer.domElement.addEventListener('keydown', onKey);
 

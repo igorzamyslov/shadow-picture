@@ -9,10 +9,21 @@
  */
 
 import { pieceTopHeight } from '../core/cone';
+import { area } from '../core/polygon';
 import { type Piece, type PolarProfile, type Scene, type Vec2 } from '../core/types';
 
-/** Edge and radial sampling pitch of the preview tops, mm. */
-const PREVIEW_PITCH_MM = 2;
+/** Samples of the tops the whole cluster may have: some hundred thousand triangles, which any phone turns smoothly. */
+const PREVIEW_SAMPLES = 60_000;
+
+/**
+ * Edge and radial sampling pitch of the preview tops: 2 mm, and coarser once the blocks cover more
+ * than that many samples. By their area, not by the picture's size: on a ceiling the usual cluster
+ * is a few dozen blocks and can be drawn finely, and the widest is seven hundred.
+ */
+export function previewPitch(pieces: readonly Piece[]): number {
+  const covered = pieces.reduce((sum, p) => sum + area(p.footprint), 0);
+  return Math.max(2, Math.sqrt(covered / PREVIEW_SAMPLES));
+}
 
 function centroidOf(ring: readonly Vec2[]): Vec2 {
   let x = 0;
@@ -33,7 +44,8 @@ function densify(ring: readonly Vec2[], pitch: number): Vec2[] {
     const b = ring[(i + 1) % ring.length];
     if (!a || !b) continue;
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / pitch));
-    for (let k = 0; k < n; k++) out.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+    for (let k = 0; k < n; k++)
+      out.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
   }
   return out;
 }
@@ -48,7 +60,7 @@ export function previewPositions(
   scene: Scene,
   profile: PolarProfile,
   pieces: readonly Piece[],
-  pitch = PREVIEW_PITCH_MM,
+  pitch = previewPitch(pieces),
 ): Float32Array {
   const out: number[] = [];
   const tri = (a: readonly number[], b: readonly number[], c: readonly number[]): void => {
