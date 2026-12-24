@@ -14,6 +14,7 @@ import {
   rasterizeRing,
   resampleMask,
   shrinkDistance,
+  strokeAndReach,
   worldToPixel,
 } from './raster';
 import { type Ring } from './types';
@@ -200,6 +201,15 @@ describe('resampleMask', () => {
     for (let y = 16; y < 48; y++) for (let x = 16; x < 48; x++) m.data[y * 64 + x] = 1;
     const small = resampleMask(m, 32, 32);
     expect(countTrue(small) / (32 * 32)).toBeCloseTo(countTrue(m) / (64 * 64), 2);
+  });
+});
+
+describe('strokeAndReach', () => {
+  it('measures a bar at its widest and along its length', () => {
+    const bar = createMask(80, 40);
+    for (let y = 10; y < 19; y++) bar.data.fill(1, y * 80 + 5, y * 80 + 65);
+    expect(strokeAndReach(bar)).toEqual({ widthPx: 9, reachPx: 60 });
+    expect(strokeAndReach(createMask(8, 8))).toEqual({ widthPx: 0, reachPx: 0 });
   });
 });
 

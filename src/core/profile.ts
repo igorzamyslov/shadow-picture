@@ -355,6 +355,102 @@ export function boardEdgeDistance(grid: GridSpec, ix: number, iy: number): numbe
   return mmPerPixel(grid) * (Math.min(ix, iy, grid.width - 1 - ix, grid.height - 1 - iy) + 0.5);
 }
 
+/** One raster of the picture the lamp's place is looked for on. */
+class LampSearch {
+  readonly px: number;
+  candidates = 0;
+  rejected = 0;
+  best: { readonly ix: number; readonly iy: number; readonly s: LampScore } | null = null;
+  private readonly depth: Float32Array;
+  private readonly clear: Float32Array;
+  /** The dark pixels' bounding box: rays need only reach its far side, not the board's. */
+  private readonly box: { minX: number; maxX: number; minY: number; maxY: number };
+
+  constructor(
+    readonly grid: GridSpec,
+    private readonly mask: Mask,
+    /** Least distance from a spot to the light, pixels. */
+    private readonly need: number,
+    /** How finely the rays that score a spot are walked, mm. */
+    private readonly stepMm: number,
+  ) {
+    this.px = mmPerPixel(grid);
+    this.depth = distanceTransform(mask).data;
+    this.clear = colourDistance(mask);
+    const box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    mask.data.forEach((v, i) => {
+      if (v !== 1) return;
+      const ix = i % grid.width;
+      const iy = (i - ix) / grid.width;
+      box.minX = Math.min(box.minX, ix);
+      box.maxX = Math.max(box.maxX, ix + 1);
+      box.minY = Math.min(box.minY, iy);
+      box.maxY = Math.max(box.maxY, iy + 1);
+    });
+    this.box = box;
+  }
+
+  /** Whether the glass is hidden here, at least `edgeMm` from the board's edge. */
+  fits(ix: number, iy: number, edgeMm: number): boolean {
+    const { width, height } = this.grid;
+    return (
+      ix >= 0 &&
+      iy >= 0 &&
+      ix < width &&
+      iy < height &&
+      (this.depth[iy * width + ix] ?? 0) >= this.need &&
+      boardEdgeDistance(this.grid, ix, iy) >= edgeMm
+    );
+  }
+
+  /** Every pixel that fits, in scan order. */
+  spots(edgeMm: number): { ix: number; iy: number }[] {
+    const out: { ix: number; iy: number }[] = [];
+    for (let iy = 0; iy < this.grid.height; iy++) {
+      for (let ix = 0; ix < this.grid.width; ix++) if (this.fits(ix, iy, edgeMm)) out.push({ ix, iy });
+    }
+    return out;
+  }
+
+  /** Score a spot that fits; the first best wins ties. */
+  consider(ix: number, iy: number): void {
+    const { px, grid, box } = this;
+    this.candidates++;
+    const reach =
+      px * Math.hypot(Math.max(ix - box.minX, box.maxX - ix), Math.max(iy - box.minY, box.maxY - iy)) + 2 * coarseScale(grid.board);
+    const at = this.world(ix, iy);
+    const s = scoreLamp(grid, this.mask, at.x, at.y, this.stepMm, reach, this.clear);
+    if (!s) this.rejected++;
+    else if (!this.best || s.score > this.best.s.score) this.best = { ix, iy, s };
+  }
+
+  /** Try the checkerboard of pixels within `reach` of the best spot so far. */
+  refine(reach: number, edgeMm: number): void {
+    const from = this.best;
+    if (!from) return;
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        if ((dx === 0 && dy === 0) || (dx + dy) % 2 !== 0) continue;
+        if (this.fits(from.ix + dx, from.iy + dy, edgeMm)) this.consider(from.ix + dx, from.iy + dy);
+      }
+    }
+  }
+
+  private world(ix: number, iy: number): { x: number; y: number } {
+    const { board } = this.grid;
+    return { x: (ix + 0.5) * this.px - board.width / 2, y: board.height / 2 - (iy + 0.5) * this.px };
+  }
+
+  result(): LampChoice | null {
+    if (!this.best) return null;
+    const { ix, iy, s } = this.best;
+    return { ...this.world(ix, iy), ...s, candidates: this.candidates, rejected: this.rejected };
+  }
+}
+
+/** Spots scored on the fine raster before the best is refined. */
+const FINE_LAMP_SPOTS = 400;
+
 /**
  * Spec §4: among target points at least the keep-out radius from the edge,
  * take the one from which the target is most star-shaped, with fewest later
@@ -363,92 +459,53 @@ export function boardEdgeDistance(grid: GridSpec, ix: number, iy: number): numbe
  * qualifies — the caller must report that, not guess.
  */
 export function chooseLamp(grid: GridSpec, target: Mask, scene: Scene): LampChoice | null {
+  return chooseCoarse(grid, target, scene) ?? chooseFine(grid, target, scene);
+}
+
+/** On a coarse copy of the picture: quick, and good for all but thin ones. */
+function chooseCoarse(grid: GridSpec, target: Mask, scene: Scene): LampChoice | null {
   const coarse = gridAtResolution(grid.board, lampPitchFor(grid.board));
   const unit = coarseScale(grid.board);
-  const mask = resampleMask(target, coarse.width, coarse.height);
-  const px = mmPerPixel(coarse);
-  const dt = distanceTransform(mask);
-  const clear = colourDistance(mask);
   // On a big board a pixel is as wide as the glass, so up to one more of them
   // makes sure of the room.
-  const need = keepOutRadius(scene) / px + Math.min(1, unit - 1);
+  const need = keepOutRadius(scene) / mmPerPixel(coarse) + Math.min(1, unit - 1);
+  const search = new LampSearch(coarse, resampleMask(target, coarse.width, coarse.height), need, unit);
   const margin = lampEdgeMargin(scene);
   let edge = margin;
-  const ok = (ix: number, iy: number): boolean =>
-    ix >= 0 &&
-    iy >= 0 &&
-    ix < coarse.width &&
-    iy < coarse.height &&
-    (dt.data[iy * coarse.width + ix] ?? 0) >= need &&
-    boardEdgeDistance(coarse, ix, iy) >= edge;
-
-  // Rays need only reach the far side of the target, not the board.
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (let iy = 0; iy < coarse.height; iy++) {
-    for (let ix = 0; ix < coarse.width; ix++) {
-      if (mask.data[iy * coarse.width + ix] !== 1) continue;
-      minX = Math.min(minX, ix);
-      maxX = Math.max(maxX, ix + 1);
-      minY = Math.min(minY, iy);
-      maxY = Math.max(maxY, iy + 1);
-    }
-  }
-  const worldX = (ix: number): number => (ix + 0.5) * px - coarse.board.width / 2;
-  const worldY = (iy: number): number => coarse.board.height / 2 - (iy + 0.5) * px;
-  const reachOf = (ix: number, iy: number): number =>
-    px * Math.hypot(Math.max(ix - minX, maxX - ix), Math.max(iy - minY, maxY - iy)) + 2 * unit;
-
-  interface Best {
-    readonly ix: number;
-    readonly iy: number;
-    readonly s: LampScore;
-  }
-  const state: { best: Best | null; candidates: number; rejected: number } = {
-    best: null,
-    candidates: 0,
-    rejected: 0,
-  };
-  const consider = (ix: number, iy: number): void => {
-    if (!ok(ix, iy)) return;
-    state.candidates++;
-    const s = scoreLamp(coarse, mask, worldX(ix), worldY(iy), unit, reachOf(ix, iy), clear);
-    if (!s) {
-      state.rejected++;
-      return;
-    }
-    if (!state.best || s.score > state.best.s.score) state.best = { ix, iy, s };
-  };
-
-  const lattice = Math.max(1, Math.round((10 * unit) / px));
+  const lattice = Math.max(1, Math.round((10 * unit) / search.px));
   for (let iy = lattice >> 1; iy < coarse.height; iy += lattice) {
-    for (let ix = lattice >> 1; ix < coarse.width; ix += lattice) consider(ix, iy);
+    for (let ix = lattice >> 1; ix < coarse.width; ix += lattice) if (search.fits(ix, iy, edge)) search.consider(ix, iy);
   }
   // A thin target may have qualifying pixels the lattice stepped over.
   // One dark only along the board's edge has no better place than there.
   for (const e of [margin, 0]) {
-    if (state.candidates > 0) break;
+    if (search.candidates > 0) break;
     edge = e;
-    for (let iy = 0; iy < coarse.height; iy++) {
-      for (let ix = 0; ix < coarse.width; ix++) consider(ix, iy);
-    }
+    for (const p of search.spots(edge)) search.consider(p.ix, p.iy);
   }
-  const coarseBest = state.best;
-  if (!coarseBest) return null;
-  for (let dy = -lattice; dy <= lattice; dy++) {
-    for (let dx = -lattice; dx <= lattice; dx++) {
-      if ((dx === 0 && dy === 0) || (dx + dy) % 2 !== 0) continue;
-      consider(coarseBest.ix + dx, coarseBest.iy + dy);
-    }
+  search.refine(lattice, edge);
+  return search.result();
+}
+
+/**
+ * On the solver's own raster, for a picture the coarse one found no room in.
+ * Its pixel is 50 mm on a 10 m board, so a band 60 mm wide, room enough for a
+ * 57 mm keep-out, vanishes in it or falls a pixel short. Here the room asked
+ * for is the keep-out and nothing more: what `solve` reports when this fails.
+ */
+function chooseFine(grid: GridSpec, target: Mask, scene: Scene): LampChoice | null {
+  const search = new LampSearch(grid, target, keepOutRadius(scene) / mmPerPixel(grid), mmPerPixel(grid) / 2);
+  let edge = lampEdgeMargin(scene);
+  let spots = search.spots(edge);
+  if (spots.length === 0) {
+    edge = 0;
+    spots = search.spots(edge);
   }
-  const final = state.best ?? coarseBest;
-  return {
-    x: worldX(final.ix),
-    y: worldY(final.iy),
-    ...final.s,
-    candidates: state.candidates,
-    rejected: state.rejected,
-  };
+  const step = Math.max(1, Math.ceil(spots.length / FINE_LAMP_SPOTS));
+  for (let i = step >> 1; i < spots.length; i += step) {
+    const p = spots[i];
+    if (p) search.consider(p.ix, p.iy);
+  }
+  search.refine(Math.min(10, step), edge);
+  return search.result();
 }

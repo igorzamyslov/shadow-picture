@@ -158,6 +158,29 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
         text: `With it ${mm(reason.heightMm)} up, blocks that reach the outline would be too slender to stand. This picture works with the light ${String(reason.minHeightMm)} to ${mm(reason.maxHeightMm)} up.`,
         ...lampHeight(reason.maxHeightMm),
       };
+    case 'lamp-too-low':
+      return {
+        title: 'The light is too low.',
+        text: `With it ${mm(reason.heightMm)} up there is no room under it for blocks tall enough to reach the outline.`,
+        ...lampHeight(Math.max(reason.minHeightMm, context.leastLampHeightMm)),
+      };
+    case 'picture-too-thin':
+      return {
+        title: 'The picture is too thin.',
+        text: `It is a line at most ${mm(reason.widthMm)} wide. One that reaches this far needs to be about ${mm(reason.minWidthMm)} wide.`,
+      };
+    case 'gap-too-wide':
+      return {
+        title: 'The gaps are too wide.',
+        text: `Light comes through between the blocks. At this size up to ${mm(reason.maxGapMm)} works.`,
+        action: { kind: 'settings', label: `Set the gap to ${mm(reason.maxGapMm)}`, patch: { gapMm: reason.maxGapMm } },
+      };
+    case 'silhouette-open':
+      return {
+        title: 'The silhouette leaves gaps round the lamp.',
+        text: `In ${percent(reason.openShare)} of the directions it ends close to the lamp, and light gets past it there. One solid shape, without holes or separate parts, works better.`,
+        action: REMOVE_SILHOUETTE,
+      };
     case 'printer-too-low': {
       const lower = Math.floor(reason.maxLampHeightMm);
       return {
@@ -209,6 +232,14 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
               },
             }
           : {}),
+      };
+    case 'too-many-blocks':
+      return {
+        title: 'It would take too many blocks.',
+        text: `On your printer about ${String(reason.blocks)}, and ${String(reason.maxBlocks)} is the most. ${
+          mode === 'mosaic' ? 'So none are made.' : 'So the blocks stand closer to the lamp, or with more room between them.'
+        } A printer that takes blocks ${mm(reason.neededPieceMm)} long needs fewer.`,
+        other: { kind: 'show-printer', label: "Change the printer's size" },
       };
     case 'pieces-broke-rules':
       return {

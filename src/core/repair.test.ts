@@ -52,8 +52,7 @@ describe('repair pass', () => {
 
   it('keeps its incremental shadow equal to a fresh one of the final pieces', () => {
     const shadow = fixed.shadow;
-    expect(shadow).toBeDefined();
-    if (!shadow) return;
+    if (!shadow) throw new Error('no shadow');
     const hf = rasterizeAssembly(scene, profile, fixed.pieces, pitch);
     expect(Array.from(shadow.hf.ids)).toEqual(Array.from(hf.ids));
     const field = renderShadow(scene, hf, hf.grid, { samples });

@@ -126,6 +126,11 @@ export interface SolveReport {
    * share within half a gap of one — B covered except its gaps.
    */
   readonly mosaicCoverage?: { readonly tiled: number; readonly exceptGaps: number };
+  /**
+   * Scatter only: what the repair pass simulated, as a multiple of the whole
+   * board. Bounded, and the same on every machine, unlike seconds.
+   */
+  readonly repairBoards?: number;
   readonly notes: readonly string[];
 }
 
@@ -195,7 +200,9 @@ export type SolveReason =
   | { readonly code: 'picture-too-small'; readonly scaleNeeded: number }
   /**
    * The lamp stands so high that blocks tall enough to reach the outline
-   * would be too slender to stand. The range is where this picture works.
+   * would be too slender to stand or, over a picture long and narrow, that
+   * its shadow spreads past the near edges. The range is where this picture
+   * works.
    */
   | {
       readonly code: 'lamp-too-high';
@@ -203,6 +210,18 @@ export type SolveReason =
       readonly minHeightMm: number;
       readonly maxHeightMm: number;
     }
+  /**
+   * The lamp stands so low that no block under it is tall enough to reach the
+   * outline from a usual cluster; from `minHeightMm` on there is one.
+   */
+  | { readonly code: 'lamp-too-low'; readonly heightMm: number; readonly minHeightMm: number }
+  /**
+   * The picture is a line rather than an area (a ring, a bar): at its widest
+   * `widthMm`, where one reaching as far wants `minWidthMm`.
+   */
+  | { readonly code: 'picture-too-thin'; readonly widthMm: number; readonly minWidthMm: number }
+  /** Light comes through between the blocks: gaps wider than `maxGapMm` show at this size. */
+  | { readonly code: 'gap-too-wide'; readonly gapMm: number; readonly maxGapMm: number }
   /**
    * Blocks tall enough for this lamp do not fit the printer, so the cluster
    * was spread wider than asked for or part of the outline is out of reach.
@@ -230,6 +249,18 @@ export type SolveReason =
   | { readonly code: 'detail-too-fine'; readonly lostShare: number; readonly minWidthMm: number }
   /** Separate parts got no block: the piece budget was spent on larger ones. */
   | { readonly code: 'parts-over-budget'; readonly droppedPieces: number; readonly keptPieces: number }
+  /**
+   * On this printer the design takes about `blocks`, more than the
+   * `maxBlocks` one may have, so it was made more compact or thinned out
+   * (scatter) or not made (mosaic: no pieces). A printer that takes blocks
+   * `neededPieceMm` long and wide needs no more than the most.
+   */
+  | {
+      readonly code: 'too-many-blocks';
+      readonly blocks: number;
+      readonly maxBlocks: number;
+      readonly neededPieceMm: number;
+    }
   /** Pieces that broke a build rule in the final check and were left out. */
   | { readonly code: 'pieces-broke-rules'; readonly pieces: number }
   /**
@@ -244,10 +275,20 @@ export type SolveReason =
     }
   /** Mosaic: share of the silhouette outside the picture (or off the board). */
   | { readonly code: 'silhouette-overhang'; readonly share: number }
+  /**
+   * Mosaic: in this share of the directions the silhouette ends close to the
+   * lamp, and light gets past it there or between its parts (letters, islands, a crescent).
+   */
+  | { readonly code: 'silhouette-open'; readonly openShare: number }
   /** The cluster hides all but `visibleShare` of the picture, so nothing can be scored. */
   | { readonly code: 'cluster-covers-picture'; readonly visibleShare: number }
-  /** Most of the picture stays lit (or most of the shadow misses it). */
-  | { readonly code: 'poor-match'; readonly litShare: number; readonly iou: number };
+  /**
+   * `failed`: most of the picture stays lit (or most of the shadow misses it),
+   * and the status says so too. `weak`: the picture can be made out, but nobody
+   * would call it well drawn; the status is still `ok`. The reasons before it
+   * say why.
+   */
+  | { readonly code: 'poor-match'; readonly severity?: 'weak' | 'failed'; readonly litShare: number; readonly iou: number };
 
 /**
  * The largest block a printer can make, mm: the bed as the caller wants it

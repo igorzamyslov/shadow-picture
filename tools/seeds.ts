@@ -39,7 +39,7 @@ for (const name of names) {
     const ms = performance.now() - t0;
     const broken =
       a.pieces.filter((p) => buildRuleViolations(a.scene, a.profile, p).length > 0).length +
-      gapViolations(a.pieces, base.gapMm).length;
+      gapViolations(a.pieces, base.gapMm ?? 1).length;
     return { m: a.metrics, ms, run2: 100 * (a.metrics.runCoverage[1]?.darkFraction ?? 1), broken };
   });
   const cols = [

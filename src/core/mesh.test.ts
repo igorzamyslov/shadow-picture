@@ -1,6 +1,5 @@
-import { beforeAll, describe, expect, it } from 'vitest';
-import { pieceHeight, pieceMaxHeight, pieceTopHeight } from './cone';
-import { fixtureMask } from './fixtures';
+import { describe, expect, it } from 'vitest';
+import { pieceHeight, pieceTopHeight } from './cone';
 import {
   MeshBuilder,
   PREVIEW_PITCH_MM,
@@ -14,12 +13,10 @@ import {
   translateMesh,
   triangleCount,
 } from './mesh';
+import { checkPieceMesh, loweringAwayFromCliffs } from './mesh.testutil';
 import { area, centroid } from './polygon';
-import { gridAtResolution } from './raster';
-import { defaultScene, glassClearHeight, keepOutRadius } from './scene';
-import { defaultSolveOptions, solve } from './solve';
+import { defaultScene } from './scene';
 import {
-  type Assembly,
   type Piece,
   type PolarProfile,
   type Ring,
@@ -274,70 +271,6 @@ function integratedVolume(piece: Piece, step = 0.1): number {
   return v * step * step;
 }
 
-/** Checks one piece's mesh; returns the summed vertex lowering and the top vertex count. */
-function checkPieceMesh(
-  sc: Scene,
-  pr: PolarProfile,
-  piece: Piece,
-  pitch?: number,
-): { lowered: number; top: number } {
-  const mesh = pieceMesh(sc, pr, piece, pitch === undefined ? {} : { pitchMm: pitch });
-  expect(meshOpenEdges(mesh), `piece ${String(piece.id)}`).toBe(0);
-  expect(meshVolume(mesh)).toBeGreaterThan(0);
-  const b = meshBounds(mesh);
-  expect(b.min.z).toBe(0);
-  // pieceMaxHeight is exact; the slack is the mesher snapping footprint
-  // corners to 2⁻¹⁰ mm, times the top's slope, plus float32 rounding.
-  expect(b.max.z).toBeLessThanOrEqual(pieceMaxHeight(sc, pr, piece) + 2e-3);
-  // Every top vertex is at most the analytic height at its own (x, y). Only
-  // corners beside a step of the cone or under the glass are lowered, so
-  // their facets stay under the true top; on average that costs little.
-  const p = mesh.positions;
-  let top = 0;
-  let lowered = 0;
-  for (let i = 0; i < p.length; i += 3) {
-    const z = p[i + 2] ?? 0;
-    if (z === 0) continue;
-    const h = pieceTopHeight(sc, pr, piece, p[i] ?? 0, p[i + 1] ?? 0);
-    expect(z).toBeLessThanOrEqual(h + 1e-3);
-    top++;
-    lowered += h - z;
-  }
-  return { lowered, top };
-}
-
-/**
- * Worst excess of any top facet's centroid or edge midpoint over the analytic
- * top, and its least clearance from the glass keep-out sphere.
- */
-function facetChecks(sc: Scene, pr: PolarProfile, piece: Piece): { above: number; glass: number } {
-  const p = pieceMesh(sc, pr, piece).positions;
-  const lz = sc.lamp.heightMm;
-  const rg = keepOutRadius(sc);
-  let above = -Infinity;
-  let glass = Infinity;
-  const probes = [
-    [1 / 3, 1 / 3, 1 / 3],
-    [0.5, 0.5, 0],
-    [0, 0.5, 0.5],
-    [0.5, 0, 0.5],
-  ] as const;
-  for (let t = 0; t < p.length; t += 9) {
-    const [ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, cx = 0, cy = 0, cz = 0] = Array.from(
-      p.subarray(t, t + 9),
-    );
-    if (az === 0 || bz === 0 || cz === 0) continue;
-    for (const [wa, wb, wc] of probes) {
-      const x = wa * ax + wb * bx + wc * cx;
-      const y = wa * ay + wb * by + wc * cy;
-      const z = wa * az + wb * bz + wc * cz;
-      above = Math.max(above, z - pieceTopHeight(sc, pr, piece, x, y));
-      glass = Math.min(glass, Math.hypot(Math.hypot(x - sc.lamp.x, y - sc.lamp.y), lz - z) - rg);
-    }
-  }
-  return { above, glass };
-}
-
 describe('pieceMesh', () => {
   it.each(pieces.map((p) => [p.id, p] as const))(
     'piece %i is closed, outward and on the analytic top',
@@ -384,93 +317,6 @@ describe('pieceMesh', () => {
 
 });
 
-describe('pieceMesh on a real solve', () => {
-  let assembly: Assembly;
-  beforeAll(() => {
-    // 250 mm trips the lamp gate for the head; 300 mm is the smallest that solves.
-    const sc = defaultScene(1, 300);
-    const grid = gridAtResolution(sc.board, 1);
-    assembly = solve({
-      ...defaultSolveOptions(sc, fixtureMask('head', grid)),
-      solverMmPerPx: 1,
-      metricsMmPerPx: 2,
-    });
-  }, 60_000);
-
-  it('every piece is closed with positive volume and top on the analytic height', () => {
-    expect(assembly.pieces.length).toBeGreaterThan(5);
-    let lowered = 0;
-    let top = 0;
-    for (const piece of assembly.pieces) {
-      const c = checkPieceMesh(assembly.scene, assembly.profile, piece);
-      lowered += c.lowered;
-      top += c.top;
-    }
-    // The cone's bin steps are walls, not chamfers: the tops stay on the cone.
-    expect(lowered / top).toBeLessThan(0.05);
-  });
-});
-
-describe('pieceMesh facets on real solves', () => {
-  // A nearly horizontal footprint edge once made a single 37 mm chord across
-  // the top; on the bird it rose 5 mm into the glass keep-out.
-  const sc = defaultScene(1, 400);
-  const grid = gridAtResolution(sc.board, 0.5);
-  const cases = (['blob', 'head', 'bird'] as const).flatMap((fx) =>
-    [1, 2].map((seed) => [fx, seed] as const),
-  );
-  it.each(cases)(
-    '%s seed %i: facets stay under the top and clear of the glass',
-    (fx, seed) => {
-      const a = solve({ ...defaultSolveOptions(sc, fixtureMask(fx, grid)), seed });
-      for (const piece of a.pieces) {
-        expect(
-          meshOpenEdges(pieceMesh(a.scene, a.profile, piece)),
-          `piece ${String(piece.id)}`,
-        ).toBe(0);
-        const { above, glass } = facetChecks(a.scene, a.profile, piece);
-        expect(above, `piece ${String(piece.id)} above the top`).toBeLessThanOrEqual(0.15);
-        // Float32 vertices: a micron of slack, far below the 6 mm clearance.
-        expect(glass, `piece ${String(piece.id)} into the keep-out`).toBeGreaterThan(-1e-3);
-      }
-    },
-    30_000,
-  );
-});
-
-/**
- * How far the mesh sits below the analytic top: the largest `top − z` over top
- * vertices. Skipped: those within `skipMm` of arc of a bin-boundary ray (the
- * exact cliff line, where the top is ambiguous) and those under the glass
- * keep-out, where a facet over the convex sphere is lowered whatever the cone
- * does.
- */
-function loweringAwayFromCliffs(
-  sc: Scene,
-  pr: PolarProfile,
-  piece: Piece,
-  skipMm = 0.01,
-): { max: number; triangles: number } {
-  const mesh = pieceMesh(sc, pr, piece);
-  const p = mesh.positions;
-  const binW = (2 * Math.PI) / pr.bins;
-  let max = 0;
-  for (let i = 0; i < p.length; i += 3) {
-    const x = p[i] ?? 0;
-    const y = p[i + 1] ?? 0;
-    const z = p[i + 2] ?? 0;
-    if (z === 0) continue;
-    const dx = x - pr.center.x;
-    const dy = y - pr.center.y;
-    const f = Math.atan2(dy, dx) / binW;
-    if (Math.abs(f - Math.round(f)) * binW * Math.hypot(dx, dy) < skipMm) continue;
-    const top = pieceTopHeight(sc, pr, piece, x, y);
-    if (glassClearHeight(sc, Math.hypot(x - sc.lamp.x, y - sc.lamp.y)) <= top + 1e-6) continue;
-    max = Math.max(max, top - z);
-  }
-  return { max, triangles: triangleCount(mesh) };
-}
-
 describe('pieceMesh cliffs', () => {
   it('turns a step of the top across a bin boundary into a wall', () => {
     const binW = (2 * Math.PI) / 720;
@@ -489,7 +335,7 @@ describe('pieceMesh cliffs', () => {
     expect(meshVolume(mesh)).toBeGreaterThan(0);
     // The ramp is only the width of the flank lines (≲ 0.1 mm), so the volume
     // is that under the step itself; the horizontal slabs would shave ~ a pitch.
-    const ref = heightfieldPrism(ring, h, { pitchMm: 0.05 });
+    const ref = heightfieldPrism(ring, h, { pitchMm: 0.1 });
     expect(Math.abs(meshVolume(mesh) / meshVolume(ref) - 1)).toBeLessThan(0.002);
     // Without rays the same step is a ramp a pitch wide: far fewer triangles
     // but visibly lower on the high side, which is what the rays prevent.
@@ -510,30 +356,6 @@ describe('pieceMesh cliffs', () => {
     expect(r.max).toBeLessThan(0.02);
   });
 
-  // The bird has cliffs of up to ~17 mm at the wing tips: the horizontal slabs
-  // chamfered 15 mm off its tops, the blob 0.6 and the head 1.7.
-  const sc = defaultScene(1, 400);
-  const grid = gridAtResolution(sc.board, 0.5);
-  it.each([['blob'], ['head'], ['bird']] as const)(
-    '%s: the mesh stays on the analytic top',
-    (fx) => {
-      const a = solve({ ...defaultSolveOptions(sc, fixtureMask(fx, grid)), seed: 1 });
-      let worst = 0;
-      let tris = 0;
-      for (const piece of a.pieces) {
-        const r = loweringAwayFromCliffs(a.scene, a.profile, piece);
-        worst = Math.max(worst, r.max);
-        tris += r.triangles;
-      }
-      expect(worst).toBeLessThan(0.15);
-      // The kit exporter meshes every piece: the rays add posts along each
-      // cliff, but must not double the size (the slabs gave 64k on the bird;
-      // the bird's later runs now start where the picture does, a few more
-      // cliffs, and the repair pass adds a few chips: about 112k).
-      expect(tris).toBeLessThan(130_000);
-    },
-    60_000,
-  );
 });
 
 describe('mergeMeshes and translateMesh', () => {

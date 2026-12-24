@@ -2,25 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { fixtureMask, silhouetteMask } from './fixtures';
 import { rasterizeAssembly } from './heightfield';
 import { computeMetrics } from './metrics';
-import { type Mask, createMask, gridAtResolution, rasterizeRing } from './raster';
-import { defaultScene, sceneProblems } from './scene';
+import { type Mask, createMask, rasterizeRing } from './raster';
+import { type JudgeInput, judge } from './reasons';
+import { grid, reason, run, scene, withLamp } from './reasons.testutil';
+import { sceneProblems } from './scene';
 import { renderShadow } from './simulate';
-import { type SolveOptions, defaultSolveOptions, solve } from './solve';
-import { type Assembly, type Scene, type SolveReason } from './types';
-
-const scene = defaultScene(1, 400);
-const grid = gridAtResolution(scene.board, 0.5);
-
-/** A quick solve: the verdicts do not need the fine scoring pitch. */
-function run(target: Mask, over: Partial<SolveOptions> = {}, s: Scene = scene): Assembly {
-  return solve({ ...defaultSolveOptions(s, target), metricsMmPerPx: 2, ...over });
-}
-
-function reason<C extends SolveReason['code']>(a: Assembly, code: C): Extract<SolveReason, { code: C }> {
-  const r = a.reasons.find((x): x is Extract<SolveReason, { code: C }> => x.code === code);
-  if (!r) throw new Error(`no ${code} in ${JSON.stringify(a.reasons)}`);
-  return r;
-}
+import { type Assembly, type SolveReason, type SolveStatus } from './types';
 
 /** Blocks this low must stand right at the outline under a 400 mm lamp. */
 const LOW_PRINTER = { width: 220, depth: 220, height: 60 };
@@ -33,10 +20,6 @@ function disc(radius: number): Mask {
   }));
   rasterizeRing(grid, ring, m);
   return m;
-}
-
-function withLamp(lamp: Partial<Scene['lamp']>): Scene {
-  return { ...scene, lamp: { ...scene.lamp, ...lamp } };
 }
 
 describe('verdicts: a good solve', () => {
@@ -65,7 +48,7 @@ describe('verdicts: a good solve', () => {
       expect(fresh.data.every((v, i) => v === s.field.data[i])).toBe(true);
     }
     const s = scatter.shadow;
-    if (!s) return;
+    if (!s) throw new Error('no shadow');
     const again = computeMetrics({
       scene: scatter.scene,
       profile: scatter.profile,
@@ -85,7 +68,7 @@ describe('verdicts: pictures that cannot work', () => {
   it('6 mm stripes: no spot is wide enough for the lamp', () => {
     const stripes = createMask(grid.width, grid.height);
     for (let y = 0; y < grid.height; y++) {
-      for (let x = 0; x < grid.width; x++) if (Math.floor(x / 12) % 2 === 0) stripes.data[y * grid.width + x] = 1;
+      for (let x = 0; x < grid.width; x++) if (Math.floor(x / 6) % 2 === 0) stripes.data[y * grid.width + x] = 1;
     }
     const a = run(stripes);
     expect(a.status).toBe('unsuitable');
@@ -116,6 +99,27 @@ describe('verdicts: pictures that cannot work', () => {
     expect(bigger.status).toBe('ok');
   });
 
+  it('detail finer than the light can draw: how much is lost, and what width would keep it', () => {
+    // A disc with a fringe of spokes `width` mm wide.
+    const fringed = (width: number): Mask => {
+      const m = disc(70);
+      for (let k = 0; k < 24; k++) {
+        const t = (k * Math.PI) / 12;
+        const [c, s] = [Math.cos(t), Math.sin(t)];
+        const at = (r: number, w: number): { x: number; y: number } => ({ x: r * c - w * s, y: r * s + w * c });
+        rasterizeRing(grid, [at(60, -width / 2), at(150, -width / 2), at(150, width / 2), at(60, width / 2)], m);
+      }
+      return m;
+    };
+    const a = run(fringed(5), { autoLamp: false });
+    const r = reason(a, 'detail-too-fine');
+    expect(r.lostShare).toBeGreaterThan(0.25);
+    expect(r.minWidthMm).toBeGreaterThan(5);
+    expect(r.minWidthMm).toBeLessThan(20);
+    const bolder = run(fringed(r.minWidthMm * 1.2), { autoLamp: false });
+    expect(bolder.reasons.map((x) => x.code)).not.toContain('detail-too-fine');
+  });
+
   it('an all-dark board solves well but is no picture', () => {
     const black = createMask(grid.width, grid.height);
     black.data.fill(1);
@@ -131,20 +135,45 @@ describe('verdicts: pictures that cannot work', () => {
   });
 
   it('every status but ok comes with a reason', () => {
-    const cases: Assembly[] = [
-      run(disc(12.5)),
-      run(disc(30), { autoLamp: false }),
-      run(fixtureMask('head', grid), { maxPieceMm: LOW_PRINTER }, withLamp({ heightMm: 400 })),
-      run(fixtureMask('bird', grid), {}, withLamp({ heightMm: 300 })),
+    const cases: readonly (readonly [Assembly, SolveStatus, SolveReason['code']])[] = [
+      [run(disc(12.5)), 'unsuitable', 'no-lamp-room'],
+      [run(disc(12.5), { autoLamp: false }), 'unsuitable', 'picture-too-small'],
+      [run(fixtureMask('head', grid), { maxPieceMm: LOW_PRINTER }, withLamp({ heightMm: 400 })), 'not-scorable', 'cluster-covers-picture'],
+      [run(fixtureMask('bird', grid), {}, withLamp({ heightMm: 300 })), 'unsuitable', 'lamp-too-high'],
     ];
-    for (const a of cases) if (a.status !== 'ok') expect(a.reasons.length).toBeGreaterThan(0);
-    expect(cases.some((a) => a.status !== 'ok')).toBe(true);
+    for (const [a, status, first] of cases) expect([a.status, a.reasons[0]?.code]).toEqual([status, first]);
+  });
+});
+
+describe('verdicts: blocks left out', () => {
+  it('names the blocks that broke a rule, and stays ok while the picture is good', () => {
+    // The solver keeps the rules as it goes, so there is no picture that
+    // brings this about for sure; the last check on them is tested in
+    // scatter.test.ts, and what is said about it here.
+    const good: JudgeInput = {
+      scene,
+      profile: { bins: 720, center: { x: 0, y: 0 }, runs: Array.from({ length: 720 }, () => [{ a: 0, b: 120 }]) },
+      metrics: { ...run(disc(120), { autoLamp: false }).metrics, visibleShare: 0.6, lostShare: 0, filledShare: 0 },
+      infeasibleBins: 0,
+      clusterSize: 0.55,
+      clusterAsked: 0.55,
+      gapMm: 1,
+      allDark: false,
+      penumbraMm: 5,
+      outlineMm: 120,
+      filterRadiusMm: 1,
+      mergeGapMm: 2,
+      strokeMm: () => ({ widthMm: 240, reachMm: 240 }),
+      ruleDrops: 0,
+    };
+    expect(judge(good)).toEqual({ status: 'ok', reasons: [] });
+    expect(judge({ ...good, ruleDrops: 3 })).toEqual({ status: 'ok', reasons: [{ code: 'pieces-broke-rules', pieces: 3 }] });
   });
 });
 
 describe('verdicts: a result too hidden to score', () => {
   it('a cluster that covers the picture is not 0 % lit, it is not scorable', () => {
-    // The zone left out of the scores is ρ·b₁·1.05: at the largest ρ nothing
+    // The zone left out of the scores is ρ·b₁·1.15: at the largest ρ nothing
     // is left, and "0 % lit, 100 % match" was reported for it. Only a printer
     // far too low for the lamp still drives ρ there.
     const a = run(fixtureMask('head', grid), { maxPieceMm: LOW_PRINTER }, withLamp({ heightMm: 400 }));

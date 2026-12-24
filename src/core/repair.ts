@@ -7,6 +7,7 @@ import { CHIP_MAX_MM, isNearRotationallySymmetric, makeChip } from './chips';
 import { type Candidate, type Cluster, type Placed, type RepairOptions } from './cluster';
 import { type LitRegion, ShadowLedger } from './ledger';
 import {
+  type Bounds,
   bounds,
   boundsOverlap,
   centroid,
@@ -38,7 +39,7 @@ const REPAIR_TRIAL_BUDGET = 60;
  * A usual solve needs under one board; a tall lamp's long shadows or a picture
  * all in pieces make every trial large, and this ends the pass in good time.
  */
-const REPAIR_WORK_BOARDS = 3;
+export const REPAIR_WORK_BOARDS = 3;
 /** Random chips drawn per patch before the best few are simulated. */
 const REPAIR_CHIPS = 24;
 /** A piece this near a patch's rays may be stretched over them. */
@@ -291,15 +292,49 @@ function readPatch(s: Cluster, region: LitRegion, ledger: ShadowLedger): Patch |
   return front.length > 0 ? { run: k, pixels, front, half } : null;
 }
 
-/** Whether `q` is a gap's width clear of every placed piece but `skip`. */
-function clearOfPieces(s: Cluster, q: Vec2, skip: number): boolean {
+/**
+ * Points in order of x, to find those in a box without looking at each: where
+ * most of a ceiling stays lit there are tens of thousands of them for each of
+ * a thousand pieces.
+ */
+class PointsByX {
+  private readonly order: { readonly q: Vec2; readonly i: number }[];
+
+  constructor(points: readonly Vec2[]) {
+    this.order = points.map((q, i) => ({ q, i })).sort((p, q) => p.q.x - q.q.x);
+  }
+
+  /** Whether `f` holds for any point in `box` widened by `pad`; `i` is the point's place in the list given. */
+  someIn(box: Bounds, pad: number, f: (q: Vec2, i: number) => boolean): boolean {
+    let lo = 0;
+    let hi = this.order.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((this.order[mid]?.q.x ?? 0) < box.minX - pad) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let k = lo; k < this.order.length; k++) {
+      const e = this.order[k];
+      if (!e || e.q.x > box.maxX + pad) return false;
+      if (e.q.y >= box.minY - pad && e.q.y <= box.maxY + pad && f(e.q, e.i)) return true;
+    }
+    return false;
+  }
+}
+
+/** Those of `points` a gap's width clear of every placed piece but `skip`. */
+function clearOfPieces(s: Cluster, points: readonly Vec2[], skip: number): Vec2[] {
   const clear = s.gap + 0.15;
-  return s.placed.every((pl, i) => {
-    if (i === skip) return true;
-    const b = pl.box;
-    if (q.x < b.minX - clear || q.x > b.maxX + clear || q.y < b.minY - clear || q.y > b.maxY + clear) return true;
-    return !pointInRing(pl.piece.footprint, q) && ringPointDistance(pl.piece.footprint, q) >= clear;
+  const blocked = new Uint8Array(points.length);
+  const byX = new PointsByX(points);
+  s.placed.forEach((pl, k) => {
+    if (k === skip) return;
+    byX.someIn(pl.box, clear, (q, i) => {
+      if (blocked[i] === 0 && (pointInRing(pl.piece.footprint, q) || ringPointDistance(pl.piece.footprint, q) < clear)) blocked[i] = 1;
+      return false;
+    });
   });
+  return points.filter((_, i) => blocked[i] === 0);
 }
 
 /** Patch pixels a ring stands in front of (or on), so a useless trial can be skipped. */
@@ -377,8 +412,7 @@ function stretchPiece(s: Cluster, patch: Patch, i: number, share: readonly Vec2[
   // Pixel corners still in the run and clear of the other pieces, nearest
   // first, so a prefix is the part of the patch beside the piece.
   const usable = (pts: readonly Vec2[]): Vec2[] =>
-    pts
-      .filter((q) => inRunPixel(s, q, patch.run) && clearOfPieces(s, q, i))
+    clearOfPieces(s, pts.filter((q) => inRunPixel(s, q, patch.run)), i)
       .map((q) => ({ q, d: ringPointDistance(ring, q) }))
       .sort((p, q) => p.d - q.d)
       .map((e) => e.q);
@@ -414,10 +448,13 @@ function pulledBack(s: Cluster, patch: Patch, ring: Ring): Vec2[] {
 
 /** A cone top on a low piece standing on the patch's rays. */
 function* coneTops(s: Cluster, patch: Patch, minServed: number): Generator<RepairEdit[]> {
+  const front = new PointsByX(patch.front);
   for (let i = 0; i < s.placed.length; i++) {
-    const piece = s.placed[i]?.piece;
+    const pl = s.placed[i];
     // Cone-topped already, unless it has a plane.
-    if (!piece?.plane || !patch.front.some((q) => pointInRing(piece.footprint, q))) continue;
+    if (!pl?.piece.plane) continue;
+    const { piece } = pl;
+    if (!front.someIn(pl.box, 0, (q) => pointInRing(piece.footprint, q))) continue;
     const c = s.evaluate(piece.footprint, piece.role, null, 0, s.gap, i);
     if (c && served(s, patch, c.ring) >= minServed) yield [{ index: i, cand: c }];
   }
@@ -447,7 +484,7 @@ function patchSpan(pixels: readonly LitPixel[]): number {
 function* newChips(s: Cluster, patch: Patch): Generator<RepairEdit[]> {
   const role: PieceRole = patch.run === 0 ? 'rim' : 'stray';
   const cut = patch.run === 0 ? s.chip : s.strayChip;
-  const free = patch.front.filter((q) => clearOfPieces(s, q, -1));
+  const free = clearOfPieces(s, patch.front, -1);
   if (free.length === 0) return;
   const cands: { c: Candidate; n: number }[] = [];
   const hull = fitHull(s, [], free, role, null, patch.run, -1);

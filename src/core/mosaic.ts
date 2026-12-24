@@ -40,7 +40,7 @@ import { analyticPointShadow } from './simulate';
 import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, footprintWidth } from './rules';
 import { REFERENCE_BOARD_MM, coarseScale, lampPitchFor } from './scale';
 import { DEFAULT_LAMP_HEIGHT_MM, MIN_PIECE_HEIGHT_MM, keepOutRadius, socketRadius } from './scene';
-import { maxPieceHeight } from './sizes';
+import { DEFAULT_MOSAIC_CLUSTER_SIZE, maxPieceHeight } from './sizes';
 import { type TileStyle, tileSilhouette } from './tiling';
 import {
   type DroppedFeature,
@@ -58,11 +58,6 @@ import {
 export type { TileStyle } from './tiling';
 export type { SilhouettePlacement } from './types';
 
-/**
- * Photos 3–6 sit at ρ ≈ 0.6–0.75: B large in the picture, so its rim tiles
- * are low (cone height Lz·(1 − ρ) ≈ 14 mm) and an Lz error moves little.
- */
-export const DEFAULT_MOSAIC_CLUSTER_SIZE = 0.65;
 /** Photo 3's hairline cracks; the build rules' 1 mm minimum plus a little for print tolerance. */
 export const DEFAULT_MOSAIC_GAP_MM = 1.1;
 /** Spec §6.1: B stays this far inside the picture's outline. */
@@ -134,6 +129,8 @@ export interface MosaicResult {
   readonly binCoverage: { readonly runStride: number; readonly counts: Int32Array };
   /** Tiles the final rule check left out. */
   readonly ruleDrops: number;
+  /** Share of the directions in which B ends so near the lamp that light gets past it. */
+  readonly openShare: number;
 }
 
 export type MosaicSolver = (
@@ -412,7 +409,11 @@ export function fitSilhouette(
   const cmask = resampleMask(target, coarse.width, coarse.height);
   const clear = colourDistance(cmask);
   const lamps: LampCandidate[] = [];
-  const given = lampCandidate(coarse, cmask, clear, scene.lamp.x, scene.lamp.y);
+  // A band the lamp just fits in can vanish on the coarse copy; the solver's
+  // own raster still has it.
+  const given =
+    lampCandidate(coarse, cmask, clear, scene.lamp.x, scene.lamp.y) ??
+    lampCandidate(grid, target, colourDistance(target), scene.lamp.x, scene.lamp.y);
   if (given) lamps.push(given);
   if (options.moveLamp) {
     const cdt = distanceTransform(cmask);
@@ -654,6 +655,20 @@ function tilted(c: Vec2, h: number, tiltDeg: number, dir: number, ease: number):
 // Solve
 // ---------------------------------------------------------------------------
 
+/** How many tiles this silhouette, placed so, takes on this printer. */
+export function tilesNeeded(
+  scene: Scene,
+  grid: GridSpec,
+  silhouette: Mask,
+  placement: SilhouettePlacement,
+  options: { readonly pieces: number; readonly maxPieceMm?: PieceLimit },
+): number {
+  const scale = Math.max(grid.board.width, grid.board.height) / REFERENCE_BOARD_MM;
+  const cut = tileScale(scale, options.maxPieceMm, options.pieces);
+  const area = areaToTile(grid, placeSilhouette(grid, silhouette, placement), placement.lamp, socketRadius(scene));
+  return tileCountFor(area, options.pieces, cut, (scale / cut) ** 2);
+}
+
 /**
  * Solve mosaic mode. `target`/`grid` are the filtered picture and solver
  * raster the profile was built from; `silhouette` is B in its own image
@@ -712,6 +727,7 @@ export function solveMosaic(
   notes.push(
     `${String(kept.length)} tiles (${options.tileStyle}), B covered ${(100 * cov.tiled).toFixed(0)} % (${(100 * cov.exceptGaps).toFixed(1)} % except gaps)`,
   );
+  const achieved = achievedCluster(profile, grid, placed);
   const drawn = outlineDrawn(scene, profile, kept, scan);
   if (drawn.bare > 0) notes.push(`${String(drawn.bare)} outline bins have no tile on their ray`);
   if (drawn.short > 0) notes.push(`${String(drawn.short)} outline bins fall short: their rim tile could not stand to the cone`);
@@ -724,11 +740,12 @@ export function solveMosaic(
       silhouetteOverhang: overhang,
       notes,
     },
-    clusterSize: achievedCluster(profile, grid, placed) ?? options.clusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE,
+    clusterSize: achieved.rho ?? options.clusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE,
     silhouette: placed,
     coverage: cov,
     binCoverage: { runStride: drawn.runStride, counts: drawn.counts },
     ruleDrops,
+    openShare: achieved.openShare,
   };
 }
 
@@ -748,14 +765,22 @@ function overhangShare(grid: GridSpec, target: Mask, placed: Mask, offBoardMm2: 
   return all + cropped > 0 ? (out + cropped) / (all + cropped) : 0;
 }
 
-/** Achieved ρ: the silhouette's outer radius over the outline's, median over the bins; null where they never meet. */
-function achievedCluster(profile: PolarProfile, grid: GridSpec, placed: Mask): number | null {
+/** Where B ends nearer the lamp than this share of its usual reach, light gets past it: no tile that near can stand tall enough. */
+const OPEN_UNDER = 0.4;
+
+/**
+ * Achieved ρ: the silhouette's outer radius over the outline's, median over
+ * the bins, null where they never meet; and the share of bins B leaves open.
+ */
+function achievedCluster(profile: PolarProfile, grid: GridSpec, placed: Mask): { rho: number | null; openShare: number } {
   const mm = mmPerPixel(grid);
   const lamp = profile.center;
   const ratios: number[] = [];
+  let bins = 0;
   for (let k = 0; k < profile.bins; k++) {
     const b = profile.runs[k]?.[0]?.b;
     if (b === undefined) continue;
+    bins++;
     const th = binAngle(profile.bins, k);
     let last = 0;
     for (let r = 0; r < b + 20 * coarseScale(grid.board); r += mm / 2) {
@@ -766,7 +791,10 @@ function achievedCluster(profile: PolarProfile, grid: GridSpec, placed: Mask): n
     }
     if (last > 0) ratios.push(last / b);
   }
-  return ratios.length > 0 ? percentile(ratios, 50) : null;
+  if (ratios.length === 0) return { rho: null, openShare: 1 };
+  const rho = percentile(ratios, 50);
+  const closed = ratios.filter((q) => q >= OPEN_UNDER * rho).length;
+  return { rho, openShare: 1 - closed / bins };
 }
 
 /** The silhouette's area outside the socket disc, mm²: what the tiles share. */

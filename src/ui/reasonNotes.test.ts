@@ -9,6 +9,10 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
   'lamp-off-picture': { code: 'lamp-off-picture' },
   'picture-too-small': { code: 'picture-too-small', scaleNeeded: 1.5 },
   'lamp-too-high': { code: 'lamp-too-high', heightMm: 200, minHeightMm: 25, maxHeightMm: 90 },
+  'lamp-too-low': { code: 'lamp-too-low', heightMm: 12, minHeightMm: 17 },
+  'picture-too-thin': { code: 'picture-too-thin', widthMm: 10, minWidthMm: 30 },
+  'gap-too-wide': { code: 'gap-too-wide', gapMm: 20, maxGapMm: 5 },
+  'silhouette-open': { code: 'silhouette-open', openShare: 0.3 },
   'printer-too-low': {
     code: 'printer-too-low',
     bedHeightMm: 120,
@@ -18,6 +22,7 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
   'glow-too-large': { code: 'glow-too-large', penumbraMm: 12, minLampHeightMm: 60 },
   'detail-too-fine': { code: 'detail-too-fine', lostShare: 0.2, minWidthMm: 4 },
   'parts-over-budget': { code: 'parts-over-budget', droppedPieces: 4, keptPieces: 40 },
+  'too-many-blocks': { code: 'too-many-blocks', blocks: 5100, maxBlocks: 1500, neededPieceMm: 166 },
   'pieces-broke-rules': { code: 'pieces-broke-rules', pieces: 1 },
   'silhouette-too-thin': {
     code: 'silhouette-too-thin',

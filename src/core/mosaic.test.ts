@@ -187,10 +187,10 @@ describe('mosaic: heart casting a head (photos 3–4)', () => {
     expect(rim.length).toBeLessThan(a.pieces.length);
   });
 
-  it('quality: IoU beyond the cluster ≥ 0.9 with the default emitter', () => {
+  it('quality: IoU beyond the cluster ≥ 0.97 with the default emitter', () => {
     const m = a?.metrics;
     if (!m) throw new Error('not solved');
-    expect(m.iouBeyondCluster).toBeGreaterThanOrEqual(0.9);
+    expect(m.iouBeyondCluster).toBeGreaterThanOrEqual(0.97);
     expect(m.tallestMm).toBeLessThanOrEqual(32 + 0.05);
   });
 });
@@ -200,7 +200,7 @@ describe('mosaic: masonry disc with a trench (photos 5–6)', () => {
   it('masonry: every §6 promise holds, B in two pieces', () => {
     const a = solveB(disc, 'masonry');
     checkMosaic(a, disc, 13);
-    expect(a.metrics.iouBeyondCluster).toBeGreaterThanOrEqual(0.9);
+    expect(a.metrics.iouBeyondCluster).toBeGreaterThanOrEqual(0.97);
     // Coursed bricks run out to the edge and are cut by it (photo 5), not a
     // ring of radial wedges: most of the cut length lies along the courses
     // or across them.
