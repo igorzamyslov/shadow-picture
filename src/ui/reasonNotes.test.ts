@@ -9,6 +9,10 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
   'lamp-off-picture': { code: 'lamp-off-picture' },
   'picture-too-small': { code: 'picture-too-small', scaleNeeded: 1.5 },
   'lamp-too-high': { code: 'lamp-too-high', heightMm: 200, minHeightMm: 25, maxHeightMm: 90 },
+  'lamp-too-low': { code: 'lamp-too-low', heightMm: 12, minHeightMm: 17 },
+  'picture-too-thin': { code: 'picture-too-thin', widthMm: 10, minWidthMm: 30 },
+  'gap-too-wide': { code: 'gap-too-wide', gapMm: 20, maxGapMm: 5 },
+  'silhouette-open': { code: 'silhouette-open', openShare: 0.3 },
   'printer-too-low': {
     code: 'printer-too-low',
     bedHeightMm: 120,

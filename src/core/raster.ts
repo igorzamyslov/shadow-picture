@@ -383,6 +383,16 @@ export function distanceTransform(mask: Mask): Field {
   return out;
 }
 
+/** How wide the inside is at its widest, and how far it reaches along its longer axis, pixels; zeros when it is empty. */
+export function strokeAndReach(mask: Mask): { widthPx: number; reachPx: number } {
+  const box = valueBox(mask, 1, 0);
+  if (!box) return { widthPx: 0, reachPx: 0 };
+  let deepest = 0;
+  for (const d of distanceTransform(mask).data) if (d > deepest) deepest = d;
+  // The nearest light pixel's centre is half a pixel beyond the edge.
+  return { widthPx: 2 * deepest - 1, reachPx: Math.max(box.x1 - box.x0, box.y1 - box.y0) + 1 };
+}
+
 /** Inclusive pixel bounds. */
 export interface PixelBox {
   readonly x0: number;

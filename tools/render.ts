@@ -11,7 +11,7 @@ import { mkdirSync } from 'node:fs';
 import { PanelStrip } from './png';
 import { type FixtureName, type SilhouetteName, fixtureMask, silhouetteMask } from '../src/core/fixtures';
 import { rasterizeAssembly } from '../src/core/heightfield';
-import { DEFAULT_MOSAIC_GAP_MM, type TileStyle } from '../src/core/mosaic';
+import { type TileStyle } from '../src/core/mosaic';
 import { type RasterImage, gridAtResolution } from '../src/core/raster';
 import { defaultScene } from '../src/core/scene';
 import { renderHeightMap, renderLitBoard, renderShadow } from '../src/core/simulate';
@@ -19,7 +19,7 @@ import { CLUSTER_ZONE_FACTOR } from '../src/core/metrics';
 import { bounds } from '../src/core/polygon';
 import { binOfDirection } from '../src/core/profile';
 import { coarseScale, solverPitchFor } from '../src/core/scale';
-import { suggestLampHeight } from '../src/core/sizes';
+import { USUAL_CLUSTER_POSITION, clusterRange, mosaicClusterFor, suggestLampHeight } from '../src/core/sizes';
 import { defaultSolveOptions, solve } from '../src/core/solve';
 import { type PieceLimit, type Scene } from '../src/core/types';
 
@@ -57,30 +57,34 @@ interface Case {
   readonly style?: TileStyle;
   /** Board side, mm; 400 when absent. The lamp hangs at the height suggested for it. */
   readonly longMm?: number;
-  /** Keep every piece within a common printer's bed. */
-  readonly bed?: boolean;
-  /** ρ, when not the default. */
-  readonly clusterSize?: number;
+  /** The printer; {@link BED} when absent. */
+  readonly bed?: PieceLimit;
+  /** Place on the compact–spread dial, when not the usual one. */
+  readonly clusterPosition?: number;
 }
 
-/** The usable part of a 256 mm printer, less its margins. */
-const BED: PieceLimit = { width: 220, depth: 220, height: 250 };
+/** What the app takes as the usable part of its default printer, 220 × 220 × 250 mm. */
+const BED: PieceLimit = { width: 210, depth: 210, height: 250 };
+/** And of a very small one. */
+const SMALL_BED: PieceLimit = { width: 90, depth: 90, height: 100 };
 
 function run(c: Case): void {
   const long = c.longMm ?? 400;
+  const bed = c.bed ?? BED;
   const plain = defaultScene(1, long);
-  const heightMm = suggestLampHeight(long, c.bed ? BED.height : undefined);
+  const heightMm = suggestLampHeight(long, bed.height);
   const scene: Scene = { ...plain, lamp: { ...plain.lamp, heightMm } };
   /** Everything drawn on the board is drawn this many times larger than at 400 mm. */
   const unit = coarseScale(scene.board);
   const grid = gridAtResolution(scene.board, solverPitchFor(scene.board));
   const target = fixtureMask(c.target, grid);
   const t0 = performance.now();
+  // As the app asks for it: a place on the dial, not a cluster size.
   const base = {
     ...defaultSolveOptions(scene, target),
     seed: 1,
-    ...(c.bed ? { maxPieceMm: BED } : {}),
-    ...(c.clusterSize === undefined ? {} : { clusterSize: c.clusterSize }),
+    maxPieceMm: bed,
+    clusterPosition: c.clusterPosition ?? USUAL_CLUSTER_POSITION,
   };
   const assembly = solve(
     c.silhouette
@@ -88,7 +92,7 @@ function run(c: Case): void {
           ...base,
           silhouette: silhouetteMask(c.silhouette, 360, 330),
           tileStyle: c.style ?? 'shards',
-          gapMm: DEFAULT_MOSAIC_GAP_MM,
+          mosaicClusterSize: mosaicClusterFor(clusterRange(scene, 0.3 * long, bed).min),
         }
       : base,
   );
@@ -213,17 +217,13 @@ const cases: Case[] = [
   { file: 'bird-thin', target: 'bird-thin' },
   { file: 'heart-face', target: 'head', silhouette: 'heart', style: 'shards' },
   { file: 'disc-face-masonry', target: 'head', silhouette: 'trench-disc', style: 'masonry' },
-  // Wall and ceiling sizes, as large as the blocks like and within a printer's bed.
-  ...[1200, 3000].flatMap((longMm): Case[] =>
-    [false, true].flatMap((bed): Case[] => {
-      const size = `${String(longMm)}${bed ? '-bed' : ''}`;
-      return [
-        { file: `bird-${size}`, target: 'bird', longMm, bed },
-        { file: `bird-compact-${size}`, target: 'bird', longMm, bed, clusterSize: 0.32 },
-        { file: `heart-face-${size}`, target: 'head', silhouette: 'heart', style: 'shards', longMm, bed },
-        { file: `disc-face-masonry-${size}`, target: 'head', silhouette: 'trench-disc', style: 'masonry', longMm, bed },
-      ];
-    }),
-  ),
+  // Wall and ceiling sizes, the blocks within a printer's bed.
+  ...[1200, 3000, 10_000].flatMap((longMm): Case[] => [
+    { file: `bird-${String(longMm)}`, target: 'bird', longMm },
+    { file: `bird-spread-${String(longMm)}`, target: 'bird', longMm, clusterPosition: 1 },
+    { file: `heart-face-${String(longMm)}`, target: 'head', silhouette: 'heart', style: 'shards', longMm },
+    { file: `disc-face-masonry-${String(longMm)}`, target: 'head', silhouette: 'trench-disc', style: 'masonry', longMm },
+  ]),
+  { file: 'bird-3000-small-bed', target: 'bird', longMm: 3000, bed: SMALL_BED },
 ];
 for (const c of cases) if (only.length === 0 || only.includes(c.file)) run(c);

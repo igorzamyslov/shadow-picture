@@ -308,7 +308,7 @@ function isCore(s: Cluster, ring: Ring): boolean {
   return Math.hypot(x - s.cx, y - s.cy) < 0.5 * s.rho * hit.b;
 }
 
-/** Slide a chip towards its nearest placed neighbour until 1–3 mm apart. */
+/** Slide a chip towards its nearest placed neighbour until one to three gaps (of 1 mm at least) apart. */
 function nestle(s: Cluster, ring: Ring): Ring {
   let nearest: { d: number; from: Vec2; to: Vec2 } | null = null;
   const box = bounds(ring);
@@ -317,8 +317,8 @@ function nestle(s: Cluster, ring: Ring): Ring {
     const c = closestPair(ring, p.piece.footprint);
     if (!nearest || c.d < nearest.d) nearest = c;
   }
-  if (!nearest || nearest.d <= 3 || nearest.d > 60 * s.unit(s.chip)) return ring;
-  const want = uniform(s.rng, Math.max(s.gap, 1), 3);
+  if (!nearest || nearest.d <= 3 * s.wide || nearest.d > 60 * s.unit(s.chip)) return ring;
+  const want = uniform(s.rng, s.wide, 3 * s.wide);
   const move = nearest.d - want;
   const ux = (nearest.to.x - nearest.from.x) / nearest.d;
   const uy = (nearest.to.y - nearest.from.y) / nearest.d;

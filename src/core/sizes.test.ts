@@ -7,7 +7,17 @@ import { createMask, gridAtResolution } from './raster';
 import { buildRuleViolations, gapViolations } from './rules';
 import { lampPitchFor, meshPitchFor, metricsPitchFor, solverPitchFor } from './scale';
 import { defaultScene, sceneProblems } from './scene';
-import { USUAL_CLUSTER_POSITION, clusterAt, clusterRange, pictureRadius, suggestLampHeight } from './sizes';
+import {
+  DEFAULT_MOSAIC_CLUSTER_SIZE,
+  USUAL_CLUSTER_POSITION,
+  clusterAt,
+  clusterRange,
+  defaultGapFor,
+  gapRange,
+  mosaicClusterFor,
+  pictureRadius,
+  suggestLampHeight,
+} from './sizes';
 import { type SolveOptions, defaultSolveOptions, solve } from './solve';
 import { type TileStyle } from './tiling';
 import { type Assembly, type PieceLimit, type Scene } from './types';
@@ -60,21 +70,69 @@ describe('pitches follow the board', () => {
   });
 });
 
+/** Every size the interface offers, in steps of 1 %. */
+const SIZES = Array.from({ length: 424 }, (_, i) => Math.min(10_000, 150 * 1.01 ** i));
+
+/** The sizes at which `f` falls below its value one step earlier. */
+function drops(f: (long: number) => number): number[] {
+  return SIZES.filter((long, i) => i > 0 && f(long) < f(SIZES[i - 1] ?? long));
+}
+
 describe('suggestLampHeight', () => {
-  it('gives a valid scene at any size, higher for larger boards and never past the printer', () => {
-    let last = 0;
-    for (const long of [100, 150, 400, 1200, 3000, 6000, 10_000]) {
-      const h = suggestLampHeight(long);
-      expect(h).toBeGreaterThanOrEqual(last);
-      expect(sceneProblems(sceneOf(long, h))).toEqual([]);
-      last = h;
+  it('gives a valid scene at every size, never lower for a larger board nor past the printer', () => {
+    expect(SIZES.at(-1)).toBe(10_000);
+    for (const bed of [Number.POSITIVE_INFINITY, 250, 100, 50]) {
+      const lamp = (long: number): number => suggestLampHeight(long, bed);
+      expect(drops(lamp)).toEqual([]);
+      expect(SIZES.filter((long) => sceneProblems(sceneOf(long, lamp(long))).length > 0)).toEqual([]);
     }
     expect(suggestLampHeight(400)).toBe(40);
     expect(suggestLampHeight(10_000, 120)).toBeLessThan(suggestLampHeight(10_000));
   });
 });
 
+describe('defaultGapFor', () => {
+  it('is 1 mm up to 400 mm and grows to a few millimetres at 10 m', () => {
+    expect([150, 400, 1200, 3000, 6000, 10_000].map(defaultGapFor)).toEqual([1, 1, 1.6, 2.2, 3, 3.6]);
+    expect(drops(defaultGapFor)).toEqual([]);
+  });
+
+  it('stays inside a range that widens with the picture', () => {
+    expect(gapRange(400)).toEqual({ min: 0.6, max: 5 });
+    expect(gapRange(10_000)).toEqual({ min: 0.6, max: 9 });
+    expect(drops((long) => gapRange(long).max)).toEqual([]);
+    expect(SIZES.filter((long) => defaultGapFor(long) < gapRange(long).min || defaultGapFor(long) > gapRange(long).max)).toEqual([]);
+  });
+
+  it('is what a solve uses when no gap is given', () => {
+    const s = sceneOf(3000);
+    const { gapMm, ...rest } = defaultSolveOptions(s, fixtureMask('head', gridAtResolution(s.board, 7.5)));
+    expect(gapMm).toBe(defaultGapFor(3000));
+    const quick = { ...rest, solverMmPerPx: 7.5, metricsMmPerPx: 15, metricsSamples: 8 };
+    expect(solve(quick).pieces).toEqual(solve({ ...quick, gapMm: defaultGapFor(3000) }).pieces);
+  });
+});
+
+describe('mosaicClusterFor', () => {
+  it('fits a silhouette at 0.65 on a small picture, less on a large one, never under 0.35', () => {
+    const at = (long: number): number => mosaicClusterFor(clusterRange(sceneOf(long), 0.3 * long, BED).min);
+    expect([at(150), at(400)]).toEqual([DEFAULT_MOSAIC_CLUSTER_SIZE, DEFAULT_MOSAIC_CLUSTER_SIZE]);
+    expect(at(1200)).toBeLessThan(0.5);
+    expect(at(10_000)).toBe(0.35);
+    expect(drops((long) => -at(long))).toEqual([]);
+    // A printer that keeps the blocks out at the rim does not make it larger than usual.
+    expect(mosaicClusterFor(0.9)).toBe(DEFAULT_MOSAIC_CLUSTER_SIZE);
+  });
+});
+
 describe('clusterRange', () => {
+  it('never asks for a wider cluster on a larger picture', () => {
+    const range = (long: number): { min: number; max: number } => clusterRange(sceneOf(long), 0.3 * long);
+    expect(drops((long) => -range(long).min)).toEqual([]);
+    expect(drops((long) => -range(long).max)).toEqual([]);
+    expect(SIZES.filter((long) => range(long).min > range(long).max)).toEqual([]);
+  });
+
   it('lets the blocks of a larger picture stand closer round the lamp', () => {
     const range = (long: number): { min: number; max: number } => clusterRange(sceneOf(long), 0.29 * long);
     expect(range(400)).toEqual({ min: 0.45, max: 0.7 });

@@ -26,6 +26,33 @@ export function maxPieceHeight(scene: Scene, limit?: PieceLimit): number {
   return Math.min(scene.lamp.heightMm - LAMP_HEADROOM_MM, (limit?.height ?? Number.POSITIVE_INFINITY) - 0.05);
 }
 
+/** Narrowest gap the solver will cut: below this, neighbours fuse when printed and placed. */
+export const MIN_SOLVE_GAP_MM = 0.6;
+/** The gap between blocks at 400 mm. */
+export const DEFAULT_GAP_MM = 1;
+/** The widest gap at 400 mm: from there on a mosaic's cracks begin to show in the shadow. */
+const WIDEST_GAP_MM = 5;
+
+/**
+ * A good gap between neighbouring blocks, and a mosaic's crack, for a board
+ * this long, mm to a tenth: 1 up to 400 mm, 2.2 at 3 m, 3.6 at 10 m.
+ *
+ * The match does not ask for it (over all sizes it is the same within a few
+ * thousandths from 1 mm to 5), hands and the eye do: a millimetre between
+ * blocks 20 cm long reads as none, and a hundred blocks set by hand on a
+ * ceiling need some play. It grows more slowly than the picture because the
+ * blocks do too, once the printer's bed is what limits them.
+ */
+export function defaultGapFor(boardLongMm: number): number {
+  const over = Math.max(1, boardLongMm / REFERENCE_BOARD_MM);
+  return Math.round(10 * DEFAULT_GAP_MM * over ** 0.4) / 10;
+}
+
+/** The gaps that work on a board this long, mm: what can be printed apart, to where the picture starts to suffer. */
+export function gapRange(boardLongMm: number): { min: number; max: number } {
+  return { min: MIN_SOLVE_GAP_MM, max: Math.round(WIDEST_GAP_MM * Math.sqrt(defaultGapFor(boardLongMm) / DEFAULT_GAP_MM)) };
+}
+
 /**
  * The most blocks one design may have. On a small printer they cannot grow
  * with the picture, so their number goes with its area: a 10 m ceiling from a
@@ -37,6 +64,8 @@ export const MAX_BLOCKS = 1500;
 /** The cluster sizes that work on a 400 mm picture with the standard bulb. */
 const REFERENCE_CLUSTER_MIN = 0.45;
 const REFERENCE_CLUSTER_MAX = 0.7;
+/** The one that is used there. */
+export const USUAL_CLUSTER = 0.55;
 /** A cluster larger than this hides the picture it casts. */
 const CLUSTER_CEILING = 0.95;
 /**
@@ -97,7 +126,7 @@ export function clusterRange(scene: Scene, pictureRadiusMm: number, maxPieceMm?:
 /** Where on the compact–spread dial the usual cluster sits. */
 export const USUAL_CLUSTER_POSITION = 0.4;
 /** The usual cluster over the least one, as at 400 mm: 0.55 against 0.45. */
-const USUAL_OVER_LEAST = 0.55 / REFERENCE_CLUSTER_MIN;
+const USUAL_OVER_LEAST = USUAL_CLUSTER / REFERENCE_CLUSTER_MIN;
 
 /**
  * The cluster size at a place on the dial, 0 the most compact and 1 the most
@@ -121,7 +150,12 @@ export function clusterAt(
   return min + (max - min) * p ** bend;
 }
 
-const USUAL_MOSAIC = 0.65;
+/**
+ * How large a mosaic is fitted in a 400 mm picture. Photos 3–6 sit at
+ * ρ ≈ 0.6–0.75: B large in the picture, so its rim tiles are low (cone height
+ * Lz·(1 − ρ) ≈ 14 mm) and an error in the lamp's height moves little.
+ */
+export const DEFAULT_MOSAIC_CLUSTER_SIZE = 0.65;
 /** Under this a silhouette is so small in its picture that its few blocks leave light through the outline. */
 const LEAST_MOSAIC = 0.35;
 
@@ -131,9 +165,25 @@ const LEAST_MOSAIC = 0.35;
  * {@link clusterRange}).
  */
 export function mosaicClusterFor(leastCluster: number): number {
-  const size = USUAL_MOSAIC * (leastCluster / REFERENCE_CLUSTER_MIN);
+  const size = DEFAULT_MOSAIC_CLUSTER_SIZE * (leastCluster / REFERENCE_CLUSTER_MIN);
   // To three places: the range is worked out, and 0.65 must not become 0.64999.
-  return Math.min(USUAL_MOSAIC, Math.max(LEAST_MOSAIC, Math.round(size * 1000) / 1000));
+  return Math.min(DEFAULT_MOSAIC_CLUSTER_SIZE, Math.max(LEAST_MOSAIC, Math.round(size * 1000) / 1000));
+}
+
+/**
+ * How high over blocks this wide, as a multiple of the bed's shorter side, a
+ * lamp may hang. Rim blocks rise to Lz·(1 − ρ) and may stand 3 × as tall as
+ * they are wide. Measured on the head at 1.2–10 m with 90 and 210 mm beds:
+ * the match holds until that height is 1.8 × the bed for chips, whose longest
+ * side may be nearly the bed's, and 0.75 × for a mosaic's smaller tiles; with
+ * the blocks as compact as they get, that is a lamp this high.
+ */
+const LAMP_PER_BED = 2;
+const LAMP_PER_BED_MOSAIC = 1.15;
+
+/** The highest lamp under which blocks from this printer still stand, mm. */
+export function maxLampForBed(limit: PieceLimit, mosaic: boolean): number {
+  return (mosaic ? LAMP_PER_BED_MOSAIC : LAMP_PER_BED) * Math.min(limit.width, limit.depth);
 }
 
 /** Lamp height of the reference 400 mm board, mm. */
@@ -158,4 +208,12 @@ export function suggestLampHeight(boardLongMm: number, bedHeightMm = Number.POSI
   const lowest = Math.ceil(minLampHeight(DEFAULT_GLASS_DIAMETER_MM, DEFAULT_EMITTER_AXIAL_MM));
   const best = REFERENCE_LAMP_MM * Math.sqrt(Math.max(0, boardLongMm) / REFERENCE_BOARD_MM);
   return Math.max(lowest, Math.floor(Math.min(Math.round(best), bedHeightMm / TALLEST_SHARE)));
+}
+
+/** Outline's distance from the lamp on the reference board, mm (see {@link clusterRange}). */
+const REFERENCE_OUTLINE_MM = 120;
+
+/** The same for a picture whose outline is this far from the lamp, whatever the board: a long, narrow one is small for its board. */
+export function bestLampForOutline(outlineMm: number): number {
+  return REFERENCE_LAMP_MM * Math.sqrt(outlineMm / REFERENCE_OUTLINE_MM);
 }

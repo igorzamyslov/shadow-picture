@@ -7,7 +7,6 @@
  */
 
 import {
-  DEFAULT_MOSAIC_CLUSTER_SIZE,
   type SilhouetteFit,
   type TileStyle,
   fitSilhouette,
@@ -22,13 +21,13 @@ import {
   lampGate,
   prefilterTarget,
 } from './profile';
-import { type GridSpec, type Mask, distanceTransform, gridAtResolution, mmPerPixel, resampleMask } from './raster';
+import { type GridSpec, type Mask, distanceTransform, gridAtResolution, mmPerPixel, resampleMask, strokeAndReach } from './raster';
 import { type JudgeInput, judge } from './reasons';
 import { mulberry32 } from './random';
 import { type ScatterResult, blocksToFill, solveScatter } from './scatter';
-import { coarseScale, metricsPitchFor, solverPitchFor } from './scale';
+import { coarseScale, longSide, metricsPitchFor, solverPitchFor } from './scale';
 import { MIN_PIECE_HEIGHT_MM, keepOutRadius, penumbraMm, validateScene } from './scene';
-import { MAX_BLOCKS, clusterAt, clusterForHeight, clusterRange, compactness, maxPieceHeight, pictureRadius } from './sizes';
+import { DEFAULT_GAP_MM, DEFAULT_MOSAIC_CLUSTER_SIZE, MAX_BLOCKS, MIN_SOLVE_GAP_MM, USUAL_CLUSTER, clusterAt, clusterForHeight, clusterRange, compactness, defaultGapFor, maxPieceHeight, pictureRadius } from './sizes';
 import { DEFAULT_SHADOW_SAMPLES, renderShadow } from './simulate';
 import {
   type Assembly,
@@ -63,7 +62,8 @@ export interface SolveOptions {
    * is known only once the lamp has its place, so the caller cannot do this sum.
    */
   readonly clusterPosition?: number;
-  readonly gapMm: number;
+  /** Least distance between blocks, and a mosaic's crack, mm; from the board's size when absent (`defaultGapFor`). */
+  readonly gapMm?: number;
   readonly seed: number;
   /** Choose the lamp position from the picture (spec §4) instead of `scene.lamp`. */
   readonly autoLamp: boolean;
@@ -88,11 +88,9 @@ export interface SolveOptions {
   readonly metricsSamples?: number;
 }
 
-export const DEFAULT_CLUSTER_SIZE = 0.55;
+export const DEFAULT_CLUSTER_SIZE = USUAL_CLUSTER;
 export const DEFAULT_PIECES = 0.5;
-export const DEFAULT_GAP_MM = 1;
-/** Narrowest gap the solver will cut: below this, neighbours fuse when printed and placed. */
-export const MIN_SOLVE_GAP_MM = 0.6;
+export { DEFAULT_GAP_MM, MIN_SOLVE_GAP_MM };
 
 /** Sensible options for a target on a scene; spread and override as needed. */
 export function defaultSolveOptions(scene: Scene, target: Mask): SolveOptions {
@@ -101,7 +99,7 @@ export function defaultSolveOptions(scene: Scene, target: Mask): SolveOptions {
     target,
     pieces: DEFAULT_PIECES,
     clusterSize: DEFAULT_CLUSTER_SIZE,
-    gapMm: DEFAULT_GAP_MM,
+    gapMm: defaultGapFor(longSide(scene.board)),
     seed: 1,
     autoLamp: true,
   };
@@ -167,7 +165,7 @@ interface Finished {
   readonly report: SolveReport;
   readonly judging: Pick<
     JudgeInput,
-    'penumbraMm' | 'outlineMm' | 'filterRadiusMm' | 'mergeGapMm' | 'fit' | 'ruleDrops' | 'straysOverBudget' | 'tooMany'
+    'penumbraMm' | 'outlineMm' | 'filterRadiusMm' | 'mergeGapMm' | 'fit' | 'ruleDrops' | 'straysOverBudget' | 'tooMany' | 'openShare'
   >;
   readonly coverage: { readonly runStride: number; readonly coverage: Int32Array };
   /** Achieved ρ. */
@@ -252,8 +250,9 @@ function readOptions(options: SolveOptions): Job {
   const notes: string[] = [];
   // UI dials can hand over NaN or out-of-range values; clamp, never pass on.
   const pieces = Number.isFinite(options.pieces) ? Math.min(1, Math.max(0, options.pieces)) : DEFAULT_PIECES;
-  const gapMm = Number.isFinite(options.gapMm) ? Math.max(MIN_SOLVE_GAP_MM, options.gapMm) : DEFAULT_GAP_MM;
-  if (gapMm !== options.gapMm) notes.push(`gap ${String(options.gapMm)} mm is not printable; using ${gapMm.toFixed(1)} mm`);
+  const askedGap = options.gapMm ?? defaultGapFor(longSide(scene.board));
+  const gapMm = Number.isFinite(askedGap) ? Math.max(MIN_SOLVE_GAP_MM, askedGap) : defaultGapFor(longSide(scene.board));
+  if (gapMm !== askedGap) notes.push(`gap ${String(askedGap)} mm is not printable; using ${gapMm.toFixed(1)} mm`);
   return {
     options,
     mode: silhouette ? 'mosaic' : 'scatter',
@@ -311,7 +310,7 @@ function unsolved(job: Job, scene: Scene, clusterSize: number, reason: SolveReas
 
 /** Simulate the pieces, score them against the picture and judge the result. */
 function finish(job: Job, scene: Scene, r: Finished): Assembly {
-  const { raw, limit, metricsPitch, metricsSamples } = job;
+  const { grid, raw, limit, metricsPitch, metricsSamples } = job;
   const { profile, pieces, report, clusterSize } = r;
   // The repair pass already simulated these very pieces at this pitch.
   const reuse = r.shadow?.mmPerPx === metricsPitch && r.shadow.samples === metricsSamples ? r.shadow : null;
@@ -340,8 +339,14 @@ function finish(job: Job, scene: Scene, r: Finished): Assembly {
     infeasibleBins: report.infeasibleBins,
     clusterSize: r.solvedAt,
     clusterAsked: r.asked,
-    ...(limit ? { bedHeightMm: limit.height } : {}),
+    ...(limit ? { bed: limit } : {}),
+    gapMm: job.gapMm,
     allDark: !raw.data.includes(0),
+    strokeMm: () => {
+      const { widthPx, reachPx } = strokeAndReach(raw);
+      const mm = mmPerPixel(grid);
+      return { widthMm: widthPx * mm, reachMm: reachPx * mm };
+    },
     ...(report.lampGate ? { scaleNeeded: report.lampGate.scaleNeeded } : {}),
     ...(report.silhouetteOverhang !== undefined ? { overhang: report.silhouetteOverhang } : {}),
   });
@@ -427,7 +432,7 @@ function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB
       mosaicCoverage: res.coverage,
       notes: [...job.notes, ...(res.report.notes ?? [])],
     },
-    judging: { ...judging, fit, ruleDrops: res.ruleDrops },
+    judging: { ...judging, fit, ruleDrops: res.ruleDrops, openShare: res.openShare },
     coverage: { runStride: res.binCoverage.runStride, coverage: res.binCoverage.counts },
     clusterSize: res.clusterSize,
     solvedAt: rho,

@@ -638,9 +638,14 @@ export class Cluster {
     return Math.min(GROW_MAX * this.size, Math.min(CHIP_MAX_MM * cut.scale, cut.longest) / d) * uniform(this.rng, 0.85, 1);
   }
 
-  /** Near-touching, as in photo 1: 1–3 mm apart (never under the build gap). */
+  /** Near-touching, as in photo 1: 1–2.5 mm apart, or as much wider as the build gap is than 1 mm. */
   nearGap(): number {
-    return Math.max(this.gap, uniform(this.rng, 1, 2.5));
+    return Math.max(this.gap, this.wide * uniform(this.rng, 1, 2.5));
+  }
+
+  /** The build gap over the usual 1 mm, never less: distances the eye compares with it go by this. */
+  get wide(): number {
+    return Math.max(1, this.gap);
   }
 
   cov(bin: number, run: number): number {

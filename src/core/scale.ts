@@ -16,7 +16,7 @@ import { type BoardExtents, type Scene } from './types';
 /** The board every length in the solvers was tuned on. */
 export const REFERENCE_BOARD_MM = 400;
 
-function longSide(board: BoardExtents): number {
+export function longSide(board: BoardExtents): number {
   return Math.max(board.width, board.height);
 }
 
