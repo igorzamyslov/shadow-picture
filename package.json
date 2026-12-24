@@ -17,7 +17,7 @@
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
     "render": "vite-node tools/render.ts",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run build"
+    "check": "npm run typecheck && npm run format:check && npm run lint && npm run test && npm run build"
   },
   "dependencies": {
     "@fontsource/bricolage-grotesque": "^5.3.1",

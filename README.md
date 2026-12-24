@@ -73,7 +73,7 @@ Needs Node 26.13 or newer.
 npm ci
 npm run dev        # dev server
 npm test           # vitest run
-npm run check      # typecheck, lint, test, build and smoke test (what CI runs)
+npm run check      # typecheck, formatting, lint, test, build and smoke test (what CI runs)
 npm run build      # typecheck, vite build → dist/, smoke test of dist/
 npm run preview    # serve the production build
 npm run render     # solve the sample pictures, print figures, PNGs to tools/out/

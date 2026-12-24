@@ -25,7 +25,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Typecheck, lint, tests, build, dist smoke test
+      - name: Typecheck, formatting, lint, tests, build, dist smoke test
         run: npm run check
       - name: Blocking - high+ advisories in production dependencies
         run: npm audit --omit=dev --audit-level=high
