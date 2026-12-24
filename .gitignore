@@ -7,3 +7,5 @@ coverage
 .eslintcache
 tools/out
 .claude/worktrees
+# Other people's photos, kept on disk for the design work only
+docs/redesign/reference/

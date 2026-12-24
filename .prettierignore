@@ -1,0 +1,7 @@
+dist
+coverage
+tools/out
+.claude
+package-lock.json
+docs/redesign
+LICENSE
