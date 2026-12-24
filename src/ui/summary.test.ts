@@ -17,6 +17,9 @@ const AUTO: SummaryInputs = {
   ownThreshold: false,
   pieces: 0.5,
   clusterPosition: 0.4,
+  speckled: false,
+  plates: null,
+  limit: undefined,
 };
 
 const METRICS: Metrics = {
@@ -112,18 +115,42 @@ describe('a big print', () => {
     mode,
   });
 
-  it('is said from 2 kg or ten plates, not of a small one', () => {
+  it('is said from 1 kg or five plates, not of a small one', () => {
     expect(bigPrint(wall(0.3, 'scatter', 900), 4, undefined)).toBeNull();
-    expect(bigPrint(wall(0.3, 'scatter', 900), 10, undefined)?.title).toBe('This is a big print.');
+    expect(bigPrint(wall(0.3, 'scatter', 900), null, undefined)).toBeNull();
+    expect(bigPrint(wall(0.3, 'scatter', 900), 5, undefined)?.cost).toBe(
+      'About 900 g of filament on 5 plates.',
+    );
+    expect(bigPrint(wall(0.3, 'scatter', 1000), null, undefined)?.cost).toBe(
+      'About 1.0 kg of filament.',
+    );
+  });
+
+  it('is no plain tick: what it takes comes first, and a smaller one is one press away', () => {
+    const s = summarise(wall(0.7, 'scatter', 17_000), { ...AUTO, plates: 37 });
+    expect(s.tone).toBe('warn');
+    expect(s.cost).toBe('About 17.0 kg of filament on 37 plates.');
+    expect(s.line).not.toContain('filament');
+    expect(s.notes.map((n) => n.action)).toContainEqual({
+      kind: 'settings',
+      label: 'Use the smallest cluster',
+      patch: { clusterPosition: 0 },
+    });
+    const compact = summarise(wall(0.35, 'scatter', 17_000), { ...AUTO, plates: 37 });
+    expect(compact.tone).toBe('warn');
+    expect(compact.notes.every((n) => n.info)).toBe(true);
+    expect(summarise(wall(0.7, 'scatter', 120), AUTO).cost).toBeUndefined();
   });
 
   it('offers the smallest cluster only where it saves a lot', () => {
-    expect(bigPrint(wall(0.7, 'scatter'), 40, undefined)).toMatchObject({ smaller: true });
+    expect(bigPrint(wall(0.7, 'scatter'), 40, undefined)).toMatchObject({
+      fix: { kind: 'settings', patch: { clusterPosition: 0 } },
+    });
     const usual = bigPrint(wall(0.43, 'scatter'), 40, undefined);
-    expect(usual).toMatchObject({ smaller: false });
+    expect(usual?.fix).toBeUndefined();
     expect(usual?.text).toContain('Print one plate first');
     const mosaic = bigPrint(wall(0.7, 'mosaic'), 40, undefined);
-    expect(mosaic).toMatchObject({ smaller: false });
+    expect(mosaic?.fix?.kind).toBe('remove-silhouette');
     expect(mosaic?.text).toContain('Without the silhouette');
   });
 
@@ -133,6 +160,62 @@ describe('a big print', () => {
     expect(text).toContain('3 × 3 m');
     expect(sizeWords(3000, 2250)).toBe('3 × 2.25 m');
     expect(sizeWords(400, 300)).toBe('400 × 300 mm');
+  });
+});
+
+describe('a picture larger than an ordinary bulb lights well', () => {
+  const dim = 'An ordinary bulb looks dim over a picture this big.';
+  it('has a note about the bulb, which is no fault of the result', () => {
+    const at = (mm: number) => summarise(assembly({}, {}, mm), AUTO);
+    expect(at(2000).notes.map((n) => n.title)).not.toContain(dim);
+    expect(at(2400).notes.map((n) => n.title)).toContain(dim);
+    expect(at(2400).tone).toBe('fit');
+  });
+});
+
+describe('a picture that is no clear shape', () => {
+  const small: SolveReason = { code: 'picture-too-small', scaleNeeded: 1.4 };
+
+  it('is told first to look at what counts as dark, not to grow', () => {
+    for (const [match, speckled] of [
+      [0.75, true],
+      [0.5, false],
+    ] as const) {
+      const s = summarise(assembly({ iouBeyondCluster: match }, {}, 400, [small]), {
+        ...AUTO,
+        speckled,
+      });
+      expect(s.notes[0]?.action?.kind).toBe('show-threshold');
+      expect(s.notes[0]?.text).toContain('What counts as dark');
+      expect(s.notes.some((n) => n.action?.kind === 'settings')).toBe(false);
+    }
+  });
+
+  it('is left alone when the shadow comes out well all the same', () => {
+    const s = summarise(assembly({ iouBeyondCluster: 0.95 }), { ...AUTO, speckled: true });
+    expect(s.notes).toEqual([]);
+  });
+
+  it('is said to be dark all over in the heading, and not downloaded', () => {
+    const s = summarise(assembly({}, {}, 400, [{ code: 'picture-all-dark' }]), AUTO);
+    expect(s.title).toBe('The whole picture is dark');
+    expect(s.blocked).toContain('no shape to make');
+  });
+});
+
+describe('a lamp fitting', () => {
+  it('that is wide for the picture is said to be, with a size that suits it', () => {
+    const a = assembly({}, {}, 400);
+    const at = (r: number) =>
+      summarise(
+        { ...a, scene: { ...a.scene, lamp: { ...a.scene.lamp, socketRadiusMm: r } } },
+        AUTO,
+      );
+    expect(at(50).notes).toEqual([]);
+    expect(at(75).notes[0]).toMatchObject({
+      title: 'The lamp fitting is wide for this picture.',
+      action: { patch: { boardLongMm: 600 } },
+    });
   });
 });
 

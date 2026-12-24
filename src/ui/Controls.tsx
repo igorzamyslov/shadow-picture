@@ -5,7 +5,7 @@
  * photographed blocks and most people should never need to touch them. More options says how many
  * of its settings differ from their defaults, gives each one "Back to <default>", and "Reset all"
  * can be undone. On a phone the rail is a sheet that peeks over the foot of the screen, so the
- * blocks, which are changed while looking at the view, come before the pictures.
+ * silhouette, which most people leave out, comes last there.
  *
  * A first visit, with no picture yet, has nothing to adjust: the rail says what the three steps are
  * and the stage holds the one place to start (the insert generator's first visit).
@@ -57,6 +57,11 @@ const TILE_STYLE_WORDS: Record<Settings['tileStyle'], string> = {
   shards: 'Shards',
   masonry: 'Masonry',
 };
+
+const MOUNTINGS: readonly { readonly value: Settings['mounting']; readonly label: string }[] = [
+  { value: 'board', label: 'A board with a hole for the lamp' },
+  { value: 'surface', label: 'A wall or ceiling with a lamp fitting' },
+];
 
 export interface ControlsProps {
   readonly settings: Settings;
@@ -267,9 +272,9 @@ export function Controls(props: ControlsProps): JSX.Element {
     <div className="rail-body">
       {props.phone ? (
         <>
-          {blocks}
-          {size}
           {pictureSection}
+          {size}
+          {blocks}
           {silhouetteSection}
         </>
       ) : (
@@ -301,7 +306,7 @@ export function Controls(props: ControlsProps): JSX.Element {
 
 /** How big the shadow picture is: on a board, a wall or a ceiling. */
 function SizeSection({ settings, scene, onChange }: ControlsProps): JSX.Element {
-  const { boardLongMm } = settings;
+  const { boardLongMm, mounting, fittingMm } = settings;
   const { width, height } = scene.board;
   return (
     <section className="rail-section" aria-labelledby="rail-size">
@@ -333,8 +338,46 @@ function SizeSection({ settings, scene, onChange }: ControlsProps): JSX.Element 
         ))}
       </div>
       <p className="opt-hint">
-        {`The shadow is ${sizeWords(width, height)}: on a board, a wall or a ceiling. Any size up to ${lengthWords(RANGES.boardLongMm.max)}.`}
+        {`The shadow is ${sizeWords(width, height)}. Any size up to ${lengthWords(RANGES.boardLongMm.max)}, in mm, cm, m, feet or inches.`}
       </p>
+      <div className="k-field">
+        <span className="k-field__label" aria-hidden="true">
+          Where it goes
+        </span>
+        <div className="k-chips k-chips--stack" role="group" aria-label="Where it goes">
+          {MOUNTINGS.map((m) => (
+            <button
+              key={m.value}
+              type="button"
+              className="k-chip"
+              aria-pressed={m.value === mounting}
+              onClick={(): void => {
+                onChange({ mounting: m.value });
+              }}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {mounting === 'surface' && (
+        <>
+          <NumberField
+            label="Fitting width"
+            unit="mm"
+            value={fittingMm}
+            fallback={DEFAULT_SETTINGS.fittingMm}
+            {...RANGES.fittingMm}
+            onCommit={(v): void => {
+              onChange({ fittingMm: v });
+            }}
+          />
+          <p className="opt-hint">
+            The ceiling rose, or the base of the lamp holder, measured across. The blocks stay clear
+            of it.
+          </p>
+        </>
+      )}
     </section>
   );
 }

@@ -16,6 +16,9 @@ export type NoteAction =
   | { readonly kind: 'auto-threshold'; readonly label: string }
   /** Not a change: it leads to the printer's size, which only the person knows. */
   | { readonly kind: 'show-printer'; readonly label: string }
+  /** It leads to the slider that says how much of the picture is dark. */
+  | { readonly kind: 'show-threshold'; readonly label: string }
+  | { readonly kind: 'choose-picture'; readonly label: string }
   | { readonly kind: 'remove-silhouette'; readonly label: string };
 
 export interface Note {
@@ -26,6 +29,8 @@ export interface Note {
   readonly action?: NoteAction;
   /** Another way out, beside it. */
   readonly other?: NoteAction;
+  /** Good to know; nothing is wrong with the result. */
+  readonly info?: boolean;
 }
 
 /** What the wording depends on besides the reason: the result's own settings, not the next ones. */
@@ -41,10 +46,18 @@ export interface ReasonContext {
   readonly clusterPosition: number;
   /** The lowest the light can be with this bulb: a lower one is no fix. */
   readonly leastLampHeightMm: number;
+  /** The picture itself is what to change (`pictureAdvice`): a bigger one would be as poor. */
+  readonly pictureFirst: boolean;
 }
 
 /** A silhouette that sticks out this far is worth a fix of its own. */
 const OVERHANG_FIX = 0.05;
+/**
+ * Room for the bulb alone leaves the blocks none: with 1.1 times the size it takes, the next answer
+ * was that the picture is small for the lamp. This much clears both in one press (measured on the
+ * bird, thick and thin, from 150 to 220 mm).
+ */
+const LAMP_ROOM = 2.2;
 /** How much one press of "Use more blocks" moves the blocks slider. */
 const MORE_BLOCKS = 0.25;
 
@@ -68,6 +81,18 @@ const REMOVE_SILHOUETTE: NoteAction = {
   kind: 'remove-silhouette',
   label: 'Remove the silhouette',
 };
+
+/** What to do about a picture that is no clear shape, before anything about its size or the lamp. */
+export function pictureAdvice(speckled: boolean): Note {
+  return {
+    title: speckled
+      ? 'The picture came out as specks, not as one shape.'
+      : 'The blocks cannot cast this picture well.',
+    text: 'Move "What counts as dark" until the black-and-white picture shows one bold shape. If it never does, choose a simpler picture.',
+    action: { kind: 'show-threshold', label: 'Change what counts as dark' },
+    other: { kind: 'choose-picture', label: 'Choose another picture' },
+  };
+}
 
 /** "Set height to 55 mm", when the height field takes it. */
 function lampHeight(height: number): { readonly action?: NoteAction } {
@@ -97,9 +122,14 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
     case 'no-lamp-room':
       return {
         title: 'There is no room for the lamp.',
-        text: `The bulb needs a dark part ${mm(2 * reason.neededRadiusMm)} across to hide in, and the widest here is ${mm(2 * reason.widestRadiusMm)}. A bigger size, a smaller bulb or a bolder picture makes room.`,
-        // A little over, so that the lamp has somewhere to stand and not a single spot.
-        ...biggerBoard(boardLongMm, (1.1 * reason.neededRadiusMm) / reason.widestRadiusMm),
+        text: `The bulb needs a dark part ${mm(2 * reason.neededRadiusMm)} across to hide in, and the widest here is ${mm(2 * reason.widestRadiusMm)}. ${
+          context.pictureFirst
+            ? 'A bolder picture makes room.'
+            : 'A bigger size, a smaller bulb or a bolder picture makes room.'
+        }`,
+        ...(context.pictureFirst
+          ? {}
+          : biggerBoard(boardLongMm, (LAMP_ROOM * reason.neededRadiusMm) / reason.widestRadiusMm)),
       };
     case 'lamp-off-picture':
       return context.autoLamp
@@ -115,8 +145,12 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
     case 'picture-too-small':
       return {
         title: 'The picture is small for the lamp.',
-        text: `The blocks crowd the bulb, so the shadow's edge goes soft. A size about ${reason.scaleNeeded.toFixed(1)} times as big fixes it.`,
-        ...biggerBoard(boardLongMm, reason.scaleNeeded),
+        text: `The blocks crowd the bulb, so the shadow's edge goes soft.${
+          context.pictureFirst
+            ? ''
+            : ` A size about ${reason.scaleNeeded.toFixed(1)} times as big gives them room.`
+        }`,
+        ...(context.pictureFirst ? {} : biggerBoard(boardLongMm, reason.scaleNeeded)),
       };
     case 'lamp-too-high':
       return {
@@ -160,7 +194,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
     case 'detail-too-fine':
       return {
         title: 'Parts of the picture are too fine.',
-        text: `About ${percent(reason.lostShare)} of it is finer than ${mm(reason.minWidthMm)}, the least this lamp can draw at this size. A bolder picture or a bigger size keeps more of it.`,
+        text: `About ${percent(reason.lostShare)} of it is finer than ${mm(reason.minWidthMm)}, the least this lamp can draw at this size. A bolder picture keeps more of it. A bigger size can help too, but may not be enough.`,
       };
     case 'parts-over-budget':
       return {

@@ -33,16 +33,29 @@ describe('checkLength', () => {
     [' .5m ', 500],
     ['0.41 m', 410],
     ['10m', 10_000],
+    ['4 ft', 1219],
+    ['4 feet', 1219],
+    ['1,5ft', 457],
+    ['40 in', 1016],
+    ['40"', 1016],
+    ['40 inches', 1016],
+    [`6' 6"`, 1981],
+    ['6′6″', 1981],
+    ['6 ft 6 in', 1981],
+    [`6'6`, 1981],
   ])('reads %s', (text, value) => {
     expect(size(text)).toEqual({ ok: true, value });
   });
 
-  it.each(['abc', '1.5 ft', '1.5.2 m', 'm', '1e3', '1,5,0', '3 m 20'])('refuses %s', (text) => {
-    expect(size(text)).toEqual({
-      ok: false,
-      message: 'Not a size. Type it like 400 mm, 80 cm or 1.5 m.',
-    });
-  });
+  it.each(['abc', '1.5 yd', '1.5.2 m', 'm', '1e3', '1,5,0', '3 m 20', 'ft', '3 in 2 ft'])(
+    'refuses %s',
+    (text) => {
+      expect(size(text)).toEqual({
+        ok: false,
+        message: 'Not a size. Type it like 400 mm, 1.5 m or 4 ft.',
+      });
+    },
+  );
 
   it('names the range, and how to say what was likely meant, with and without letters', () => {
     expect(size('12 m')).toEqual({ ok: false, message: 'Must be between 150 mm and 10 m.' });
@@ -61,6 +74,9 @@ describe('checkLength', () => {
       message: 'Must be between 0.6 mm and 5 mm.',
     });
     expect(size('')).toMatchObject({ ok: false });
+    expect(size('40 ft')).toEqual({ ok: false, message: 'Must be between 150 mm and 10 m.' });
+    // A gap is not rounded to a millimetre.
+    expect(checkLength('0.1 in', 0.6, 5)).toEqual({ ok: true, value: 2.54 });
   });
 });
 

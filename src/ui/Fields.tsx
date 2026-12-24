@@ -15,6 +15,8 @@ import { type NumberCheck, checkLength, checkNumber, formatNumber } from './fiel
 import { lengthWords } from './words';
 
 export interface SliderProps {
+  /** So that something elsewhere can lead here. */
+  readonly id?: string;
   readonly label: string;
   readonly value: number;
   readonly min: number;
@@ -36,6 +38,7 @@ export interface SliderProps {
 }
 
 export function Slider({
+  id: givenId,
   label,
   value,
   min,
@@ -50,7 +53,8 @@ export function Slider({
   onCommit,
 }: SliderProps): JSX.Element {
   const [draft, setDraft] = useState<number | null>(null);
-  const id = useId();
+  const madeId = useId();
+  const id = givenId ?? madeId;
   const blocked = blockedReason !== undefined;
   const shown = blocked ? value : (draft ?? value);
   const commit = (): void => {

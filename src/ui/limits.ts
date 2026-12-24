@@ -9,5 +9,7 @@ export const BOARD_MAX_MM = 10_000;
 export const BOARD_MIN_MM = 150;
 /** The size the examples and the defaults are drawn for. */
 export const BOARD_DEFAULT_MM = 400;
-/** One-press sizes: a shelf, a frame over a sofa, a wall, a ceiling. */
-export const QUICK_SIZES_MM = [400, 800, 1500, 3000] as const;
+/** One-press sizes: a shelf, a frame over a sofa, a wall, two for a ceiling. */
+export const QUICK_SIZES_MM = [400, 800, 1500, 3000, 5000] as const;
+/** Above this an ordinary bulb's light is spread so thin that the shadow is hard to see. */
+export const DIM_FROM_MM = 2000;

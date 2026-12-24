@@ -8,12 +8,20 @@
  */
 
 import { type KitSummary } from '../export/index';
-import { minLampHeight } from '../core/scene';
+import { minLampHeight, socketRadius } from '../core/scene';
 import { clusterRange, pictureRadius } from '../core/sizes';
 import { type SolveInputError } from '../core/solve';
-import { type Assembly, type Metrics, type Piece, type PieceLimit } from '../core/types';
-import { type Note, reasonNote } from './reasonNotes';
-import { PAPER_NAMES, aboutLength, area, count, mm, percent, weight } from './words';
+import {
+  type Assembly,
+  type Metrics,
+  type Piece,
+  type PieceLimit,
+  type SolveReason,
+} from '../core/types';
+import { RANGES } from './fieldRules';
+import { DIM_FROM_MM } from './limits';
+import { type Note, type NoteAction, pictureAdvice, reasonNote } from './reasonNotes';
+import { PAPER_NAMES, aboutLength, area, count, lengthWords, mm, percent, weight } from './words';
 
 /** 1.75 mm filament: mm³ per metre. */
 const FILAMENT_MM3_PER_M = Math.PI * 0.875 ** 2 * 1000;
@@ -25,6 +33,8 @@ const FILAMENT_MM3_PER_M = Math.PI * 0.875 ** 2 * 1000;
 export const LOW_MATCH = 0.6;
 /** Under this, the blocks cast too little of the picture to be worth printing: Download is blocked. */
 export const UNUSABLE_MATCH = 0.2;
+/** A picture of specks can score higher than it looks: under this its specks are the first thing said. */
+const SPECKLED_MATCH = 0.85;
 
 export interface DetailRow {
   readonly label: string;
@@ -34,6 +44,8 @@ export interface DetailRow {
 export interface Summary {
   readonly tone: 'fit' | 'warn';
   readonly title: string;
+  /** What a large job takes, said first and in bold. */
+  readonly cost?: string;
   readonly line: string;
   readonly notes: readonly Note[];
   readonly details: readonly DetailRow[];
@@ -122,7 +134,50 @@ export function mergeNotes(notes: readonly Note[]): Note[] {
 /** What tells one note from another: its words, so a hidden note is back when its numbers change. */
 export const noteKey = (n: Pick<Note, 'title' | 'text'>): string => `${n.title} ${n.text}`;
 
-function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
+/** Causes with a change of their own that answers them, however poor the match they leave. */
+const NOT_THE_PICTURE: ReadonlySet<SolveReason['code']> = new Set([
+  'picture-all-dark',
+  'lamp-off-picture',
+  'lamp-too-high',
+  'printer-too-low',
+  'silhouette-too-thin',
+  'silhouette-overhang',
+  'cluster-covers-picture',
+]);
+
+/** The picture itself is what to change: it is all specks, or the match is poor for no other cause. */
+function pictureFirst(a: Assembly, { speckled }: SummaryInputs): boolean {
+  if (a.reasons.some((r) => r.code === 'picture-all-dark')) return false;
+  const none = a.pieces.length === 0;
+  const match = none ? 0 : a.metrics.iouBeyondCluster;
+  if (speckled) return match < SPECKLED_MATCH;
+  return !none && match < LOW_MATCH && !a.reasons.some((r) => NOT_THE_PICTURE.has(r.code));
+}
+
+/** A lamp fitting this wide, as a share of the picture's longer side, leaves the blocks too little room. */
+const WIDE_FITTING = 0.3;
+/** The share that works well (measured on the head at 400 mm: 0.25 costs nothing, 0.375 a quarter). */
+const GOOD_FITTING = 0.25;
+
+/** A ceiling rose wide for the picture: the blocks cannot stand where their shadow is made. */
+function fittingNote(a: Assembly): Note | null {
+  const across = 2 * (a.scene.lamp.socketRadiusMm ?? 0);
+  const { width, height } = a.scene.board;
+  const long = Math.max(width, height);
+  if (across <= WIDE_FITTING * long) return null;
+  const boardLongMm = Math.ceil(across / GOOD_FITTING / 100) * 100;
+  return {
+    title: 'The lamp fitting is wide for this picture.',
+    text: `The blocks keep clear of its ${mm(across)}, so too few of them stand near the lamp. A narrower fitting or a bigger size works better.`,
+    action: {
+      kind: 'settings',
+      label: `Make the picture ${lengthWords(boardLongMm)}`,
+      patch: { boardLongMm },
+    },
+  };
+}
+
+function notesOf(a: Assembly, inputs: SummaryInputs, big: BigPrint | null): Note[] {
   const { report, metrics, profile, reasons } = a;
   const context = {
     // The result's own board, not the setting: a fix pressed twice must ask for the same board twice.
@@ -134,10 +189,18 @@ function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
     pieces: inputs.pieces,
     clusterPosition: inputs.clusterPosition,
     leastLampHeightMm: Math.ceil(
-      minLampHeight(a.scene.lamp.glassDiameterMm, a.scene.lamp.emitterAxialMm),
+      minLampHeight(
+        a.scene.lamp.glassDiameterMm,
+        a.scene.lamp.emitterAxialMm,
+        socketRadius(a.scene),
+      ),
     ),
+    pictureFirst: pictureFirst(a, inputs),
   };
   const out: Note[] = [];
+  if (context.pictureFirst) out.push(pictureAdvice(inputs.speckled));
+  const fitting = fittingNote(a);
+  if (fitting) out.push(fitting);
   for (const reason of reasons) {
     // The headline says how poor the match is; as a note it only helps when nothing else explains it.
     if (reason.code === 'poor-match' && out.length > 0) continue;
@@ -160,6 +223,14 @@ function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
       text: `${percent(metrics.spill)} of the picture's area in shadow lands outside its outline.`,
     });
   }
+  if (big?.fix) out.push({ title: 'This is a big print.', text: big.text, action: big.fix });
+  if (Math.max(a.scene.board.width, a.scene.board.height) > DIM_FROM_MM) {
+    out.push({
+      title: 'An ordinary bulb looks dim over a picture this big.',
+      text: 'Its light is spread thin, most of all at the far edge. Use a brighter clear bulb whose glowing part is small, if your fitting allows it, and look at the picture with the other lights off.',
+      info: true,
+    });
+  }
   return mergeNotes(out);
 }
 
@@ -170,38 +241,53 @@ export function sizeWords(width: number, height: number): string {
   return `${metres(width)} × ${metres(height)} m`;
 }
 
-/** From here a print is worth a word before it is started: about two spools, or a week of evenings. */
-export const BIG_PRINT_GRAMS = 2000;
-const BIG_PRINT_PLATES = 10;
-/** The least cluster is offered when it is at most this much of the present one. */
-const WORTH_SHRINKING = 0.7;
+/** From here a print is worth a word before it is started: a whole spool, or a week of evenings. */
+export const BIG_PRINT_GRAMS = 1000;
+const BIG_PRINT_PLATES = 5;
+/**
+ * The least cluster is offered when it is at most this much of the present one, which saves a third
+ * of the filament or more. Measured on the head from 1.5 to 10 m: the filament goes down a little
+ * less than the size does (0.52 of the size takes 0.57 of it, 0.31 takes 0.26 to 0.31), and at
+ * 400 mm, where it hardly changes, the least is never under 0.64 of the present one.
+ */
+const WORTH_SHRINKING = 0.58;
 
 /** Said about a large job before it is downloaded, beside its figures. */
 export interface BigPrint {
-  readonly title: string;
+  /** "About 17.0 kg of filament on 37 plates." */
+  readonly cost: string;
   readonly text: string;
-  /** The smallest cluster would take far less filament. What a cluster costs goes with its size. */
-  readonly smaller: boolean;
+  /** The change that takes at least a third less filament, where there is one. */
+  readonly fix?: NoteAction;
 }
 
 export function bigPrint(
   a: Assembly,
-  plates: number,
+  /** Null until they are counted. */
+  plates: number | null,
   limit: PieceLimit | undefined,
 ): BigPrint | null {
-  if (a.metrics.filamentGrams < BIG_PRINT_GRAMS && plates < BIG_PRINT_PLATES) return null;
+  const grams = a.metrics.filamentGrams;
+  if (grams < BIG_PRINT_GRAMS && (plates ?? 0) < BIG_PRINT_PLATES) return null;
   const least = clusterRange(a.scene, pictureRadius(a.profile), limit).min;
   const wide = least < WORTH_SHRINKING * a.clusterSize;
-  const smaller = wide && a.mode === 'scatter';
-  return {
-    title: 'This is a big print.',
-    text: smaller
-      ? 'The smallest cluster casts the same picture with far less filament.'
-      : wide
-        ? 'Without the silhouette the blocks can stand closer together and take far less filament.'
-        : 'Print one plate first, to check the fit and the colour.',
-    smaller,
-  };
+  const cost = `About ${weight(grams)} of filament${plates === null ? '' : ` on ${count(plates, 'plate')}`}.`;
+  if (!wide) return { cost, text: 'Print one plate first, to check the fit and the colour.' };
+  return a.mode === 'scatter'
+    ? {
+        cost,
+        text: 'The smallest cluster casts the same picture with at least a third less filament.',
+        fix: {
+          kind: 'settings',
+          label: 'Use the smallest cluster',
+          patch: { clusterPosition: RANGES.clusterPosition.min },
+        },
+      }
+    : {
+        cost,
+        text: 'Without the silhouette the blocks can stand closer together and take at least a third less filament.',
+        fix: { kind: 'remove-silhouette', label: 'Remove the silhouette' },
+      };
 }
 
 /** What the kit will hold, once it is counted, for the end of the details. */
@@ -263,12 +349,19 @@ export interface SummaryInputs {
   /** The two sliders, as the result was asked for. */
   readonly pieces: number;
   readonly clusterPosition: number;
+  /** The black-and-white picture is texture, not a shape (`speckled`). */
+  readonly speckled: boolean;
+  /** The print plates, once counted. */
+  readonly plates: number | null;
+  /** What the printer can make, as the result was asked for. */
+  readonly limit: PieceLimit | undefined;
 }
 
 export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
   const { elapsedMs } = inputs;
   const m = a.metrics;
-  const notes = notesOf(a, inputs);
+  const big = bigPrint(a, inputs.plates, inputs.limit);
+  const notes = notesOf(a, inputs, big);
   // With next to nothing of the picture in view, the shares of it in shadow measure a sliver.
   const scored = a.status !== 'not-scorable';
   const details: DetailRow[] = [];
@@ -296,7 +389,9 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
   if (elapsedMs !== null)
     details.push({ label: 'Worked out in', value: `${(elapsedMs / 1000).toFixed(1)} s` });
 
-  const built = `${count(m.pieces, 'block')} · the tallest ${mm(m.tallestMm)} · about ${weight(m.filamentGrams)} of filament. Light between the blocks near the lamp is normal.`;
+  const cost = big ? { cost: big.cost } : {};
+  const takes = big ? '' : ` · about ${weight(m.filamentGrams)} of filament`;
+  const built = `${count(m.pieces, 'block')} · the tallest ${mm(m.tallestMm)}${takes}. Light between the blocks near the lamp is normal.`;
   if (m.pieces === 0) {
     return {
       tone: 'warn',
@@ -307,9 +402,20 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
       blocked: 'There are no blocks to print.',
     };
   }
+  if (a.reasons.some((r) => r.code === 'picture-all-dark')) {
+    return {
+      tone: 'warn',
+      title: 'The whole picture is dark',
+      line: 'A shadow needs some light round it to have a shape.',
+      notes,
+      details,
+      blocked: 'The whole picture is dark, so there is no shape to make.',
+    };
+  }
   if (!scored) {
     return {
       tone: 'warn',
+      ...cost,
       title: 'There is hardly any shadow to judge',
       line: `The blocks stand on nearly the whole picture, so how well they match it cannot be said. You can still download them: ${built}`,
       notes,
@@ -324,6 +430,7 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
       'The blocks cannot cast this picture well. A bolder picture, with fewer thin parts, works better.';
     return {
       tone: 'warn',
+      ...cost,
       title:
         match < UNUSABLE_MATCH
           ? 'The shadow hardly matches the picture'
@@ -335,7 +442,9 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
     };
   }
   return {
-    tone: notes.length > 0 ? 'warn' : 'fit',
+    // A large job is worth a pause, however well it matches.
+    tone: big !== null || notes.some((n) => !n.info) ? 'warn' : 'fit',
+    ...cost,
     title: `The shadow matches ${percent(match)} of the picture`,
     line: built,
     notes,

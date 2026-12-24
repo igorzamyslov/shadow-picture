@@ -11,7 +11,7 @@ import { type DragEvent, type JSX, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { dragHasFiles, pictureFrom } from '../io/imageLoader';
 import { BackTo, CheckRow, Slider } from './Fields';
-import { THRESHOLD } from './fieldRules';
+import { THRESHOLD, thresholdId } from './fieldRules';
 import { Button } from './kit/Button';
 import { Icon } from './kit/icons';
 import { type Look } from './prepare';
@@ -148,6 +148,7 @@ export function ImageDrop({
             <>
               <div className="k-field">
                 <Slider
+                  id={thresholdId(kind)}
                   label="What counts as dark"
                   value={picture.threshold}
                   {...THRESHOLD}

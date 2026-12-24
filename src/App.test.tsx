@@ -506,10 +506,26 @@ describe('a size for a wall or a ceiling', () => {
     expect(last().scene).toMatchObject({ board: { width: 3000 }, lamp: { heightMm: 110 } });
     expect(JSON.parse(items.get(SETTINGS_KEY) ?? '{}')).toMatchObject({ boardLongMm: 3000 });
 
-    await type('Longer side', '3 feet');
-    expect(host.textContent).toContain('Not a size. Type it like 400 mm, 80 cm or 1.5 m.');
+    await type('Longer side', '3 yards');
+    expect(host.textContent).toContain('Not a size. Type it like 400 mm, 1.5 m or 4 ft.');
     await pause(400);
     expect(last().scene.board.width).toBe(3000);
+    // Feet and inches are understood, and said back in metres.
+    await type('Longer side', `6' 6"`);
+    expect(field('Longer side').value).toBe('1.981 m');
+  });
+
+  it('goes on a wall or a ceiling, clear of the fitting that is there', async () => {
+    await solvedExample();
+    expect(button('A board with a hole for the lamp').getAttribute('aria-pressed')).toBe('true');
+    expect(() => field('Fitting width')).toThrow();
+    await press('A wall or ceiling with a lamp fitting');
+    await type('Fitting width', '10 cm');
+    await settledRequest();
+    expect(last().scene.lamp.socketRadiusMm).toBe(50);
+    await press('A board with a hole for the lamp');
+    await settledRequest();
+    expect(last().scene.lamp.socketRadiusMm).toBeUndefined();
   });
 
   it('leaves a height the person typed, says when it is far off, and goes back on request', async () => {
@@ -521,7 +537,7 @@ describe('a size for a wall or a ceiling', () => {
     expect(last().scene.lamp.heightMm).toBe(45);
     expect(host.querySelector('.notes')?.textContent).toContain('Your light is low for this size.');
     await press('Use 110 mm');
-    expect(host.querySelector('.notes')).toBeNull();
+    expect(host.querySelector('.notes')?.textContent ?? '').not.toContain('Your light is low');
     await press('40 cm');
     await settledRequest();
     expect(last().scene.lamp.heightMm).toBe(40);
@@ -562,13 +578,24 @@ describe('a size for a wall or a ceiling', () => {
     await solvedExample((a) => ({
       ...a,
       metrics: { ...a.metrics, filamentGrams: 8100 },
-      clusterSize: 0.7,
+      // Far over the least: the smallest cluster saves a third only then.
+      clusterSize: 0.9,
     }));
-    expect(host.textContent).toContain('about 8.1 kg of filament');
+    const cost = (): string => host.querySelector('.k-status strong')?.textContent ?? '';
+    expect(cost()).toBe('About 8.1 kg of filament.');
+    await until('the plates', () => cost().includes('plate'));
+    expect(host.querySelector('.k-status')?.getAttribute('data-tone')).toBe('warn');
     await press('Download');
     await until('the summary', () => host.textContent.includes('Print plates'));
-    expect(host.querySelector('dialog')?.textContent).toContain('This is a big print.');
-    await press('Use the smallest cluster');
+    expect(host.querySelector('dialog')?.textContent).toContain(
+      'This is a big print. About 8.1 kg',
+    );
+    // One in the note, one in the dialog over it.
+    await act(async () => {
+      const [, inDialog] = buttons('Use the smallest cluster');
+      inDialog?.click();
+      await Promise.resolve();
+    });
     expect(host.querySelector('dialog')).toBeNull();
     expect((await settledRequest()).options.clusterPosition).toBe(0);
   });
@@ -741,6 +768,29 @@ describe('how a picture is read', () => {
     expect(darkShare(await nextRequest(0))).toBeGreaterThan(0.6);
     await tick("Keep the picture's own margins");
     expect(darkShare(await nextRequest(1))).toBeCloseTo(0.04, 2);
+  });
+});
+
+describe('a picture that comes out as specks', () => {
+  it('leads to what counts as dark, not to a bigger size', async () => {
+    const image = greySquare(0, 255, 200, 40);
+    for (let i = 0; i < 200 * 200; i++) {
+      const [x, y] = [i % 200, Math.floor(i / 200)];
+      if (x % 20 < 10 && y % 20 < 10) image.data.set([0, 0, 0, 255], i * 4);
+    }
+    await drop(chosen('leaves.png'));
+    await finishReading('leaves.png', null, image);
+    await reply(StubWorker.last, await nextRequest(0), (a) => ({
+      ...matching(0.5)(a),
+      reasons: [{ code: 'picture-too-small', scaleNeeded: 1.4 }],
+    }));
+    expect(host.querySelector('.notes strong')?.textContent).toBe(
+      'The picture came out as specks, not as one shape.',
+    );
+    expect(buttons(/^Make the picture/)).toHaveLength(0);
+    await press('Change what counts as dark');
+    expect(document.activeElement === field('What counts as dark')).toBe(true);
+    expect(host.querySelector('.notes strong')?.textContent).toContain('specks');
   });
 });
 
@@ -1074,12 +1124,12 @@ describe('on a phone', () => {
     expect(host.querySelector('.k-sheet')).toBeNull();
     await press(/^Head(?!.*heart)/);
     const sheet = host.querySelector('.k-sheet');
-    expect(sheet?.querySelector('h2')?.textContent).toBe('Blocks');
-    await press('Blocks and pictures');
+    expect(sheet?.querySelector('h2')?.textContent).toBe('Picture');
+    await press('Picture, size and blocks');
     expect(sheet?.getAttribute('data-open')).toBe('true');
     await key('Escape', {}, field('How many blocks'));
     expect(sheet?.getAttribute('data-open')).toBe('false');
-    expect(document.activeElement === button('Blocks and pictures')).toBe(true);
+    expect(document.activeElement === button('Picture, size and blocks')).toBe(true);
   });
 });
 

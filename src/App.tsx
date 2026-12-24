@@ -49,6 +49,7 @@ import { Header } from './ui/Header';
 import { useHistory } from './ui/history';
 import { hasNativeUndo, historyKeyOf } from './ui/historyKeys';
 import { NOT_A_PICTURE, type PictureView } from './ui/ImageDrop';
+import { thresholdId } from './ui/fieldRules';
 import { KitDialog, type KitError } from './ui/KitDialog';
 import { Button } from './ui/kit/Button';
 import { Notice, type NoticeChoice } from './ui/kit/Notice';
@@ -59,7 +60,7 @@ import { lampOf, lampProblems } from './ui/lampRules';
 import { loadSettings, saveSettings } from './ui/persist';
 import { type Picture, THUMB_PX, examplePicture, makePicture } from './ui/picture';
 import { boardMask, fitMask, headExample, heartExample, maskOutline } from './ui/pictures';
-import { type Look, type Prepared, prepare, turned } from './ui/prepare';
+import { type Look, type Prepared, prepare, speckled, turned } from './ui/prepare';
 import { type StoredPicture, kitFrom, makeProject, readProjectFile } from './ui/project';
 import { Readout } from './ui/Readout';
 import { type NoteAction } from './ui/reasonNotes';
@@ -142,6 +143,13 @@ interface Work {
 
 /** The pictures each request was made from, so a result can say whose it is. */
 const INPUTS_OF = new WeakMap<SolveOptions, Pick<Work, 'picture' | 'silhouette'>>();
+
+/** Note buttons that take the person somewhere: the note stays, and the focus is theirs. */
+const LEADING: ReadonlySet<NoteAction['kind']> = new Set([
+  'show-printer',
+  'show-threshold',
+  'choose-picture',
+]);
 
 const FILE_KINDS: readonly FileKind[] = ['picture', 'silhouette', 'kit'];
 
@@ -391,6 +399,8 @@ export function App(): JSX.Element {
     emitterAxialMm,
     lampX,
     lampY,
+    mounting,
+    fittingMm,
   } = settings;
   const scene = useMemo(
     () =>
@@ -405,6 +415,8 @@ export function App(): JSX.Element {
           emitterAxialMm,
           lampX,
           lampY,
+          mounting,
+          fittingMm,
         },
         aspect,
       ),
@@ -417,6 +429,8 @@ export function App(): JSX.Element {
       emitterAxialMm,
       lampX,
       lampY,
+      mounting,
+      fittingMm,
     ],
   );
 
@@ -786,6 +800,15 @@ export function App(): JSX.Element {
   const shownOptions = solver.result?.options;
   const elapsedMs = solver.result?.elapsedMs ?? null;
   const shownInputs = shownOptions ? INPUTS_OF.get(shownOptions) : undefined;
+  /** The shown result's plates and pages. */
+  const shownKit = counted !== null && counted.for === lastAssembly ? counted.kit : null;
+  const shownPicture = shownInputs?.picture ?? null;
+  const specks = useMemo(
+    () =>
+      shownPicture !== null &&
+      speckled(prepare(shownPicture.tone, shownPicture.auto, shownPicture.look).mask),
+    [shownPicture],
+  );
   const summaryInputs = useMemo(
     () => ({
       elapsedMs,
@@ -793,8 +816,11 @@ export function App(): JSX.Element {
       ownThreshold: (shownInputs?.picture?.look.threshold ?? 'auto') !== 'auto',
       pieces: shownOptions?.pieces ?? DEFAULT_SETTINGS.pieces,
       clusterPosition: shownOptions?.clusterPosition ?? DEFAULT_SETTINGS.clusterPosition,
+      speckled: specks,
+      plates: shownKit?.plates ?? null,
+      limit: shownOptions?.maxPieceMm,
     }),
-    [elapsedMs, shownOptions, shownInputs],
+    [elapsedMs, shownOptions, shownInputs, specks, shownKit],
   );
   const summary = useMemo(
     () => (lastAssembly ? summarise(lastAssembly, summaryInputs) : null),
@@ -970,6 +996,8 @@ export function App(): JSX.Element {
   let tone: StatusTone;
   let title: string;
   let line: string | undefined;
+  /** Said before the line, in bold: what a large job takes. */
+  let cost: string | undefined;
   /** What the heading asks for, beside it. */
   let choices: readonly NoticeChoice[] = [];
   if (blank) {
@@ -1012,7 +1040,7 @@ export function App(): JSX.Element {
   } else {
     tone = summary.tone;
     title = summary.title;
-    line = summary.line;
+    ({ line, cost } = summary);
   }
 
   const shownDownload = downloaded !== null && downloaded.for === current ? downloaded : null;
@@ -1045,11 +1073,20 @@ export function App(): JSX.Element {
         });
         document.getElementById(PRINT_HEIGHT_ID)?.focus();
         break;
+      case 'show-threshold':
+        flushSync(() => {
+          setSheetOpen(true);
+        });
+        document.getElementById(thresholdId('picture'))?.focus();
+        break;
+      case 'choose-picture':
+        files.choose('picture');
+        break;
     }
   };
   const noteChoice = (action: NoteAction): NoticeChoice => ({
     label: action.label,
-    leads: action.kind === 'show-printer',
+    leads: LEADING.has(action.kind),
     onClick: (): void => {
       runNote(action);
     },
@@ -1139,7 +1176,7 @@ export function App(): JSX.Element {
       const key = noteKey(n);
       allNotes.push({
         key,
-        tone: 'warn',
+        tone: n.info ? 'info' : 'warn',
         title: n.title,
         text: n.text,
         choices: [n.action, n.other].filter((a) => a !== undefined).map(noteChoice),
@@ -1233,7 +1270,15 @@ export function App(): JSX.Element {
     <Stage
       tone={tone}
       title={title}
-      line={line}
+      line={
+        cost === undefined ? (
+          line
+        ) : (
+          <>
+            <strong className="k-status__cost">{cost}</strong> {line}
+          </>
+        )
+      }
       announce={announce}
       alert={tone === 'error' ? `${title}. ${line}` : ''}
       action={choices.map((c) => (
@@ -1397,7 +1442,7 @@ export function App(): JSX.Element {
         summary && shown ? (
           <Readout
             summary={summary}
-            print={counted !== null && counted.for === lastAssembly ? printRows(counted.kit) : []}
+            print={shownKit ? printRows(shownKit) : []}
             stale={pending || failure !== null || !lampOk}
           />
         ) : null
@@ -1436,7 +1481,7 @@ export function App(): JSX.Element {
         {phone && picture && (
           <Sheet
             label="Picture and settings"
-            title="Blocks and pictures"
+            title="Picture, size and blocks"
             open={sheetOpen}
             onOpen={(open): void => {
               setSheetOpen(open);
@@ -1452,9 +1497,9 @@ export function App(): JSX.Element {
         <KitDialog
           summary={kitSummary}
           big={kitSummary && bigPrint(kitFor, kitSummary.plates, usableBed(settings))}
-          onSmallestCluster={(): void => {
+          onSmaller={(fix): void => {
             setKitFor(null);
-            patch({ clusterPosition: 0 });
+            runNote(fix);
             focusStatus();
           }}
           saving={saving}

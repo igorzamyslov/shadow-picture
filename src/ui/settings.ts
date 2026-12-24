@@ -15,6 +15,7 @@ import {
   DEFAULT_EMITTER_LATERAL_MM,
   DEFAULT_GLASS_DIAMETER_MM,
   DEFAULT_LAMP_HEIGHT_MM,
+  SOCKET_KEEP_OUT_MM,
   defaultScene,
   minLampHeight,
 } from '../core/scene';
@@ -27,12 +28,18 @@ export type TileStyleSetting = 'shards' | 'masonry';
 
 export type PaperSetting = 'a4' | 'letter';
 
+/** A board the lamp pokes through, or a wall or ceiling with a lamp fitting on it. */
+export type MountingSetting = 'board' | 'surface';
+
 export interface Settings {
   readonly pieces: number;
   /** From the most compact (0) to the most spread (1) the picture's size allows. */
   readonly clusterPosition: number;
   readonly seed: number;
   readonly boardLongMm: number;
+  readonly mounting: MountingSetting;
+  /** The ceiling rose, or the lamp holder's base, across. Used on a wall or ceiling only. */
+  readonly fittingMm: number;
   /** While `autoHeight` is on this follows the size (`followSize`), so it is always the height in use. */
   readonly lampHeightMm: number;
   /** The person has not said how high their light is. */
@@ -58,6 +65,8 @@ export const DEFAULT_SETTINGS: Settings = {
   clusterPosition: USUAL_CLUSTER_POSITION,
   seed: 1,
   boardLongMm: BOARD_DEFAULT_MM,
+  mounting: 'board',
+  fittingMm: 2 * SOCKET_KEEP_OUT_MM,
   lampHeightMm: DEFAULT_LAMP_HEIGHT_MM,
   autoHeight: true,
   emitterLateralMm: DEFAULT_EMITTER_LATERAL_MM,
@@ -135,17 +144,24 @@ export function usableBed({ bedWidthMm, bedDepthMm, bedHeightMm }: Bed): PieceLi
   };
 }
 
+/** How far from the lamp's middle its holder or fitting reaches: no block stands closer. */
+export const socketOf = (s: Pick<Settings, 'mounting' | 'fittingMm'>): number =>
+  s.mounting === 'surface' ? s.fittingMm / 2 : SOCKET_KEEP_OUT_MM;
+
 /**
  * How high the light should be for this size, this printer and this bulb: the core's suggestion is
  * for the usual bulb, and a larger one has to be higher to clear the blocks at all.
  */
 export function suggestedHeight(
-  s: Pick<Settings, 'boardLongMm' | 'bedHeightMm' | 'glassDiameterMm' | 'emitterAxialMm'>,
+  s: Pick<
+    Settings,
+    'boardLongMm' | 'bedHeightMm' | 'glassDiameterMm' | 'emitterAxialMm' | 'mounting' | 'fittingMm'
+  >,
 ): number {
   const glow = Math.min(s.emitterAxialMm, s.glassDiameterMm);
   return Math.max(
     suggestLampHeight(s.boardLongMm, s.bedHeightMm),
-    Math.ceil(minLampHeight(s.glassDiameterMm, glow)),
+    Math.ceil(minLampHeight(s.glassDiameterMm, glow, socketOf(s))),
   );
 }
 
@@ -244,6 +260,7 @@ export function sceneOf(settings: Omit<Settings, 'seed'>, aspect = 1): Scene {
       glassDiameterMm: settings.glassDiameterMm,
       emitterLateralMm: settings.emitterLateralMm,
       emitterAxialMm: settings.emitterAxialMm,
+      ...(settings.mounting === 'surface' ? { socketRadiusMm: socketOf(settings) } : {}),
     },
   };
 }

@@ -9,6 +9,7 @@ import { Button, IconButton } from './kit/Button';
 import { Dialog } from './kit/Dialog';
 import { Notice } from './kit/Notice';
 import { type BigPrint } from './summary';
+import { type NoteAction } from './reasonNotes';
 import { PAPER_NAMES, count, weight } from './words';
 
 /** Why the kit could not be counted or made, for the person. */
@@ -23,7 +24,8 @@ export interface KitDialogProps {
   readonly summary: KitSummary | null;
   /** Said when it takes a lot of plastic. */
   readonly big: BigPrint | null;
-  readonly onSmallestCluster: () => void;
+  /** The change that makes it smaller. */
+  readonly onSmaller: (fix: NoteAction) => void;
   readonly saving: boolean;
   readonly error: KitError | null;
   readonly onDownload: () => void;
@@ -43,7 +45,7 @@ function problemWords(problem: KitProblem): string {
 export function KitDialog({
   summary,
   big,
-  onSmallestCluster,
+  onSmaller,
   saving,
   error,
   onDownload,
@@ -65,6 +67,7 @@ export function KitDialog({
         ],
       ]
     : [];
+  const fix = big?.fix;
   const problems = summary?.problems ?? [];
   const more = problems.length - PROBLEMS_SHOWN;
   const blocked = saving
@@ -104,10 +107,19 @@ export function KitDialog({
       )}
       {summary && big && (
         <Notice
-          tone="info"
-          title={big.title}
+          tone="warn"
+          title={`This is a big print. ${big.cost}`}
           choices={
-            big.smaller ? [{ label: 'Use the smallest cluster', onClick: onSmallestCluster }] : []
+            fix
+              ? [
+                  {
+                    label: fix.label,
+                    onClick: (): void => {
+                      onSmaller(fix);
+                    },
+                  },
+                ]
+              : []
           }
         >
           {big.text}

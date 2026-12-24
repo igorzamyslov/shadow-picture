@@ -71,6 +71,14 @@ describe('persist', () => {
     expect(loadSettings()).toEqual(s);
   });
 
+  it('keeps where the picture goes, and refuses a place it does not know', () => {
+    const s = changeSettings(DEFAULT_SETTINGS, { mounting: 'surface', fittingMm: 100 });
+    saveSettings(s);
+    expect(loadSettings()).toEqual(s);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mounting: 'floor', fittingMm: 4 }));
+    expect(loadSettings()).toEqual(DEFAULT_SETTINGS);
+  });
+
   it('takes over what an older version stored', () => {
     const old = (v: object): void => {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(v));

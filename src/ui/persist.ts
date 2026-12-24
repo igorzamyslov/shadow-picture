@@ -46,6 +46,7 @@ export function readSettings(stored: object, skip: readonly (keyof Settings)[] =
     if (typeof fallback === 'number' && typeof v === 'number' && inRange(key, v)) out[key] = v;
     else if (typeof fallback === 'boolean' && typeof v === 'boolean') out[key] = v;
     else if (key === 'tileStyle' && (v === 'shards' || v === 'masonry')) out[key] = v;
+    else if (key === 'mounting' && (v === 'board' || v === 'surface')) out[key] = v;
     else if (key === 'paper' && (v === 'a4' || v === 'letter')) out[key] = v;
   }
   // The slider was the cluster size itself, 0.45 to 0.7, before its range followed the picture's.

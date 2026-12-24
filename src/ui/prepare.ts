@@ -6,7 +6,7 @@
  * next. Pure functions; the canvas work is in `io/imageLoader.ts`.
  */
 
-import { type Mask, type RasterImage } from '../core/raster';
+import { type Mask, type RasterImage, resampleMask } from '../core/raster';
 import { looksInverted } from '../io/imageLoader';
 
 /** A grey picture: one byte per pixel, 0 is dark. */
@@ -287,4 +287,43 @@ export function prepare(tone: Tone, auto: number, look: Look, canTrim = true): P
     hasMargins: box !== null,
     trimmed,
   };
+}
+
+/** Looked at this small: specks a shadow could never draw anyway do not count, only what is left. */
+const SPECK_VIEW_PX = 200;
+/** Separate dark and light patches from which the picture is texture, not a shape. */
+const SPECKLED_PATCHES = 40;
+
+/** How many separate patches of dark, and of light, there are (joined side by side, not at corners). */
+export function patches({ width, data }: Mask): number {
+  const seen = new Uint8Array(data.length);
+  const stack: number[] = [];
+  let count = 0;
+  for (let start = 0; start < data.length; start++) {
+    if (seen[start] === 1) continue;
+    count++;
+    const side = data[start];
+    seen[start] = 1;
+    stack.push(start);
+    const visit = (i: number): void => {
+      if (seen[i] === 1 || data[i] !== side) return;
+      seen[i] = 1;
+      stack.push(i);
+    };
+    for (let i = stack.pop(); i !== undefined; i = stack.pop()) {
+      const x = i % width;
+      if (x > 0) visit(i - 1);
+      if (x < width - 1) visit(i + 1);
+      if (i >= width) visit(i - width);
+      if (i < data.length - width) visit(i + width);
+    }
+  }
+  return count;
+}
+
+/** Whether a picture came out as specks, as a photograph of hair or leaves does, not as a shape. */
+export function speckled(mask: Mask): boolean {
+  const scale = Math.min(1, SPECK_VIEW_PX / Math.max(mask.width, mask.height));
+  const px = (v: number): number => Math.max(1, Math.round(v * scale));
+  return patches(resampleMask(mask, px(mask.width), px(mask.height))) >= SPECKLED_PATCHES;
 }

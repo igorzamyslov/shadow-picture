@@ -4,6 +4,7 @@
  * be used yet.
  */
 
+import { SOCKET_KEEP_OUT_MM } from '../core/scene';
 import { MIN_SOLVE_GAP_MM } from '../core/solve';
 import { GNOMON_RADIUS_MM, type Settings, lampHeightFromGnomon } from './settings';
 import { BOARD_MAX_MM, BOARD_MIN_MM } from './limits';
@@ -21,6 +22,9 @@ export interface Range {
 /** What a picture's threshold can be: greys below it are dark. */
 export const THRESHOLD: Range = { min: 1, max: 255 };
 
+/** The id of a picture's threshold slider, so that a note can lead to it. */
+export const thresholdId = (kind: 'picture' | 'silhouette'): string => `${kind}-threshold`;
+
 /** What each field allows, and so what a stored setting must be inside to be taken back. */
 export const RANGES = {
   pieces: { min: 0, max: 1 },
@@ -35,6 +39,8 @@ export const RANGES = {
   bedWidthMm: { min: 100, max: 2000 },
   bedDepthMm: { min: 100, max: 2000 },
   bedHeightMm: { min: 50, max: 2000 },
+  // Never narrower than the room the solver keeps for a bare lamp holder.
+  fittingMm: { min: 2 * SOCKET_KEEP_OUT_MM, max: 400 },
 } as const satisfies Partial<Record<keyof Settings, Range>>;
 
 /**
@@ -89,11 +95,32 @@ export function checkNumber(text: string, min?: number, max?: number, unit?: str
 const UNIT_MM: Readonly<Record<string, number>> = { mm: 1, cm: 10, m: 1000 };
 const LENGTH = /^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*(mm|cm|m)?$/i;
 
+const NUMBER = String.raw`(\d+(?:[.,]\d*)?|[.,]\d+)`;
+const FOOT = String.raw`\s*(?:ft|feet|foot|['′’])`;
+const INCH = String.raw`\s*(?:inch|inches|in|["″”]|'')`;
+/** `4 ft`, `6' 6"`, `6'6`, `40 in`, `40"`. */
+const FEET = new RegExp(`^${NUMBER}${FOOT}(?:\\s*${NUMBER}(?:${INCH})?)?$`, 'i');
+const INCHES = new RegExp(`^${NUMBER}${INCH}$`, 'i');
+const INCH_MM = 25.4;
+
+/**
+ * Feet and inches in mm, for people who measure a wall in them; null when it is neither. A size is
+ * taken to the millimetre, as "1.219 m" is what the field then says; a small one stays exact.
+ */
+function imperial(text: string): number | null {
+  const num = (s: string | undefined): number => Number((s ?? '0').replace(',', '.'));
+  const inches = INCHES.exec(text);
+  const feet = inches ? null : FEET.exec(text);
+  if (!inches && !feet) return null;
+  const mm = INCH_MM * (inches ? num(inches[1]) : 12 * num(feet?.[1]) + num(feet?.[2]));
+  return mm >= 100 ? Math.round(mm) : Math.round(mm * 100) / 100;
+}
+
 /** From here up a field holds a size a person may think of in metres. */
 const METRES_FROM_MM = 1000;
 
 /**
- * What a typed length means, in mm: "1.5 m", "150cm", "2,4 m", and a number alone is millimetres. In
+ * What a typed length means, in mm: "1.5 m", "150cm", "2,4 m", "4 ft", and a number alone is millimetres. In
  * a field that reaches metres, a number alone that is out of range but right in metres or
  * centimetres is told how to say so, as the likelier slip; in millimetres too, for a phone's keypad
  * has no letters.
@@ -101,14 +128,15 @@ const METRES_FROM_MM = 1000;
 export function checkLength(text: string, min?: number, max?: number): NumberCheck {
   const typed = text.trim();
   const large = max === undefined || max >= METRES_FROM_MM;
-  const like = large ? '400 mm, 80 cm or 1.5 m' : '45 or 45 mm';
+  const like = large ? '400 mm, 1.5 m or 4 ft' : '45 or 45 mm';
   if (typed === '') return { ok: false, message: `Enter a size, like ${like}.` };
   const match = LENGTH.exec(typed);
-  if (!match) return { ok: false, message: `Not a size. Type it like ${like}.` };
-  const unit = match[2]?.toLowerCase();
-  const number = Number((match[1] ?? '').replace(',', '.'));
+  const other = match ? null : imperial(typed);
+  if (!match && other === null) return { ok: false, message: `Not a size. Type it like ${like}.` };
+  const unit = other === null ? match?.[2]?.toLowerCase() : 'ft';
+  const number = Number((match?.[1] ?? '').replace(',', '.'));
   // Micrometres mean nothing here, and 0.07 m is 70.00000000000001 mm.
-  const value = Math.round(number * (UNIT_MM[unit ?? 'mm'] ?? 1) * 1000) / 1000;
+  const value = other ?? Math.round(number * (UNIT_MM[unit ?? 'mm'] ?? 1) * 1000) / 1000;
   const inside = (v: number): boolean =>
     (min === undefined || v >= min) && (max === undefined || v <= max);
   if (inside(value)) return { ok: true, value };

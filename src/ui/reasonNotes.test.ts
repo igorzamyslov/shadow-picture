@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type SolveReason } from '../core/types';
-import { type ReasonContext, reasonNote } from './reasonNotes';
+import { type ReasonContext, pictureAdvice, reasonNote } from './reasonNotes';
 
 /** One of each code: the type fails to compile when the core adds one that is not here. */
 const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { code: C }> } = {
@@ -39,6 +39,7 @@ const CONTEXT: ReasonContext = {
   clusterPosition: 0.4,
   lampHeightMm: 150,
   leastLampHeightMm: 28,
+  pictureFirst: false,
 };
 const note = (code: SolveReason['code'], more: Partial<ReasonContext> = {}) =>
   reasonNote(REASONS[code], { ...CONTEXT, ...more });
@@ -79,6 +80,20 @@ describe('reasonNote', () => {
     const big = note('printer-too-low', { leastLampHeightMm: 90 });
     expect(big.action).toBeUndefined();
     expect(big.other?.kind).toBe('show-printer');
+  });
+
+  it('never promises that a size mends it, and offers none for a picture that is no clear shape', () => {
+    for (const reason of Object.values(REASONS))
+      expect(reasonNote(reason, CONTEXT).text).not.toMatch(/\bfix(es)?\b/);
+    expect(note('detail-too-fine').text).toContain('may not be enough');
+    for (const code of ['picture-too-small', 'no-lamp-room'] as const) {
+      expect(note(code).action?.kind).toBe('settings');
+      const poor = note(code, { pictureFirst: true });
+      expect(poor.action).toBeUndefined();
+      expect(poor.text).not.toMatch(/size/);
+    }
+    expect(pictureAdvice(true).action?.kind).toBe('show-threshold');
+    expect(pictureAdvice(true).other?.kind).toBe('choose-picture');
   });
 
   it('says a large size in metres', () => {

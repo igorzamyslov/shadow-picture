@@ -259,6 +259,11 @@
   gap: var(--s-8);
 }
 
+/* Choices too long to stand side by side. */
+.k-chips--stack {
+  flex-direction: column;
+}
+
 .k-chip {
   --k-bg: var(--sheet);
 

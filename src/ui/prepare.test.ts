@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Mask, type RasterImage } from '../core/raster';
-import { type Look, firstLook, otsu, prepare, toneOf, turned } from './prepare';
+import { type Look, firstLook, otsu, patches, prepare, speckled, toneOf, turned } from './prepare';
 
 type Rgb = readonly [number, number, number];
 
@@ -85,5 +85,36 @@ describe('trimming', () => {
     for (let x = 20; x < 180; x++) data[100 * 200 + x] = 0;
     const { mask } = prepare({ width: 200, height: 200, data }, 128, TRIM);
     expect(mask.width / mask.height).toBeLessThanOrEqual(2.05);
+  });
+});
+
+describe('a picture of one colour', () => {
+  it('is blank whatever the colour, and with the noise of a photograph', () => {
+    for (const v of [0, 90, 255])
+      expect(toneOf(square(grey(v), grey(v))).blank, String(v)).toBe(true);
+    expect(toneOf(square(grey(100), grey(106))).blank).toBe(true);
+    expect(toneOf(square(grey(100), grey(130))).blank).toBe(false);
+    // As bright as each other, but not the same colour.
+    expect(toneOf(square([255, 0, 0], [0, 76, 0])).blank).toBe(false);
+  });
+});
+
+describe('a picture of specks', () => {
+  /** Dots `step` pixels apart on a light ground, each `dot` wide. */
+  const dots = (size: number, step: number, dot: number): Mask => {
+    const data = new Uint8Array(size * size);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++)
+        if (x % step < dot && y % step < dot && x >= dot && y >= dot) data[y * size + x] = 1;
+    return { width: size, height: size, data };
+  };
+
+  it('is told from a shape, however large its file', () => {
+    expect(patches(dots(40, 10, 5))).toBe(9 + 1);
+    expect(speckled(dots(40, 10, 5))).toBe(false);
+    expect(speckled(dots(200, 20, 10))).toBe(true);
+    expect(speckled(dots(1600, 160, 80))).toBe(true);
+    const { tone, threshold } = toneOf(square(grey(0), grey(255)));
+    expect(speckled(prepare(tone, threshold, AUTO).mask)).toBe(false);
   });
 });
