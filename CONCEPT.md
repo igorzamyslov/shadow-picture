@@ -41,11 +41,12 @@ and has a vertical cliff where `b` jumps between bins (`cone.ts`).
 ray's shadow ends. Cone-topping inner pieces would build a volcano round the
 lamp, put the softest edges into the picture, and contradict the photos' low
 interior. So inner pieces are 4–12 mm with tilted tops, and the cluster's
-interior stays partly lit ("inner leak", ~30–35 % in scatter; reported).
+interior stays partly lit ("inner leak", about 30 % in scatter; reported).
 
 **Constant magnification.** Rim pieces sit at `r ≈ ρ·b_1(θ)`, so the cluster
 is the picture shrunk about the lamp by the cluster size `ρ` and `m ≈ 1/ρ`
-everywhere. Default `ρ = 0.55` (`m ≈ 1.8`); the UI offers 0.45–0.70.
+everywhere. Default `ρ = 0.55` (`m ≈ 1.8`); 0.45–0.70 works on a 400 mm board,
+and a larger picture allows less (§5).
 
 **Depth-staggered coverage.** A seam pass raises every bin at a seam between
 chips to coverage ≥ 2 with a chip further in or out (`0.7–1.3 × ρ·b`); being
@@ -59,16 +60,17 @@ penumbra of
 
 The axial term grows with `b/Lz` and dominates on a large picture; with the
 defaults it is 16.4 mm on the blob fixture. The picture is opened/closed at
-`max(penumbra/2, 1.5 mm)` before solving, and runs on a ray closer than
+`max(penumbra/4, 1.5 mm)` before solving, and runs on a ray closer than
 `max(10 mm, penumbra)` are merged: detail finer than the penumbra cannot
-survive and would only cost pieces.
+survive and would only cost pieces. A quarter, not the half first used: the
+wider opening rounded off tips (beaks, wing ends) that rim chips can reach.
 
 **Sensitivity to the lamp.** The shadow tip moves with the emitter:
 `dR/dLz = −b·(1/ρ − 1)/Lz` (about −2.5 mm per mm at `b = 120 mm`; a lower
 lamp makes the picture larger); a test pins the mean shift on a 110 mm disc
 for `Lz − 2 mm` below 12 mm. Constant magnification keeps this close to a
 uniform scaling. A lateral offset `δ` shifts the picture by about `(m − 1)·δ`.
-Hence the gnomon (§5) and the build guide's `Lz ± 1 mm` and hole `± 1 mm`.
+Hence the gnomon (§6) and the build guide's `Lz ± 1 mm` and hole `± 1 mm`.
 
 **Lamp position** (`chooseLamp`): among target points deep enough to clear
 the glass, the most star-shaped view with fewest later runs. If rim chips
@@ -77,24 +79,27 @@ warning says how much to enlarge the picture; the spec says to refuse.
 
 ## 2. Scatter mode (`scatter.ts`, `chips.ts`)
 
+`scatter.ts` runs the passes in order on one `Cluster` (`cluster.ts`: the
+pieces placed so far and what they cover); each pass has its module.
+
 Pieces are convex "chips" cut like offcuts: 4–6 straight sides with a parallel
 pair, ± 1.5 mm vertex jitter, length lognormal with median 25 mm (12–45 mm) at a
 400 mm board, aspect 1.5–3, never near-rotationally-symmetric. The few↔many
 dial sets a budget of 30–60 pieces and scales chip size.
 
-1. **Strays** (later runs, e.g. a detached wing): greedy chip cover per run,
+1. **Strays** (`strays.ts`; later runs, e.g. a detached wing): greedy chip cover per run,
    chips hugging the run's inner edge `a_k`, slid toward the lamp until they
    touch it. Done first because they need the room near the main run;
    uncovered bins are reported as dropped features.
-2. **Rim cover**: greedy set cover of first-run bins: for the widest
+2. **Rim cover** (`cover.ts`): greedy set cover of first-run bins: for the widest
    uncovered span, 16 seeded candidates near `ρ·b_1`, valid ones scored
    `bins covered − 20·max(0, r_out/r_in − 1.25)`; on failure shrink, then
    sweep depth. Bins nothing fits are reported INFEASIBLE.
-3. **Seams**: the depth-staggered second layer described above.
-4. **Grow, fill, grow**: placed chips are enlarged toward 1–3 mm from their
+3. **Seams** (`cover.ts`): the depth-staggered second layer described above.
+4. **Grow, fill, grow** (`fill.ts`): placed chips are enlarged toward 1–3 mm from their
    neighbours; low inner chips pack the largest holes left between the socket
    and `ρ·b_1`; a last growth pass closes what remains.
-5. **Repair** (`repair.ts`): steps 1–4 assume a point source. This pass
+5. **Repair** (`repair.ts`, on the running shadow in `ledger.ts`): steps 1–4 assume a point source. This pass
    simulates the soft shadow, finds lit patches of the picture beyond the
    cluster zone, and for each tries: stretch a cone-topped chip beside them
    over their rays, cone-top a low chip under them, or add a chip (at most 6).
@@ -120,8 +125,9 @@ Active when a silhouette B is given. The cluster _is_ B, tiled.
    geometric), count capped at 55–130. Masonry is level courses cut by B.
 3. **Heights**: the outermost tile on each ray is cone-topped (capped flat if a
    build rule would be broken, never below the cone where it is outermost).
-   Others are flat at 8–15 mm, 20 % tilted 8–20°, a 3–5 mm disc near the lamp,
-   and no two neighbours within 1 mm of each other. Every tile is re-checked
+   Others are flat at 6–16 mm, one in four tilted 10–25°, with a 3–5 mm disc
+   near the lamp; the best of up to 30 tries is kept so that neighbours differ
+   by 1.5 mm in mean height or by a few degrees. Every tile is re-checked
    against the build rules and dropped if it fails.
 4. Later runs past B's outline are not drawn; they are reported as dropped.
 
@@ -134,10 +140,11 @@ the sample is marched outward keeping the running maximum of
 `|q|·sz/(sz − H(q))`; a board point is dark for that sample iff the maximum
 before it reaches it. The average is the soft shadow; O(pixels) per sample,
 exact for a heightfield. A spread-out subset of samples runs everywhere; only
-the band where it disagrees gets the rest, and empty rays are skipped. Metrics
-use a 1 mm pitch, previews 0.5 mm. Tests hold it within 0.3 mm (mean) of an
-analytic point-source edge, and a brute-force ray march puts a solved disc's
-edge within 1 mm of the disc in ≥ 97 % of directions. Ambient light is display-only (the spec put it in the sim).
+the band where it disagrees gets the rest, and empty rays are skipped. At
+400 mm, metrics use a 1 mm pitch and previews 0.5 mm (larger boards: §5). Tests
+hold it within 0.3 mm (mean) of an analytic point-source edge, and a brute-
+force ray march puts a solved disc's edge within 1 mm of the disc in ≥ 97 % of
+directions. Ambient light is display-only (the spec put it in the sim).
 
 **Metrics** (`metrics.ts`). A pixel is dark at ≥ 50 % emitter occlusion.
 Scored against the raw picture the user drew, not the filtered profile; pixels
@@ -149,7 +156,51 @@ error (where the 50 % contour ends along each ray, to the nearest picture
 edge, mean and p95), per-run coverage, plus pieces, tallest piece and a
 filament estimate (1.2 mm walls, 0.8 mm skins, 15 % infill, PLA).
 
-## 5. Build rules and kit
+## 5. Sizes, from a card to a ceiling (`scale.ts`, `sizes.ts`)
+
+Nothing caps the board. Three kinds of length are kept apart:
+
+- **Set by printer, bulb or hand** (narrowest footprint, gap, glass clearance,
+  socket): the same millimetres at any size.
+- **Set by the eye** (raster pitches, filter floors, lit patches worth
+  mending): tuned at 400 mm and multiplied by `long side / 400`, never below 1.
+- **Block size**: grows with the cluster until the printer's bed stops it.
+
+**Pitches.** The solver raster is 0.5 mm up to 400 mm, then 800 pixels along
+the longer side; metrics 1 mm, then 400 pixels; the lamp search 2 mm, then 200;
+printed tops 1 mm, then a 400th of the longer side. So the rasters, and with
+them the errors as a share of the picture, stay the same at any size.
+
+**Bed cap** (`maxPieceMm`: width, depth, height). Blocks that would outgrow it
+are drawn at 60–100 % of the limit and there are more of them, so they still
+vary. If the rim needs blocks taller than the printer, the solve says which
+printer height or lamp height would do.
+
+**Cluster range** (`clusterRange`). The blur is relatively smaller on a big
+picture, so the blocks may stand closer round the lamp. The least `ρ` is where
+the first of these gives out: blur relative to the picture as at 0.45 on
+400 mm; blocks slim enough to topple; the clearance round the glass; the
+height under the lamp or in the printer. A size outside the range is brought
+to its nearer end.
+
+**Lamp height** (`suggestLampHeight`): `40·√(long side / 400)` mm, less if the
+printer is low. From 40 to 300 mm the match changes by under 1 %; low lamps
+blur more, high ones need tall blocks, and the two limits on `ρ` meet there.
+
+| long side | lamp height | cluster range | pieces | largest | IoU   | time   |
+| --------- | ----------- | ------------- | ------ | ------- | ----- | ------ |
+| 400 mm    | 40 mm       | 0.45–0.70     | 42     | 47 mm   | 0.982 | 0.25 s |
+| 1.2 m     | 69 mm       | 0.29–0.70     | 44     | 162 mm  | 0.984 | 0.27 s |
+| 3 m       | 110 mm      | 0.18–0.70     | 58     | 220 mm  | 0.986 | 0.36 s |
+| 6 m       | 155 mm      | 0.14–0.70     | 229    | 220 mm  | 0.986 | 0.54 s |
+| 10 m      | 200 mm      | 0.11–0.70     | 552    | 220 mm  | 0.987 | 1.6 s  |
+
+(head, scatter, `ρ = 0.55`, seed 1, bed 220 × 220 × 250 mm.) At 10 m that is
+95 kg of filament; at the least `ρ` about 15 kg, with the same match. Mosaics
+are slower: up to 3.7 s at 10 m. At 150 mm a mosaic no longer fits
+round the bulb.
+
+## 6. Build rules and kit
 
 **Rules** (`rules.ts`, re-checked independently of the solvers): footprint
 inradius ≥ 2 mm, area ≥ 25 mm²; chips convex (mosaic tiles may not be);
@@ -180,7 +231,7 @@ tick on the template. The spec's debossed id and 0.4 mm base chamfer are not
 implemented; identity comes from the plate map and from each chip fitting only
 its own outline.
 
-## 6. Interface
+## 7. Interface
 
 The UI uses the design system of the sibling boardgame-insert-generator:
 tokens, self-hosted Bricolage Grotesque and Figtree, a header with one
@@ -191,47 +242,54 @@ solver vocabulary). Pictures are dropped or pasted, shown as given and as a
 shadow, and can be inverted; rare settings sit under More options. Settings
 persist in the browser; pictures, shuffle and a hand-placed lamp do not.
 
-## 7. Measured results
+## 8. Measured results
 
-`npm run render`, 400 mm board, default scene and dials, seed 1 (mosaic cases
-use the 1.1 mm mosaic gap; the app's default gap is 1.0 mm). "Beyond" means
-outside the cluster zone. bird-thin is the bird with a thinner wing.
+400 mm board, default scene and dials, mean ± sd over seeds 1–8 (mosaic cases
+use a 1.1 mm gap; the app's default is 1.0 mm). "Beyond" means outside the
+cluster zone. bird-thin is the bird with a thinner wing. Times are from a
+laptop that was busy with other work.
 
-| case                          | pieces | IoU beyond | lit beyond      | outline mean / p95 | tallest | filament | time    |
-| ----------------------------- | ------ | ---------- | --------------- | ------------------ | ------- | -------- | ------- |
-| blob (scatter)                | 42     | 0.990      | 49 mm² (0.2 %)  | 0.4 / 0.9 mm       | 29.0 mm | 119 g    | 515 ms  |
-| head (scatter)                | 44     | 0.982      | 78 mm² (0.3 %)  | 0.5 / 1.0 mm       | 28.7 mm | 126 g    | 512 ms  |
-| bird (scatter)                | 48     | 0.950      | 238 mm² (1.0 %) | 0.6 / 1.4 mm       | 31.7 mm | 114 g    | 630 ms  |
-| bird-thin (scatter)           | 39     | 0.870      | 967 mm² (8.7 %) | 0.5 / 1.3 mm       | 29.4 mm | 56 g     | 516 ms  |
-| head + heart (mosaic, shards) | 61     | 0.972      | 265 mm² (1.3 %) | 0.6 / 1.5 mm       | 29.7 mm | 127 g    | 1006 ms |
-| head + disc (mosaic, masonry) | 53     | 0.978      | 169 mm² (0.8 %) | 0.5 / 1.2 mm       | 28.0 mm | 111 g    | 795 ms  |
+| case                          | pieces | IoU beyond    | lit beyond    | outline mean / p95 | tallest | filament | time   |
+| ----------------------------- | ------ | ------------- | ------------- | ------------------ | ------- | -------- | ------ |
+| blob (scatter)                | 40 ± 3 | 0.991 ± 0.001 | 0.19 ± 0.03 % | 0.4 / 0.9 mm       | 28.5 mm | 110 g    | 226 ms |
+| head (scatter)                | 42 ± 2 | 0.982 ± 0.001 | 0.27 ± 0.04 % | 0.5 / 1.0 mm       | 30.2 mm | 125 g    | 242 ms |
+| bird (scatter)                | 44 ± 2 | 0.951 ± 0.002 | 1.39 ± 0.18 % | 0.5 / 1.3 mm       | 31.4 mm | 104 g    | 358 ms |
+| bird-thin (scatter)           | 39 ± 3 | 0.891 ± 0.005 | 6.20 ± 0.52 % | 0.5 / 1.1 mm       | 31.0 mm | 57 g     | 385 ms |
+| star (scatter)                | 49 ± 2 | 0.927 ± 0.003 | 1.15 ± 0.08 % | 0.8 / 2.4 mm       | 31.8 mm | 137 g    | 440 ms |
+| head + heart (mosaic, shards) | 61 ± 0 | 0.970 ± 0.002 | 1.33 ± 0.21 % | 0.6 / 1.5 mm       | 30.6 mm | 129 g    | 636 ms |
+| head + disc (mosaic, masonry) | 59 ± 4 | 0.978 ± 0.001 | 0.81 ± 0.02 % | 0.5 / 1.2 mm       | 28.0 mm | 116 g    | 425 ms |
 
-Bird: 7 strays, 9 repairs, wing (run 2) 31/35 bins and 94 % dark, gate
-×1.18. bird-thin: 13 strays, 10 repairs, wing 62/78 bins and 75 % dark, 28
-bins infeasible, gate ×1.82. Inner leak 0.29–0.35 in scatter (bird-thin 0.48),
-0.07–0.09 in mosaic; B 86–87 % tiled (99.6 % counting gaps), `ρ` 0.64–0.65.
+The wing (run 2) is 88 ± 2 % dark on the bird and 75 ± 2 % on bird-thin, where
+38 ± 8 bins stay infeasible. Inner leak is 0.29–0.37 in scatter (bird-thin
+0.48) and 0.06–0.09 in mosaic; B is 86–87 % tiled at seed 1 (99.6 % counting
+gaps), `ρ` 0.64–0.65.
 
-Dev aids in `tools/`: `seeds.ts` (metrics over several seeds), `leak.ts`
-(lit picture beyond the cluster split by cause, and the floor with an ideal
-blocker per bin), `profile.ts` (time by stage), `bench-sim.ts`, `dbg.ts`.
+Dev aids in `tools/`: `seeds.ts` (mean ± sd over 8 seeds), `leak.ts` (lit
+picture beyond the cluster split by cause, and what an ideal blocker per bin
+would leave), `profile.ts` (time by stage), `bench-sim.ts`, `render.ts`.
 
-## 8. Limits
+## 9. Limits
 
-- **Thin or detached features** come out worst: the bird's wing is 94 % dark
-  at seed 1, about 88 % over seeds. Beyond the main run `tools/leak.ts` puts
-  the floor (ideal blocker per bin) at 105 mm² (~0.5 %) against 209 mm² actual
-  on the bird, 324 mm² (~3 %) against 770 mm² on bird-thin; mosaic mode does
-  not draw them at all.
+- **Thin or detached features** come out worst (the wings above). Beyond the
+  main run, `tools/leak.ts` finds 277 mm² lit on the bird where an ideal blocker
+  per bin would leave 65 mm², and 613 against 123 mm² on bird-thin (means over
+  8 seeds). An earlier version put that floor at 3 % of bird-thin; most of it
+  was the wider filter dropping the tips, not physics. What is left is mainly
+  strips no chip stands in front of. Mosaic mode does not draw them at all.
+- **Large pictures** are bright only near the lamp: one bulb close to the board
+  lights a point metres away weakly and at a grazing angle. The simulation
+  scores shape, not brightness, so it does not show this.
+- **Large masonry** on a small bed leaves thin light lines along its courses:
+  1.7 % lit at 10 m.
 - **Lamp height** is the number the picture is most sensitive to (§1). Without
   calibration a few mm of error visibly scales and shifts the outline.
 - **Rim chips** are spaced fairly evenly, which reads less like a heap of
   offcuts than the photos.
-- **Solve time** is 0.5–0.6 s in scatter mode and 0.8–1.0 s in mosaic mode.
 - **No physical print has been built yet.** All numbers are simulated.
 - **Out of scope**: photos 9–10 (cubes floating on pegs drawing an outline
   with streaks) need pegs and pieces spread over the whole board.
 
-## 9. Approaches tried and dropped
+## 10. Approaches tried and dropped
 
 **Voxel loft-carving** over wall-anchored pillars (`c619ee6`): point-light
 only, could lower a column but never raise one. **Flat tiles on pegs**:
