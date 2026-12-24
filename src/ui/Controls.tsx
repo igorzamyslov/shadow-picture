@@ -4,7 +4,8 @@
  * insert generator's progressive disclosure: no mode switch), because the defaults match the
  * photographed blocks and most people should never need to touch them. More options says how many
  * of its settings differ from their defaults, gives each one "Back to <default>", and "Reset all"
- * can be undone.
+ * can be undone. On a phone the rail is a sheet that peeks over the foot of the screen, so the
+ * blocks, which are changed while looking at the view, come before the pictures.
  *
  * A first visit, with no picture yet, has nothing to adjust: the rail says what the three steps are
  * and the stage holds the one place to start (the insert generator's first visit).
@@ -12,8 +13,8 @@
 
 import { type JSX, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { type BoardExtents } from '../core/types';
-import { BackTo, ChangedDot, CheckRow, NumberField, Slider } from './Fields';
+import { type Scene } from '../core/types';
+import { BackTo, ChangedDot, NumberField, Slider } from './Fields';
 import {
   RANGES,
   checkNumber,
@@ -28,9 +29,12 @@ import { Button } from './kit/Button';
 import { Disclosure } from './kit/Disclosure';
 import { Segmented } from './kit/Segmented';
 import { lampProblems } from './lampRules';
+import { KitButton } from './KitButton';
 import { type ThemeChoice } from './persist';
+import { type Look } from './prepare';
 import {
   DEFAULT_SETTINGS,
+  GNOMON_BEST_MM,
   GNOMON_RADIUS_MM,
   type Settings,
   changedCount,
@@ -44,8 +48,8 @@ const TILE_STYLE_WORDS: Record<Settings['tileStyle'], string> = {
 
 export interface ControlsProps {
   readonly settings: Settings;
-  /** The board, as wide and high as the picture makes it: where a lamp can stand. */
-  readonly board: BoardExtents;
+  /** The board, as wide and high as the picture makes it, and the lamp on it. */
+  readonly scene: Scene;
   readonly onChange: (patch: Partial<Settings>) => void;
   readonly picture: PictureView | null;
   readonly silhouette: PictureView | null;
@@ -59,16 +63,19 @@ export interface ControlsProps {
   readonly onClearSilhouette: () => void;
   readonly onExample: (withSilhouette: boolean) => void;
   readonly onShuffle: () => void;
-  readonly invertPicture: boolean;
-  readonly invertSilhouette: boolean;
+  readonly onLookPicture: (look: Look) => void;
+  readonly onLookSilhouette: (look: Look) => void;
   readonly onInvertPicture: (invert: boolean) => void;
   readonly onInvertSilhouette: (invert: boolean) => void;
+  readonly onKit: (file: File) => void;
+  readonly phone: boolean;
   readonly theme: ThemeChoice;
   readonly onTheme: (choice: ThemeChoice) => void;
   /** Put More options' settings back to their defaults. */
   readonly onReset: () => void;
-  /** Put the settings back as they were (Undo after Reset all). */
-  readonly onRestore: (settings: Settings) => void;
+  /** Reset all was the last change: it can be undone in its place. */
+  readonly justReset: boolean;
+  readonly onUndoReset: () => void;
   /** The result's details, under the controls. */
   readonly details: ReactNode;
 }
@@ -128,25 +135,11 @@ function FirstVisitRail(props: ControlsProps): JSX.Element {
 }
 
 export function Controls(props: ControlsProps): JSX.Element {
-  const { settings, picture, silhouette } = props;
-  const [undo, setUndo] = useState<Settings | null>(null);
+  const { settings, picture, silhouette, onChange } = props;
   const mosaic = silhouette !== null;
   if (picture === null) return <FirstVisitRail {...props} />;
-  // Any other change ends the chance to undo Reset all.
-  const onChange = (p: Partial<Settings>): void => {
-    setUndo(null);
-    props.onChange(p);
-  };
-  const withUndo: ControlsProps = {
-    ...props,
-    onChange,
-    onReset: (): void => {
-      setUndo(settings);
-      props.onReset();
-    },
-  };
-  return (
-    <div className="rail-body">
+  const pictures = (
+    <>
       <section className="rail-section" aria-labelledby="rail-picture">
         <h2 id="rail-picture" className="rail-head">
           Picture
@@ -157,6 +150,8 @@ export function Controls(props: ControlsProps): JSX.Element {
           hint="The shadow you want: a dark shape on a light ground. Drop it here or paste it."
           picture={picture}
           onFile={props.onPicture}
+          onLook={props.onLookPicture}
+          onInvert={props.onInvertPicture}
           onReject={props.onPictureReject}
           error={props.pictureError}
         />
@@ -182,6 +177,9 @@ export function Controls(props: ControlsProps): JSX.Element {
             Head and heart
           </button>
         </p>
+        <p className="rail-examples">
+          Or go on with one you made: <KitButton link onKit={props.onKit} />
+        </p>
       </section>
 
       <section className="rail-section" aria-labelledby="rail-silhouette">
@@ -194,63 +192,65 @@ export function Controls(props: ControlsProps): JSX.Element {
           hint="A second picture for the blocks themselves to form, seen with the lamp off."
           picture={silhouette}
           onFile={props.onSilhouette}
+          onLook={props.onLookSilhouette}
+          onInvert={props.onInvertSilhouette}
           onReject={props.onSilhouetteReject}
           onClear={props.onClearSilhouette}
           error={props.silhouetteError}
         />
       </section>
-
-      <section className="rail-section" aria-labelledby="rail-blocks">
-        <h2 id="rail-blocks" className="rail-head">
-          Blocks
-        </h2>
-        <Slider
-          label="How many blocks"
-          value={settings.pieces}
-          {...RANGES.pieces}
-          step={0.05}
-          ends={['few', 'many']}
-          valueText={piecesWords}
-          onCommit={(pieces): void => {
-            onChange({ pieces });
-          }}
-        />
-        <Slider
-          label="Cluster size"
-          value={clampTo(settings.clusterSize, RANGES.clusterSize)}
-          {...RANGES.clusterSize}
-          step={0.01}
-          ends={['compact', 'spread']}
-          valueText={clusterWords}
-          blockedReason={
-            mosaic
-              ? 'With a silhouette, the blocks take its size. Remove it to set the size here.'
-              : undefined
-          }
-          onCommit={(clusterSize): void => {
-            onChange({ clusterSize });
-          }}
-        />
-        <Button variant="secondary" icon="shuffle" onClick={props.onShuffle}>
-          Shuffle the blocks
-        </Button>
-      </section>
+    </>
+  );
+  const blocks = (
+    <section className="rail-section" aria-labelledby="rail-blocks">
+      <h2 id="rail-blocks" className="rail-head">
+        Blocks
+      </h2>
+      <Slider
+        label="How many blocks"
+        value={settings.pieces}
+        {...RANGES.pieces}
+        step={0.05}
+        ends={['few', 'many']}
+        valueText={piecesWords}
+        onCommit={(pieces): void => {
+          onChange({ pieces });
+        }}
+      />
+      <Slider
+        label="Cluster size"
+        value={clampTo(settings.clusterSize, RANGES.clusterSize)}
+        {...RANGES.clusterSize}
+        step={0.01}
+        ends={['compact', 'spread']}
+        valueText={clusterWords}
+        blockedReason={
+          mosaic
+            ? 'With a silhouette, the blocks take its size. Remove it to set the size here.'
+            : undefined
+        }
+        onCommit={(clusterSize): void => {
+          onChange({ clusterSize });
+        }}
+      />
+      <Button variant="secondary" icon="shuffle" onClick={props.onShuffle}>
+        Shuffle the blocks
+      </Button>
+    </section>
+  );
+  return (
+    <div className="rail-body">
+      {props.phone ? blocks : pictures}
+      {props.phone ? pictures : blocks}
 
       <div className="rail-disclosures">
         {props.details}
         <Disclosure
           title="More options"
-          summary="Board, lamp, picture, appearance"
+          summary="Board, lamp, appearance"
           changed={changedCount(settings)}
         >
-          <MoreOptions
-            {...withUndo}
-            mosaic={mosaic}
-            undo={undo}
-            onUndone={(): void => {
-              setUndo(null);
-            }}
-          />
+          <MoreOptions {...props} mosaic={mosaic} />
         </Disclosure>
       </div>
 
@@ -331,75 +331,31 @@ function ChoiceSetting<T extends string>(props: {
   );
 }
 
-function MoreOptions(
-  props: ControlsProps & {
-    readonly mosaic: boolean;
-    readonly undo: Settings | null;
-    readonly onUndone: () => void;
-  },
-): JSX.Element {
-  const { settings, onChange, mosaic, undo } = props;
+function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.Element {
+  const { settings, scene, onChange, mosaic, justReset } = props;
   const [tip, setTip] = useState('');
   const undoRef = useRef<HTMLButtonElement | null>(null);
   const resetRef = useRef<HTMLButtonElement | null>(null);
   const lampRef = useRef<HTMLDivElement | null>(null);
-  const reachX = lampReach(props.board.width);
-  const reachY = lampReach(props.board.height);
+  const reachX = lampReach(scene.board.width);
+  const reachY = lampReach(scene.board.height);
   const changed = changedCount(settings);
   const problem = gnomonProblem(tip);
   const typedTip = checkNumber(tip);
   const calibrated = typedTip.ok ? lampHeightFromGnomon(typedTip.value) : null;
 
   // Reset all goes with the changes: the keyboard moves to its Undo, and back to Reset all after Undo.
-  const hadUndo = useRef(false);
+  // Only when the focus went with them: Undo in the header, or its keys, leave it where it is.
+  const wasReset = useRef(justReset);
   useEffect(() => {
-    if (undo !== null) undoRef.current?.focus();
-    else if (hadUndo.current) resetRef.current?.focus();
-    hadUndo.current = undo !== null;
-  }, [undo]);
+    if (wasReset.current === justReset) return;
+    wasReset.current = justReset;
+    if (document.activeElement !== document.body) return;
+    (justReset ? undoRef : resetRef).current?.focus();
+  }, [justReset]);
 
-  const grey = (v: number): string => `${String(Math.round((100 * v) / 255))} % grey`;
   return (
     <>
-      <Group title="Picture">
-        <div className="k-field">
-          <Slider
-            label="Black threshold"
-            changed={settings.threshold !== DEFAULT_SETTINGS.threshold}
-            value={settings.threshold}
-            {...RANGES.threshold}
-            step={1}
-            ends={['less is dark', 'more is dark']}
-            format={grey}
-            onCommit={(threshold): void => {
-              onChange({ threshold });
-            }}
-          />
-          {settings.threshold !== DEFAULT_SETTINGS.threshold && (
-            <BackTo
-              words={grey(DEFAULT_SETTINGS.threshold)}
-              name="Black threshold"
-              onBack={(): void => {
-                onChange({ threshold: DEFAULT_SETTINGS.threshold });
-              }}
-            />
-          )}
-        </div>
-        <CheckRow
-          label="Invert the picture"
-          hint="For a light shape on a dark ground."
-          checked={props.invertPicture}
-          onChange={props.onInvertPicture}
-        />
-        {mosaic && (
-          <CheckRow
-            label="Invert the silhouette"
-            checked={props.invertSilhouette}
-            onChange={props.onInvertSilhouette}
-          />
-        )}
-      </Group>
-
       <Group title="Board">
         <div className="opt-grid">
           <NumberField
@@ -483,9 +439,9 @@ function MoreOptions(
             }}
           />
         </div>
-        {lampProblems(settings).map((p) => (
+        {lampProblems(scene).map((p) => (
           // Not an alert: the status heading reads the same sentence out.
-          <div key={p.code} className="opt-fix">
+          <div key={p.key} className="opt-fix">
             <p className="k-field__error">{p.text}</p>
             <Button
               variant="secondary"
@@ -551,6 +507,10 @@ function MoreOptions(
           Print gnomon.stl from the kit, stand it {String(GNOMON_RADIUS_MM)} mm from the lamp, light
           the lamp and measure from the lamp to the tip of the post's shadow.
         </p>
+        <p className="opt-hint">
+          For a light more than about {String(GNOMON_BEST_MM)} mm up the post tells too little:
+          measure from the board to the middle of the glow, and type that in "Height of the light".
+        </p>
         <div className="opt-row">
           <div className="k-field">
             <label className="k-field__label" htmlFor="gnomon-tip">
@@ -598,18 +558,10 @@ function MoreOptions(
       </Group>
 
       <div className="opt-reset">
-        {undo !== null ? (
+        {justReset ? (
           <p className="opt-undo" role="status">
             <span>The options are back to their defaults.</span>
-            <button
-              ref={undoRef}
-              type="button"
-              className="link"
-              onClick={(): void => {
-                props.onRestore(undo);
-                props.onUndone();
-              }}
-            >
+            <button ref={undoRef} type="button" className="link" onClick={props.onUndoReset}>
               Undo
             </button>
           </p>

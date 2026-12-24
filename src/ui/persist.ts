@@ -1,6 +1,6 @@
 /**
  * What this browser remembers: the settings and the colour scheme. Never the pictures (they can be
- * large and private), and never what only makes sense for one picture: the shuffle and a lamp the
+ * large and private), and never what only makes sense for one picture: how it is read, the shuffle and a lamp the
  * person placed by hand (`SESSION_ONLY`); a new visit starts those from their defaults. Storage that
  * is blocked, full or damaged gives the defaults, and a stored value of the wrong type or outside
  * its field's range is ignored field by field, so a setting added later never breaks a load. A lamp
@@ -34,22 +34,30 @@ function inRange(key: string, v: number): boolean {
   return Number.isFinite(v) && (!range || (v >= range.min && v <= range.max));
 }
 
+/**
+ * Settings from outside (this browser's storage, a kit's file), field by field: a value of the wrong
+ * type or outside its field's range gives the default, and so does a lamp no solve can run with.
+ */
+export function readSettings(stored: object, skip: readonly (keyof Settings)[] = []): Settings {
+  const out: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+  for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) {
+    if ((skip as readonly string[]).includes(key)) continue;
+    const v: unknown = (stored as Record<string, unknown>)[key];
+    if (typeof fallback === 'number' && typeof v === 'number' && inRange(key, v)) out[key] = v;
+    else if (typeof fallback === 'boolean' && typeof v === 'boolean') out[key] = v;
+    else if (key === 'tileStyle' && (v === 'shards' || v === 'masonry')) out[key] = v;
+  }
+  const settings = out as unknown as Settings;
+  return lampFits(settings) ? settings : { ...settings, ...lampOf(DEFAULT_SETTINGS) };
+}
+
 export function loadSettings(): Settings {
   try {
     const raw = storage()?.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const stored: unknown = JSON.parse(raw);
     if (typeof stored !== 'object' || stored === null) return DEFAULT_SETTINGS;
-    const out: Record<string, unknown> = { ...DEFAULT_SETTINGS };
-    for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) {
-      if ((SESSION_ONLY as readonly string[]).includes(key)) continue;
-      const v: unknown = (stored as Record<string, unknown>)[key];
-      if (typeof fallback === 'number' && typeof v === 'number' && inRange(key, v)) out[key] = v;
-      else if (typeof fallback === 'boolean' && typeof v === 'boolean') out[key] = v;
-      else if (key === 'tileStyle' && (v === 'shards' || v === 'masonry')) out[key] = v;
-    }
-    const settings = out as unknown as Settings;
-    return lampFits(settings) ? settings : { ...settings, ...lampOf(DEFAULT_SETTINGS) };
+    return readSettings(stored, SESSION_ONLY);
   } catch {
     return DEFAULT_SETTINGS;
   }

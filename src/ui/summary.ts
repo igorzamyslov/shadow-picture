@@ -1,21 +1,19 @@
 /**
  * The result in plain words: the headline (how well the shadow matches and what it takes to build),
  * the notes that need the person's attention, each with a way out where there is one, and the
- * details behind a disclosure. Every sentence is built here from the report's structured fields
- * (`assembly.metrics`, `assembly.report`); the solver's own `report.notes` are diagnostics and are
- * never shown. One noun for what is printed: "blocks". Estimates say "about"; nothing is glossed.
+ * details behind a disclosure. Every sentence is built from structured fields: the core's verdict
+ * (`assembly.status` and `reasons`, worded in `reasonNotes.ts`), the metrics and the report's
+ * numbers. The solver's own `report.notes` are diagnostics and are never shown.
+ * One noun for what is printed: "blocks". Estimates say "about"; nothing is glossed.
  */
 
-import { type Assembly, type Piece } from '../core/types';
+import { type SolveInputError } from '../core/solve';
+import { type Assembly, type Metrics, type Piece } from '../core/types';
+import { type Note, reasonNote } from './reasonNotes';
+import { count, mm, percent } from './words';
 
 /** 1.75 mm filament: mm³ per metre. */
 const FILAMENT_MM3_PER_M = Math.PI * 0.875 ** 2 * 1000;
-/** The largest board the settings allow (Controls' board field). */
-export const BOARD_MAX_MM = 1200;
-/** The smallest board the settings allow. */
-export const BOARD_MIN_MM = 150;
-/** The board the examples and the defaults are drawn for. */
-export const BOARD_DEFAULT_MM = 400;
 
 /**
  * Under this share of the picture matched, the headline says "only" and names the likely cause.
@@ -24,21 +22,6 @@ export const BOARD_DEFAULT_MM = 400;
 export const LOW_MATCH = 0.6;
 /** Under this, the blocks cast too little of the picture to be worth printing: Download is blocked. */
 export const UNUSABLE_MATCH = 0.2;
-/** A silhouette that sticks out this far is worth a fix of its own. */
-const OVERHANG_FIX = 0.05;
-
-export type NoteAction =
-  | { readonly kind: 'board'; readonly label: string; readonly boardLongMm: number }
-  | { readonly kind: 'remove-silhouette'; readonly label: string }
-  | { readonly kind: 'auto-lamp'; readonly label: string };
-
-export interface Note {
-  /** Said in bold first: what is wrong, in a few words. */
-  readonly title: string;
-  readonly text: string;
-  /** A change that answers it, when one is well defined. */
-  readonly action?: NoteAction;
-}
 
 export interface DetailRow {
   readonly label: string;
@@ -55,25 +38,6 @@ export interface Summary {
   readonly blocked?: string;
 }
 
-/**
- * A share as a percentage that never rounds to a claim it has not earned: 0.997 is "99.7 %", not
- * "100 %", and 0.004 is "0.4 %", not "0 %".
- */
-export function percent(v: number): string {
-  const p = 100 * v;
-  let s = p.toFixed(0);
-  if ((s === '100' && p < 100) || (s === '0' && p > 0)) s = p.toFixed(1);
-  if (s === '100.0' && p < 100) s = '99.9';
-  if (s === '0.0' && p > 0) return 'under 0.1 %';
-  return `${s} %`;
-}
-
-/** "1 block", "2 blocks". */
-export function count(n: number, one: string, many = `${one}s`): string {
-  return `${String(n)} ${n === 1 ? one : many}`;
-}
-
-const mm = (v: number, digits = 0): string => `${v.toFixed(digits)} mm`;
 /** Profile bins → degrees of direction round the lamp. */
 const degrees = (bins: number, total: number): string =>
   `${((360 * bins) / Math.max(1, total)).toFixed(0)}°`;
@@ -94,19 +58,6 @@ function clusterExtent(pieces: readonly Piece[]): { w: number; h: number } | nul
   return x1 > x0 ? { w: x1 - x0, h: y1 - y0 } : null;
 }
 
-/** A bigger board, rounded up to 10 mm, when one is allowed. */
-function boardAction(boardLongMm: number, scale: number): NoteAction | undefined {
-  const bigger = Math.ceil((boardLongMm * scale) / 10) * 10;
-  return bigger <= BOARD_MAX_MM && bigger > boardLongMm
-    ? { kind: 'board', label: `Use a ${String(bigger)} mm board`, boardLongMm: bigger }
-    : undefined;
-}
-
-/** No dark part of the picture can hide the bulb: the solver found no place for the lamp. */
-function noLampRoom(a: Assembly): boolean {
-  return a.pieces.length === 0 && a.profile.runs.every((runs) => runs.length === 0);
-}
-
 /**
  * The parts of the picture away from the main one that no block draws, or draws in part: one note
  * for each kind, however many parts there are.
@@ -115,7 +66,9 @@ function separateParts(a: Assembly): Note[] {
   const out: Note[] = [];
   const { bins } = a.profile;
   const dropped = a.report.droppedFeatures;
-  const missing = dropped.filter((d) => d.uncoveredBins >= d.bins);
+  // Left out for want of blocks: said by its own reason, with the slider that brings them back.
+  const overBudget = a.reasons.some((r) => r.code === 'parts-over-budget');
+  const missing = overBudget ? [] : dropped.filter((d) => d.uncoveredBins >= d.bins);
   const partly = dropped.filter((d) => d.uncoveredBins < d.bins);
   const widest = (parts: typeof dropped): string =>
     degrees(Math.max(...parts.map((d) => d.bins)), bins);
@@ -166,58 +119,35 @@ export function mergeNotes(notes: readonly Note[]): Note[] {
 /** What tells one note from another: its words, so a hidden note is back when its numbers change. */
 export const noteKey = (n: Pick<Note, 'title' | 'text'>): string => `${n.title} ${n.text}`;
 
-function notesOf(a: Assembly, boardLongMm: number, autoLamp: boolean): Note[] {
+function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
+  const { report, metrics, profile, reasons } = a;
+  const context = {
+    // The result's own board, not the setting: a fix pressed twice must ask for the same board twice.
+    boardLongMm: Math.max(a.scene.board.width, a.scene.board.height),
+    mode: a.mode,
+    autoLamp: inputs.autoLamp,
+    ownThreshold: inputs.ownThreshold,
+    pieces: inputs.pieces,
+    clusterSize: inputs.clusterSize,
+  };
   const out: Note[] = [];
-  const { report, metrics, profile } = a;
-  if (noLampRoom(a)) {
-    out.push(
-      autoLamp
-        ? {
-            title: 'There is no room for the lamp.',
-            text: 'No dark part of the picture is wide enough to hide the bulb. Try a bolder picture, or a smaller glass in More options.',
-          }
-        : {
-            title: 'The lamp is not on the picture.',
-            text: 'No dark part of the picture is round the place you put it. Click a dark part of the board, or let the app find the best spot.',
-            action: { kind: 'auto-lamp', label: 'Use the best spot' },
-          },
-    );
+  for (const reason of reasons) {
+    // The headline says how poor the match is; as a note it only helps when nothing else explains it.
+    if (reason.code === 'poor-match' && out.length > 0) continue;
+    out.push(reasonNote(reason, context));
   }
-  const overhang = report.silhouetteOverhang ?? 0;
-  if (overhang > 0.002) {
-    const action: NoteAction | undefined =
-      overhang < OVERHANG_FIX
-        ? undefined
-        : boardLongMm < BOARD_DEFAULT_MM
-          ? {
-              kind: 'board',
-              label: `Use a ${String(BOARD_DEFAULT_MM)} mm board`,
-              boardLongMm: BOARD_DEFAULT_MM,
-            }
-          : { kind: 'remove-silhouette', label: 'Remove the silhouette' };
-    out.push({
-      title: 'The silhouette sticks out of the picture.',
-      text: `${percent(overhang)} of it lies outside the picture's outline, so the blocks there cast shadow where the picture has none. A smaller silhouette, or a bigger board, avoids it.`,
-      ...(action ? { action } : {}),
-    });
-  }
-  if (report.lampGate) {
-    const scale = report.lampGate.scaleNeeded;
-    const action = boardAction(boardLongMm, scale);
-    out.push({
-      title: 'The picture is small for the lamp.',
-      text: `The blocks crowd the bulb, so the shadow's edge goes soft. A board about ${scale.toFixed(1)} times as big fixes it.`,
-      ...(action ? { action } : {}),
-    });
-  }
-  if (report.infeasibleBins > 0) {
+  // The same directions out of reach, already explained by their cause.
+  const explained = reasons.some(
+    (r) => r.code === 'lamp-too-high' || r.code === 'picture-too-small',
+  );
+  if (report.infeasibleBins > 0 && !explained) {
     out.push({
       title: 'Some of the outline is out of reach.',
       text: `In ${degrees(report.infeasibleBins, profile.bins)} of directions round the lamp no block reaches the outline, so the shadow stops short there.`,
     });
   }
   out.push(...separateParts(a));
-  if (metrics.tallestMm > 0 && metrics.spill > 0.05) {
+  if (a.status !== 'not-scorable' && metrics.tallestMm > 0 && metrics.spill > 0.05) {
     out.push({
       title: 'Some shadow spills over.',
       text: `${percent(metrics.spill)} of the picture's area in shadow lands outside its outline.`,
@@ -236,28 +166,14 @@ function lampWhere(a: Assembly): string {
   return `${mm(heightMm)} above the board, ${at}`;
 }
 
-export interface SummaryInputs {
-  readonly elapsedMs: number | null;
-  /** False when the person placed the lamp: then a lamp off the picture is theirs to move. */
-  readonly autoLamp: boolean;
-}
-
-export function summarise(a: Assembly, { elapsedMs, autoLamp }: SummaryInputs): Summary {
-  const m = a.metrics;
-  // The result's own board, not the setting: a fix pressed twice must ask for the same board twice.
-  const notes = notesOf(a, Math.max(a.scene.board.width, a.scene.board.height), autoLamp);
-  const details: DetailRow[] = [];
-  const coverage = a.report.mosaicCoverage;
-  if (coverage)
-    details.push({
-      label: 'Silhouette covered',
-      value: `${percent(coverage.exceptGaps)}, not counting the gaps`,
-    });
-  details.push({
+/** How close the shadow is, in figures. */
+function shadowDetails(m: Metrics): DetailRow[] {
+  const out: DetailRow[] = [];
+  out.push({
     label: 'Outline',
     value: `off by ${mm(m.outlineErrorMeanMm, 1)} on average, within ${mm(m.outlineErrorP95Mm, 1)} for 95 % of the outline`,
   });
-  details.push({
+  out.push({
     label: 'Light gaps in the shadow',
     value: `${m.litBeyondClusterMm2.toFixed(0)} mm² (${m.litBeyondClusterPct > 0 && m.litBeyondClusterPct < 0.05 ? 'under 0.1 %' : `${m.litBeyondClusterPct.toFixed(1)} %`})`,
   });
@@ -266,8 +182,36 @@ export function summarise(a: Assembly, { elapsedMs, autoLamp }: SummaryInputs): 
   if (detached.length > 0) {
     const area = detached.reduce((s, r) => s + r.targetMm2, 0);
     const dark = detached.reduce((s, r) => s + r.targetMm2 * r.darkFraction, 0);
-    details.push({ label: 'Separate parts in shadow', value: percent(area > 0 ? dark / area : 1) });
+    out.push({ label: 'Separate parts in shadow', value: percent(area > 0 ? dark / area : 1) });
   }
+  return out;
+}
+
+export interface SummaryInputs {
+  readonly elapsedMs: number | null;
+  /** False when the person placed the lamp. */
+  readonly autoLamp: boolean;
+  /** The person set how much of the picture is dark. */
+  readonly ownThreshold: boolean;
+  /** The two sliders, as the result was asked for. */
+  readonly pieces: number;
+  readonly clusterSize: number;
+}
+
+export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
+  const { elapsedMs } = inputs;
+  const m = a.metrics;
+  const notes = notesOf(a, inputs);
+  // With next to nothing of the picture in view, the shares of it in shadow measure a sliver.
+  const scored = a.status !== 'not-scorable';
+  const details: DetailRow[] = [];
+  const coverage = a.report.mosaicCoverage;
+  if (coverage)
+    details.push({
+      label: 'Silhouette covered',
+      value: `${percent(coverage.exceptGaps)}, not counting the gaps`,
+    });
+  if (scored) details.push(...shadowDetails(m));
   details.push({ label: 'Blocks', value: `${String(m.pieces)}, the tallest ${mm(m.tallestMm)}` });
   const extent = clusterExtent(a.pieces);
   const { width, height } = a.scene.board;
@@ -294,6 +238,15 @@ export function summarise(a: Assembly, { elapsedMs, autoLamp }: SummaryInputs): 
       notes,
       details,
       blocked: 'There are no blocks to print.',
+    };
+  }
+  if (!scored) {
+    return {
+      tone: 'warn',
+      title: 'There is hardly any shadow to judge',
+      line: `The blocks stand on nearly the whole picture, so how well they match it cannot be said. You can still download them: ${built}`,
+      notes,
+      details,
     };
   }
   const match = m.iouBeyondCluster;
@@ -324,7 +277,17 @@ export function summarise(a: Assembly, { elapsedMs, autoLamp }: SummaryInputs): 
 }
 
 /** What a failed solve offers, in order of how likely each is to help. */
-export type FailureFix = 'invert-picture' | 'invert-silhouette' | 'remove-silhouette' | 'retry';
+export type FailureFix =
+  | 'invert-picture'
+  | 'invert-silhouette'
+  | 'remove-silhouette'
+  | 'auto-threshold'
+  | 'default-lamp'
+  | 'default-cluster'
+  | 'retry';
+
+/** Why a solve gave nothing: an input the core refused, or a worker whose script never arrived. */
+export type FailureCode = SolveInputError['code'] | 'did-not-load';
 
 export interface Failure {
   readonly title: string;
@@ -332,44 +295,66 @@ export interface Failure {
   readonly fixes: readonly FailureFix[];
 }
 
+/** What is in play when a solve fails, for the fixes that would do anything. */
+export interface FailureContext {
+  readonly hasSilhouette: boolean;
+  /** The picture's, or the silhouette's, share of dark was set by hand. */
+  readonly ownThreshold: boolean;
+}
+
+function failureLine(
+  code: FailureCode | undefined,
+  { hasSilhouette, ownThreshold }: FailureContext,
+): Omit<Failure, 'title'> {
+  switch (code) {
+    case 'silhouette-empty':
+      return {
+        line: 'The silhouette has nothing dark in it. Invert it, or remove it.',
+        fixes: ['invert-silhouette', 'remove-silhouette'],
+      };
+    case 'picture-empty':
+      return ownThreshold
+        ? {
+            line: 'The picture has nothing dark in it. Move "What counts as dark" up, or let the app choose.',
+            fixes: ['auto-threshold', 'invert-picture'],
+          }
+        : {
+            line: 'The picture has nothing dark in it. Invert it, or use one with a clear shape.',
+            fixes: ['invert-picture'],
+          };
+    case 'scene':
+      return {
+        line: 'The lamp cannot work as it is set. Go back to the usual lamp, or change it in More options.',
+        fixes: ['default-lamp'],
+      };
+    case 'cluster-size':
+      return {
+        line: 'The cluster size is outside what can be built.',
+        fixes: ['default-cluster'],
+      };
+    case 'did-not-load':
+      return {
+        line: 'A part of this page did not load. Check your connection, then retry.',
+        fixes: ['retry'],
+      };
+    case undefined:
+      return hasSilhouette
+        ? {
+            line: "They couldn't be made to form this silhouette. Remove it, or retry.",
+            fixes: ['remove-silhouette', 'retry'],
+          }
+        : {
+            line: 'Something went wrong while working them out. Retry, or try another picture.',
+            fixes: ['retry'],
+          };
+  }
+}
+
 /**
- * A failed solve in plain words, with what to do. The worker's message is the solver's own wording,
- * so it is never shown as it is: the causes a person can mend have their own sentence, anything
- * else a general one that still names the silhouette when there is one, as the likelier cause.
+ * A failed solve in plain words, with what to do. The causes the core names have their own
+ * sentence, anything else a general one that still names the silhouette when there is one, as the
+ * likelier cause. The error's own message is for developers and is never shown.
  */
-export function failureWords(message: string, hasSilhouette: boolean): Failure {
-  const title = "The blocks couldn't be worked out";
-  if (/silhouette is empty/i.test(message)) {
-    return {
-      title,
-      line: 'The silhouette has nothing dark in it. Invert it, or remove it.',
-      fixes: ['invert-silhouette', 'remove-silhouette'],
-    };
-  }
-  if (/picture is empty|nothing dark/i.test(message)) {
-    return {
-      title,
-      line: 'The picture has nothing dark in it. Invert it, or move the black threshold in More options.',
-      fixes: ['invert-picture'],
-    };
-  }
-  if (/did not load/i.test(message)) {
-    return {
-      title,
-      line: 'A part of this page did not load. Check your connection, then retry.',
-      fixes: ['retry'],
-    };
-  }
-  if (hasSilhouette) {
-    return {
-      title,
-      line: "They couldn't be made to form this silhouette. Remove it, or retry.",
-      fixes: ['remove-silhouette', 'retry'],
-    };
-  }
-  return {
-    title,
-    line: 'Something went wrong while working them out. Retry, or try another picture.',
-    fixes: ['retry'],
-  };
+export function failureWords(code: FailureCode | undefined, context: FailureContext): Failure {
+  return { title: "The blocks couldn't be worked out", ...failureLine(code, context) };
 }

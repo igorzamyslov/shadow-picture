@@ -1,10 +1,12 @@
 /** One of a few choices in a pill track; the pressed one is a raised thumb (the insert generator's Segmented). */
 
-import { type JSX, useId } from 'react';
+import { Fragment, type JSX, useId } from 'react';
 
 export interface SegmentedOption<T extends string> {
   readonly value: T;
   readonly label: string;
+  /** Present: this one choice is blocked and this says why. */
+  readonly blockedReason?: string | undefined;
 }
 
 export interface SegmentedProps<T extends string> {
@@ -39,21 +41,32 @@ export function Segmented<T extends string>({
       data-tone={tone}
       data-blocked={blocked ? 'true' : undefined}
     >
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          className="k-seg__item"
-          aria-pressed={o.value === value}
-          aria-disabled={blocked ? 'true' : undefined}
-          aria-describedby={blocked ? id : undefined}
-          onClick={(): void => {
-            if (!blocked) onChange(o.value);
-          }}
-        >
-          {o.label}
-        </button>
-      ))}
+      {options.map((o) => {
+        const own = blocked ? undefined : o.blockedReason;
+        const off = blocked || own !== undefined;
+        return (
+          <Fragment key={o.value}>
+            <button
+              type="button"
+              className="k-seg__item"
+              aria-pressed={o.value === value}
+              aria-disabled={off ? 'true' : undefined}
+              aria-describedby={blocked ? id : own !== undefined ? `${id}-${o.value}` : undefined}
+              title={own}
+              onClick={(): void => {
+                if (!off) onChange(o.value);
+              }}
+            >
+              {o.label}
+            </button>
+            {own !== undefined && (
+              <span id={`${id}-${o.value}`} className="visually-hidden">
+                {own}
+              </span>
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
   if (!blocked) return track;

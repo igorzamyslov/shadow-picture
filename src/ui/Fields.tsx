@@ -29,6 +29,8 @@ export interface SliderProps {
   readonly blockedReason?: string | undefined;
   /** The value differs from its default: the label has the changed dot. */
   readonly changed?: boolean;
+  /** The value under the finger while it moves, null once it is let go: for a picture that follows. */
+  readonly onPreview?: (value: number | null) => void;
   readonly onCommit: (value: number) => void;
 }
 
@@ -43,6 +45,7 @@ export function Slider({
   valueText,
   blockedReason,
   changed = false,
+  onPreview,
   onCommit,
 }: SliderProps): JSX.Element {
   const [draft, setDraft] = useState<number | null>(null);
@@ -50,8 +53,10 @@ export function Slider({
   const blocked = blockedReason !== undefined;
   const shown = blocked ? value : (draft ?? value);
   const commit = (): void => {
-    if (!blocked && draft !== null && draft !== value) onCommit(draft);
+    if (draft === null) return;
+    if (!blocked && draft !== value) onCommit(draft);
     setDraft(null);
+    onPreview?.(null);
   };
   const words = format?.(shown);
   return (
@@ -78,7 +83,9 @@ export function Slider({
         aria-disabled={blocked ? 'true' : undefined}
         aria-describedby={blocked ? `${id}-why` : undefined}
         onChange={(e): void => {
-          if (!blocked) setDraft(Number(e.target.value));
+          if (blocked) return;
+          setDraft(Number(e.target.value));
+          onPreview?.(Number(e.target.value));
         }}
         onPointerUp={commit}
         onKeyUp={commit}

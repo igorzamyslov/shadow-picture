@@ -28,6 +28,7 @@
   --scrim-see: rgb(29 31 28 / 49%);
 
   /* Lines. */
+  --handle: #d6d2c8; /* the phone sheet"s grip */
   --rule: #e4e1d9;
   --rule-soft: #eeebe4;
   --field-line: #dad6cc;
@@ -88,6 +89,16 @@
   --scene-bounce: #8a6440;
   --scene-sky-ground: #8c8781;
 
+  /*
+   * The flat view: the board and its shadow, the picture's outline, and the two marks. Orange and
+   * blue are told apart by every kind of colour sight, and the blue is striped as well (flat.ts).
+   */
+  --scene-flat-lit: #f3ead9;
+  --scene-flat-shadow: #3b332b;
+  --scene-flat-outline: #fffdf8;
+  --scene-flat-leak: #f28a1c;
+  --scene-flat-spill: #5aa2ff;
+
   /* Paper: thumbnails of the black-and-white picture are drawn on white whatever the theme. */
   --paper-white: #ffffff;
 
@@ -97,6 +108,8 @@
   --shadow-thumb: 0 1px 2px rgba(29, 31, 28, 0.12);
   --shadow-toast: 0 10px 24px rgba(29, 31, 28, 0.18);
   --shadow-sheet: 0 1px 0 rgb(29 31 28 / 8%), 0 10px 24px -14px rgb(29 31 28 / 30%);
+  --shadow-dialog: 0 30px 80px rgba(29, 31, 28, 0.35);
+  --shadow-peek: 0 -8px 30px rgba(29, 31, 28, 0.14);
 
   /* Spacing scale. One-off values stay literal where used, with a comment. */
   --s-2: 2px;
@@ -147,6 +160,10 @@
   --frame-phone-max: 520px; /* a phone's 3D frame, at most */
   --drop-min-h: 220px; /* the first visit's drop area */
   --stage-col-max: 1100px; /* the working column: the reference's 900 plus room for a landscape board */
+  --dialog-max: 560px;
+  --dialog-pad: 32px;
+  --sheet-peek: 196px; /* the phone's sheet, folded: its handle and the first slider */
+  --sheet-open: min(52dvh, 40rem); /* open: the frame stays in sight above it */
   --status-icon: 40px;
   --status-icon-phone: 32px;
 
@@ -179,6 +196,7 @@
   --icon-ground: #34322b;
   --scrim-see: rgb(0 0 0 / 60%);
 
+  --handle: #4a473d;
   --rule: #3a382f;
   --rule-soft: #2e2c26;
   --field-line: #4d4a40;
@@ -214,10 +232,11 @@
   --changed-ink: #b9ccf1;
   --changed-bg: #1f2c47;
 
-
   --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.55);
   --shadow-bar: 0 6px 18px rgba(0, 0, 0, 0.35);
   --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.5);
   --shadow-toast: 0 10px 24px rgba(0, 0, 0, 0.5);
   --shadow-sheet: 0 1px 0 rgb(0 0 0 / 50%), 0 10px 24px -14px rgb(0 0 0 / 80%);
+  --shadow-dialog: 0 30px 80px rgba(0, 0, 0, 0.7);
+  --shadow-peek: 0 -8px 30px rgba(0, 0, 0, 0.5);
 }

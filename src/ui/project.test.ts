@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { zip } from '../io/zip';
+import { maskToRaster } from './pictures';
+import { makePicture } from './picture';
+import { makeProject, parseProject, readProjectFile } from './project';
+import { DEFAULT_SETTINGS } from './settings';
+import { readZipEntry } from './unzip';
+
+const PNG = 'data:image/png;base64,AAAA';
+const picture = (() => {
+  const image = maskToRaster({ width: 4, height: 4, data: new Uint8Array(16).fill(1, 5, 7) });
+  const made = makePicture('cat.png', { image, original: image, small: null, source: PNG });
+  return { ...made, look: { threshold: 90, invert: true, keepMargins: true } };
+})();
+const project = makeProject({ ...DEFAULT_SETTINGS, seed: 9, boardLongMm: 520 }, picture, null);
+const written = JSON.stringify(project, null, 2);
+const bytesOf = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
+const kit = (name: string, text: string): Blob =>
+  new Blob([new Uint8Array(zip([{ name, data: bytesOf(text) }]))]);
+
+/** A folder packed again by the computer's own zip: deflated, with a folder entry first. */
+const REPACKED =
+  'UEsDBAoAAAAAAPyjmF0AAAAAAAAAAAAAAAAHAAAAbXkta2l0L1BLAwQUAAAACAD8o5hdanYsuQsAAAAvAAAAEwAAAG15LWtpdC9wcm9qZWN0Lmpzb27LSM3JyVfIIJYEAFBLAQIeAwoAAAAAAPyjmF0AAAAAAAAAAAAAAAAHAAAAAAAAAAAAEADtQQAAAABteS1raXQvUEsBAh4DFAAAAAgA/KOYXWp2LLkLAAAALwAAABMAAAAAAAAAAQAAAKSBJQAAAG15LWtpdC9wcm9qZWN0Lmpzb25QSwUGAAAAAAIAAgB2AAAAYQAAAAAA';
+
+describe('a project file', () => {
+  it('gives back the settings, the shuffle, the picture and how it is read', () => {
+    const opened = parseProject(written);
+    expect(opened.settings).toEqual({ ...DEFAULT_SETTINGS, seed: 9, boardLongMm: 520 });
+    expect(opened.picture).toEqual({ name: 'cat.png', source: PNG, look: picture.look });
+    expect(opened.silhouette).toBeNull();
+  });
+
+  it('is found in the kit, whatever the folder is called, and read on its own', async () => {
+    const inZip = await readProjectFile(kit('cat-shadow-kit/project.json', written));
+    expect(inZip).toEqual(parseProject(written));
+    expect(await readProjectFile(new Blob([written]))).toEqual(inZip);
+  });
+
+  it('says what is wrong with a file that is not one', async () => {
+    await expect(readProjectFile(new Blob(['x']))).rejects.toThrow(/isn't a kit from this app/);
+    await expect(readProjectFile(new Blob(['{"a":1}']))).rejects.toThrow(/isn't a kit/);
+    await expect(readProjectFile(kit('a/readme.txt', 'x'))).rejects.toThrow(/no project\.json/);
+    const whole = new Uint8Array(await kit('a/project.json', written).arrayBuffer());
+    await expect(readProjectFile(new Blob([whole.slice(0, 200)]))).rejects.toThrow(/damaged/);
+    whole[80] = (whole[80] ?? 0) ^ 1;
+    await expect(readProjectFile(new Blob([whole]))).rejects.toThrow(/damaged/);
+  });
+
+  it('refuses one from a newer version, and pictures that are addresses', () => {
+    const but = (p: object): string => JSON.stringify({ ...project, ...p });
+    expect(() => parseProject(but({ version: 2 }))).toThrow(/newer version/);
+    expect(() => parseProject(but({ pictures: { target: 'https://a.example/x.png' } }))).toThrow(
+      /damaged/,
+    );
+  });
+
+  it('puts settings no field allows back to their defaults', () => {
+    const opened = parseProject(
+      JSON.stringify({ ...project, settings: { boardLongMm: -4, gapMm: 2, seed: 'x' } }),
+    );
+    expect(opened.settings).toEqual({ ...DEFAULT_SETTINGS, gapMm: 2 });
+  });
+});
+
+describe('readZipEntry', () => {
+  it('reads a zip that was packed again by the computer', async () => {
+    const bytes = Uint8Array.from(atob(REPACKED), (c) => c.charCodeAt(0));
+    const data = await readZipEntry(bytes, (p) => p.endsWith('project.json'));
+    expect(new TextDecoder().decode(data ?? new Uint8Array())).toMatch(/^hello hello/);
+  });
+});

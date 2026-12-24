@@ -13,6 +13,7 @@ import { type RasterImage } from './core/raster';
 import { type SolveOptions, solve } from './core/solve';
 import { type Assembly } from './core/types';
 import { type LoadedPicture } from './io/imageLoader';
+import { crc32 } from './io/zip';
 import { SETTINGS_KEY } from './ui/persist';
 import { maskToRaster } from './ui/pictures';
 import { DEFAULT_SETTINGS } from './ui/settings';
@@ -29,16 +30,41 @@ vi.mock('./ui/Viewer3D', () => ({
   },
 }));
 
+/** A picture's pixels written out as its "file", in place of the PNG this DOM cannot make. */
+const RAW = 'data:image/png;base64,';
+function rawUrl({ width, height, data }: RasterImage): string {
+  const bytes = new Uint8Array(4 + data.length);
+  new DataView(bytes.buffer).setUint16(0, width);
+  new DataView(bytes.buffer).setUint16(2, height);
+  bytes.set(data, 4);
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192)
+    text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return RAW + btoa(text);
+}
+
 vi.mock('./io/imageLoader', async (original) => ({
   ...(await original<object>()),
   // This DOM draws no canvas, and an empty address for a thumbnail is a warning on every draw.
-  rasterToDataUrl: () => 'data:,',
+  rasterToDataUrl: (image: RasterImage, maxSize?: number) =>
+    maxSize === undefined ? rawUrl(image) : 'data:,',
   maskToDataUrl: () => 'data:,',
-  // A file is read when the test says so (`finishReading`).
-  readPictureFile: (file: File): Promise<unknown> =>
-    new Promise((resolve) => {
-      reads.set(file.name, resolve);
-    }),
+  // A file is read when the test says so (`finishReading`); one out of a kit is read at once.
+  readPictureFile: async (file: File): Promise<unknown> => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length < 8) {
+      return new Promise((resolve) => {
+        reads.set(file.name, resolve);
+      });
+    }
+    const view = new DataView(bytes.buffer);
+    const image: RasterImage = {
+      width: view.getUint16(0),
+      height: view.getUint16(2),
+      data: new Uint8ClampedArray(bytes.slice(4)),
+    };
+    return { image, original: image, small: null, source: rawUrl(image) } satisfies LoadedPicture;
+  },
 }));
 
 /** Every worker made, in order. It answers only when told to. */
@@ -95,9 +121,17 @@ const matching = (share: number) => (a: Assembly) => ({
   metrics: { ...a.metrics, iouBeyondCluster: share },
 });
 
-async function fail(worker: StubWorker, request: SolveRequest, message: string): Promise<void> {
+type ErrorCode = Extract<WorkerMessage, { kind: 'error' }>['code'];
+async function fail(
+  worker: StubWorker,
+  request: SolveRequest,
+  message: string,
+  code?: ErrorCode,
+): Promise<void> {
   await act(async () => {
-    worker.onmessage?.({ data: { kind: 'error', id: request.id, message } });
+    worker.onmessage?.({
+      data: { kind: 'error', id: request.id, message, ...(code ? { code } : {}) },
+    });
     await Promise.resolve();
   });
 }
@@ -146,9 +180,26 @@ async function nextRequest(n: number): Promise<SolveRequest> {
   return request;
 }
 
+/** The request for what the page holds now, once the pause after the last change is over. */
+async function settledRequest(): Promise<SolveRequest> {
+  await pause(400);
+  const request = asked().at(-1);
+  if (!request) throw new Error('no request');
+  return request;
+}
+
+/** Everything a request asks for, short enough to compare: a mask is a million pixels. */
+function digest({ options }: SolveRequest): string {
+  const { target, silhouette, ...rest } = options;
+  return JSON.stringify([
+    rest,
+    [target, silhouette].map((m) => m && [m.width, m.height, crc32(new Uint8Array(m.data))]),
+  ]);
+}
+
 function field(label: string): HTMLInputElement {
   const l = [...host.querySelectorAll('label')].find((x) => x.textContent.startsWith(label));
-  const input = l && document.getElementById(l.htmlFor);
+  const input = l && (l.querySelector('input') ?? document.getElementById(l.htmlFor));
   if (!(input instanceof HTMLInputElement)) throw new Error(`no field ${label}`);
   return input;
 }
@@ -173,6 +224,28 @@ async function solvedExample(change?: (a: Assembly) => Assembly): Promise<void> 
   await reply(StubWorker.last, await nextRequest(0), change);
 }
 
+const chosen = (name: string): File => new File(['x'], name, { type: 'image/png' });
+async function drop(file: File): Promise<void> {
+  await act(async () => {
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.assign(event, { dataTransfer: { types: ['Files'], files: [file], items: [] } });
+    window.dispatchEvent(event);
+    await Promise.resolve();
+  });
+}
+async function finishReading(
+  name: string,
+  small: LoadedPicture['small'] = null,
+  image = maskToRaster({ width: 2, height: 2, data: Uint8Array.from([0, 1, 0, 0]) }),
+): Promise<void> {
+  await until(`${name} to be read`, () => reads.has(name));
+  await act(async () => {
+    reads.get(name)?.({ image, original: image, small, source: rawUrl(image) });
+    await Promise.resolve();
+  });
+}
+const shownName = (): string => host.querySelector('.hd-name')?.textContent ?? '';
+
 const items = new Map<string, string>();
 const downloads: { readonly name: string; readonly blob: Blob }[] = [];
 
@@ -185,6 +258,7 @@ beforeEach(async () => {
     removeItem: (k: string) => items.delete(k),
   });
   StubWorker.all = [];
+  viewer.props = null;
   items.clear();
   reads.clear();
   downloads.length = 0;
@@ -230,8 +304,18 @@ describe('from a picture to a kit', () => {
     expect(heading()).toMatch(/^The shadow matches \d+(\.\d)? % of the picture$/);
     expect(button('Download').getAttribute('aria-disabled')).toBeNull();
 
+    // A real press puts the keyboard on the button; the dialog gives it back.
+    button('Download').focus();
     await press('Download');
+    // A summary first: nothing is saved until it is asked for.
+    await until('the summary', () => host.textContent.includes('Print plates'));
+    expect(document.activeElement?.textContent).toBe('Ready to print');
+    expect(downloads).toHaveLength(0);
+    await press('Download the kit');
     await until('the download', () => downloads.length > 0);
+    expect(host.querySelector('dialog')).toBeNull();
+    expect(document.activeElement === button('Download')).toBe(true);
+    expect(host.textContent).toContain('Start with guide.html.');
     expect(downloads[0]?.name).toMatch(/-shadow-kit\.zip$/);
     const bytes = new Uint8Array(await (downloads[0]?.blob ?? new Blob()).arrayBuffer());
     expect(String.fromCharCode(...bytes.subarray(0, 2))).toBe('PK');
@@ -310,7 +394,7 @@ describe('answers and failures', () => {
 
   it('names a silhouette with nothing dark in it, and takes it away', async () => {
     await press(/^Head and heart/);
-    await fail(StubWorker.last, await nextRequest(0), 'silhouette is empty: the mosaic needs…');
+    await fail(StubWorker.last, await nextRequest(0), 'x', 'silhouette-empty');
     expect(status()).toContain('The silhouette has nothing dark in it.');
     expect(buttons('Invert the silhouette')).toHaveLength(1);
     await press('Remove the silhouette');
@@ -319,24 +403,6 @@ describe('answers and failures', () => {
 });
 
 describe('choosing pictures', () => {
-  const chosen = (name: string): File => new File(['x'], name, { type: 'image/png' });
-  async function drop(file: File): Promise<void> {
-    await act(async () => {
-      const event = new Event('drop', { bubbles: true, cancelable: true });
-      Object.assign(event, { dataTransfer: { types: ['Files'], files: [file], items: [] } });
-      window.dispatchEvent(event);
-      await Promise.resolve();
-    });
-  }
-  async function finishReading(name: string, small: LoadedPicture['small'] = null): Promise<void> {
-    const image = maskToRaster({ width: 2, height: 2, data: Uint8Array.from([0, 1, 0, 0]) });
-    await act(async () => {
-      reads.get(name)?.({ image, original: image, small } satisfies LoadedPicture);
-      await Promise.resolve();
-    });
-  }
-  const shownName = (): string => host.querySelector('.hd-name')?.textContent ?? '';
-
   it('keeps the picture dropped last, though an earlier one takes longer to read', async () => {
     await drop(chosen('first.png'));
     await drop(chosen('second.png'));
@@ -407,13 +473,16 @@ describe('going back to a default', () => {
 
 describe('the notes under the view', () => {
   const FEATURE = { run: 2, reason: '' };
-  /** Four notes: small for the lamp, out of reach, parts left out, parts half drawn. */
+  /** Four notes: small for the lamp, too fine, parts left out, parts half drawn. */
   const noted = (a: Assembly): Assembly => ({
     ...a,
+    reasons: [
+      { code: 'picture-too-small', scaleNeeded: 1.5 },
+      { code: 'detail-too-fine', lostShare: 0.2, minWidthMm: 4 },
+    ],
     metrics: { ...a.metrics, spill: 0 },
     report: {
       ...a.report,
-      lampGate: { scaleNeeded: 1.5 },
       infeasibleBins: 30,
       droppedFeatures: [
         { ...FEATURE, bins: 10, uncoveredBins: 10 },
@@ -456,6 +525,261 @@ describe('the notes under the view', () => {
     await press('Use a 600 mm board');
     const { board } = (await nextRequest(1)).options.scene;
     expect(Math.max(board.width, board.height)).toBe(600);
+  });
+});
+
+/** A square of one grey on another, in a picture of `size` pixels. */
+function greySquare(shape: number, ground: number, size = 100, side = 60): RasterImage {
+  const data = new Uint8ClampedArray(size * size * 4);
+  const from = (size - side) / 2;
+  for (let i = 0; i < size * size; i++) {
+    const [x, y] = [i % size, Math.floor(i / size)];
+    const inside = x >= from && x < from + side && y >= from && y < from + side;
+    const v = inside ? shape : ground;
+    data.set([v, v, v, 255], i * 4);
+  }
+  return { width: size, height: size, data };
+}
+const darkShare = ({ options }: SolveRequest): number =>
+  options.target.data.reduce((n, v) => n + v, 0) / options.target.data.length;
+
+async function slide(label: string, values: readonly number[], end = 'pointerup'): Promise<void> {
+  const input = field(label);
+  for (const v of values) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+        input,
+        String(v),
+      );
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    });
+  }
+  await act(async () => {
+    input.dispatchEvent(new Event(end, { bubbles: true }));
+    await Promise.resolve();
+  });
+}
+async function tick(label: string): Promise<void> {
+  await act(async () => {
+    field(label).click();
+    await Promise.resolve();
+  });
+}
+async function key(k: string, more: KeyboardEventInit, on: EventTarget = document.body) {
+  await act(async () => {
+    on.dispatchEvent(
+      new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more }),
+    );
+    await Promise.resolve();
+  });
+}
+
+describe('how a picture is read', () => {
+  it('finds a pale shape by itself, and lets the person choose and go back', async () => {
+    await drop(chosen('pale.png'));
+    await finishReading('pale.png', null, greySquare(150, 220));
+    expect(darkShare(await nextRequest(0))).toBeCloseTo(0.74, 1);
+
+    await slide('What counts as dark', [160, 240]);
+    // All of it is dark now: nothing round the shape is left to cut off either.
+    expect(darkShare(await nextRequest(1))).toBe(1);
+    await press('Back to automatic for what counts as dark in the picture');
+    expect(darkShare(await nextRequest(2))).toBeCloseTo(0.74, 1);
+  });
+
+  it('gives each new picture its own threshold', async () => {
+    await drop(chosen('a.png'));
+    await finishReading('a.png', null, greySquare(0, 255));
+    await slide('What counts as dark', [40]);
+    await drop(chosen('b.png'));
+    await finishReading('b.png', null, greySquare(150, 220));
+    expect(darkShare(await settledRequest())).toBeCloseTo(0.74, 1);
+    expect(items.get(SETTINGS_KEY)).not.toContain('threshold');
+  });
+
+  it('cuts off empty margins, and keeps them when asked', async () => {
+    await drop(chosen('far.png'));
+    await finishReading('far.png', null, greySquare(0, 255, 200, 40));
+    expect(darkShare(await nextRequest(0))).toBeGreaterThan(0.6);
+    await tick("Keep the picture's own margins");
+    expect(darkShare(await nextRequest(1))).toBeCloseTo(0.04, 2);
+  });
+});
+
+describe('undo and redo', () => {
+  const blocks = (): string => field('How many blocks').value;
+
+  it('take back a drag as one step, by button and by key', async () => {
+    await solvedExample();
+    const before = blocks();
+    await slide('How many blocks', [0.6, 0.7, 0.8]);
+    expect(blocks()).toBe('0.8');
+    await press('Undo');
+    expect(blocks()).toBe(before);
+    await key('z', { ctrlKey: true, shiftKey: true });
+    expect(blocks()).toBe('0.8');
+    // Nudged with the arrow keys: each a change of its own, all one step.
+    await slide('How many blocks', [0.85], 'keyup');
+    await slide('How many blocks', [0.9], 'keyup');
+    await key('z', { metaKey: true });
+    expect(blocks()).toBe('0.8');
+  });
+
+  it('go through the silhouette, the shuffle and back to the first visit', async () => {
+    await press(/^Head and heart/);
+    await press('Remove silhouette');
+    await press('Undo');
+    expect(buttons('Remove silhouette')).toHaveLength(1);
+    await press('Undo');
+    expect(heading()).toBe('Make a picture out of shadow');
+    expect(button('Undo').getAttribute('aria-disabled')).toBe('true');
+    expect(button('Undo').title).toBe('Nothing to undo');
+    await press('Redo');
+    expect(shownName()).toBe('Head (example)');
+  });
+
+  it('leave a text field its own undo', async () => {
+    await solvedExample();
+    await press('Shuffle the blocks');
+    await press(/^More options/);
+    await key('z', { ctrlKey: true }, field('Gap'));
+    expect(button('Undo').getAttribute('aria-disabled')).toBeNull();
+    expect(button('Redo').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('take back Reset all, there or in the header', async () => {
+    await solvedExample();
+    await press(/^More options/);
+    await type('Glow width', '10');
+    await press(/^Reset all/);
+    expect(field('Glow width').value).toBe('8');
+    expect(buttons('Undo')).toHaveLength(2);
+    await act(async () => {
+      buttons('Undo')[1]?.click();
+      await Promise.resolve();
+    });
+    expect(field('Glow width').value).toBe('10');
+    expect(buttons('Undo')).toHaveLength(1);
+  });
+});
+
+describe('a kit opened again', () => {
+  it('gives the same blocks', async () => {
+    await press(/^Head and heart/);
+    await press('Shuffle the blocks');
+    await slide('How many blocks', [0.4]);
+    await tick('Invert the silhouette');
+    await tick('Invert the silhouette');
+    const first = await settledRequest();
+    await reply(StubWorker.last, first);
+    await press('Download');
+    await until('the summary', () => host.textContent.includes('Print plates'));
+    await press('Download the kit');
+    await until('the download', () => downloads.length > 0);
+    const blob = downloads[0]?.blob ?? new Blob();
+
+    for (let i = 0; i < 3; i++) await press('Undo');
+    await press(/^Reset|^Head$/);
+    await drop(new File([blob], 'head-shadow-kit.zip', { type: 'application/zip' }));
+    await until('the kit', () => field('How many blocks').value === '0.4');
+    const again = await settledRequest();
+    expect(again === first).toBe(false);
+    expect(digest(again)).toBe(digest(first));
+    const kit = (r: SolveRequest): number =>
+      crc32(new TextEncoder().encode(JSON.stringify(solve(r.options))));
+    expect(kit(again)).toBe(kit(first));
+  }, 60_000);
+
+  it('says plainly when the file is not one', async () => {
+    await solvedExample();
+    await drop(new File(['{}'], 'notes.json', { type: 'application/json' }));
+    await until('the answer', () => host.textContent.includes("The kit couldn't be opened."));
+    expect(host.textContent).toContain("That file isn't a kit from this app.");
+    expect(shownName()).toBe('Head (example)');
+  });
+});
+
+describe('the Download summary', () => {
+  it('lists a block that does not fit the printer', async () => {
+    await solvedExample((a) => ({
+      ...a,
+      pieces: a.pieces.map((p, i) =>
+        i > 0 ? p : { ...p, footprint: p.footprint.map((v) => ({ x: v.x * 12, y: v.y * 12 })) },
+      ),
+    }));
+    await press('Download');
+    await until('the summary', () => host.textContent.includes('Print plates'));
+    expect(host.querySelector('dialog')?.textContent).toMatch(
+      /1 block does not fit the printer\.Block \d+ is too big/,
+    );
+    await press('Close');
+    expect(host.querySelector('dialog')).toBeNull();
+    expect(downloads).toHaveLength(0);
+  });
+});
+
+describe('the flat view', () => {
+  /** The solved shadow with a hole of light burnt into the picture, far from the lamp. */
+  const leaking = (a: Assembly): Assembly => {
+    if (!a.shadow) return a;
+    const { field: f } = a.shadow;
+    const data = f.data.slice();
+    const rows = Math.round(f.height * 0.2);
+    for (let i = 0; i < f.width * rows; i++) data[i] = 0;
+    for (let i = f.width * (f.height - rows); i < data.length; i++) data[i] = 0;
+    return { ...a, shadow: { ...a.shadow, field: { ...f, data } } };
+  };
+
+  it('shows the shadow straight on with its faults, and what the marks mean', async () => {
+    await solvedExample(leaking);
+    await press('Flat');
+    const canvas = host.querySelector('.flat canvas');
+    expect(canvas?.getAttribute('aria-label')).toContain('Marked: light inside the picture');
+    expect(host.querySelector('.legend')?.textContent).toBe(
+      'Light inside the pictureShadow outside it',
+    );
+    await press('Lamp on');
+    expect(host.querySelector('.flat')).toBeNull();
+  });
+
+  it('stands in where the 3D view cannot be drawn, and says so', async () => {
+    await solvedExample();
+    await until('the view', () => viewer.props !== null);
+    await act(async () => {
+      (viewer.props as Viewer3DProps).onFail();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('.flat canvas')).not.toBeNull();
+    expect(host.textContent).toContain('The shadow is shown flat.');
+    expect(button('Lamp on').getAttribute('aria-disabled')).toBe('true');
+    expect(button('Download').getAttribute('aria-disabled')).toBeNull();
+  });
+});
+
+describe('on a phone', () => {
+  it('has the sliders in a sheet under the view', async () => {
+    const real = globalThis.matchMedia.bind(globalThis);
+    vi.stubGlobal('matchMedia', (q: string) =>
+      q === '(width < 760px)'
+        ? { matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+        : real(q),
+    );
+    await act(async () => {
+      root.unmount();
+      root = createRoot(host);
+      root.render(<App />);
+      await Promise.resolve();
+    });
+    expect(host.querySelector('.k-sheet')).toBeNull();
+    await press(/^Head(?!.*heart)/);
+    const sheet = host.querySelector('.k-sheet');
+    expect(sheet?.querySelector('h2')?.textContent).toBe('Blocks');
+    await press('Blocks and pictures');
+    expect(sheet?.getAttribute('data-open')).toBe('true');
+    await key('Escape', {}, field('How many blocks'));
+    expect(sheet?.getAttribute('data-open')).toBe('false');
+    expect(document.activeElement === button('Blocks and pictures')).toBe(true);
   });
 });
 

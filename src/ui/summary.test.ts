@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { type Assembly, type Metrics, type SolveReport } from '../core/types';
+import { type Assembly, type Metrics, type SolveReason, type SolveReport } from '../core/types';
 import {
   LOW_MATCH,
+  type SummaryInputs,
   UNUSABLE_MATCH,
-  count,
   failureWords,
   mergeNotes,
-  percent,
   summarise,
 } from './summary';
 
-const AUTO = { elapsedMs: null, autoLamp: true };
+const AUTO: SummaryInputs = {
+  elapsedMs: null,
+  autoLamp: true,
+  ownThreshold: false,
+  pieces: 0.5,
+  clusterSize: 0.6,
+};
 
 const METRICS: Metrics = {
   litBeyondClusterMm2: 303,
@@ -44,6 +49,7 @@ function assembly(
   metrics: Partial<Metrics> = {},
   report: Partial<SolveReport> = {},
   boardMm = 400,
+  reasons: readonly SolveReason[] = [],
 ): Assembly {
   const pieces = Array.from({ length: metrics.pieces ?? METRICS.pieces }, (_, id) => ({
     id,
@@ -71,7 +77,7 @@ function assembly(
     pieces,
     mode: 'mosaic',
     status: 'ok',
-    reasons: [],
+    reasons,
     metrics: { ...METRICS, ...metrics },
     report: {
       infeasibleBins: 0,
@@ -95,29 +101,9 @@ function words(s: ReturnType<typeof summarise>): string {
   ].join('\n');
 }
 
-describe('percent', () => {
-  it('never rounds up to 100 % or down to 0 % a figure that is not', () => {
-    expect(percent(0.997)).toBe('99.7 %');
-    expect(percent(0.9999)).toBe('99.9 %');
-    expect(percent(1)).toBe('100 %');
-    expect(percent(0.004)).toBe('0.4 %');
-    expect(percent(0.0001)).toBe('under 0.1 %');
-    expect(percent(0)).toBe('0 %');
-    expect(percent(0.967)).toBe('97 %');
-  });
-});
-
-describe('count', () => {
-  it('says one block, two blocks', () => {
-    expect(count(1, 'block')).toBe('1 block');
-    expect(count(2, 'block')).toBe('2 blocks');
-    expect(count(0, 'block')).toBe('0 blocks');
-  });
-});
-
 describe('summarise', () => {
   it('says the result in plain words, never the solver’s own notes', () => {
-    const text = words(summarise(assembly(), { elapsedMs: 1234, autoLamp: true }));
+    const text = words(summarise(assembly(), { ...AUTO, elapsedMs: 1234 }));
     for (const raw of RAW_NOTES) expect(text).not.toContain(raw);
     expect(text).not.toMatch(/≈|star-shaped|penumbra|\btiles?\b|\bbins?\b|\bB\b|\bpieces?\b/);
     expect(text).toContain('99.7 %, not counting the gaps');
@@ -138,10 +124,10 @@ describe('summarise', () => {
 
   it('names the likely cause of a low match and offers a fix', () => {
     const s = summarise(
-      assembly(
-        { iouBeyondCluster: (LOW_MATCH + UNUSABLE_MATCH) / 2 },
-        { silhouetteOverhang: 0.27 },
-      ),
+      assembly({ iouBeyondCluster: (LOW_MATCH + UNUSABLE_MATCH) / 2 }, {}, 400, [
+        { code: 'silhouette-overhang', share: 0.27 },
+        { code: 'poor-match', litShare: 0.6, iou: 0.4 },
+      ]),
       AUTO,
     );
     expect(s.tone).toBe('warn');
@@ -156,23 +142,47 @@ describe('summarise', () => {
 
   it('blocks Download, with its reason, when the shadow hardly matches (head and heart on 150 mm)', () => {
     const s = summarise(
-      assembly({ iouBeyondCluster: 0 }, { silhouetteOverhang: 0.27, infeasibleBins: 3 }, 150),
+      assembly({ iouBeyondCluster: 0 }, { infeasibleBins: 3 }, 150, [
+        { code: 'silhouette-overhang', share: 0.27 },
+      ]),
       AUTO,
     );
     expect(s.title).toBe('The shadow hardly matches the picture');
     expect(s.line).toBe('It matches 0 %. The silhouette sticks out of the picture.');
     expect(s.notes[0]?.action).toEqual({
-      kind: 'board',
+      kind: 'settings',
       label: 'Use a 400 mm board',
-      boardLongMm: 400,
+      patch: { boardLongMm: 400 },
     });
     expect(s.blocked).toBe('The shadow hardly matches the picture yet.');
   });
 
-  it('offers a bigger board when the picture is small for the lamp', () => {
-    const s = summarise(assembly({}, { lampGate: { scaleNeeded: 2.07 } }, 150), AUTO);
-    const note = s.notes.find((n) => n.title === 'The picture is small for the lamp.');
-    expect(note?.action).toEqual({ kind: 'board', label: 'Use a 320 mm board', boardLongMm: 320 });
+  it('says a reason whatever the verdict, and its symptom not again', () => {
+    const s = summarise(
+      assembly({}, { infeasibleBins: 40 }, 400, [
+        { code: 'lamp-too-high', heightMm: 200, minHeightMm: 25, maxHeightMm: 90 },
+      ]),
+      AUTO,
+    );
+    expect(s.notes.map((n) => n.title)).toEqual(['The light is too high for this picture.']);
+    expect(s.blocked).toBeUndefined();
+  });
+
+  it('does not judge, or block, a shadow with nothing left to score', () => {
+    const s = summarise(
+      {
+        ...assembly({ iouBeyondCluster: 0 }, {}, 400, [
+          { code: 'cluster-covers-picture', visibleShare: 0.004 },
+        ]),
+        status: 'not-scorable',
+      },
+      AUTO,
+    );
+    expect(s.title).toBe('There is hardly any shadow to judge');
+    expect(s.blocked).toBeUndefined();
+    expect(words(s)).not.toContain('0 %.');
+    expect(s.details.some((d) => d.label === 'Outline')).toBe(false);
+    expect(s.notes[0]?.action?.kind).toBe('remove-silhouette');
   });
 
   it('says what the outline figure is: 95 % of it, not the most', () => {
@@ -185,22 +195,9 @@ describe('summarise', () => {
   });
 
   it('takes the bigger board from the result, so the same fix twice asks for the same board', () => {
-    const small = assembly({}, { lampGate: { scaleNeeded: 1.5 } }, 200);
+    const small = assembly({}, {}, 200, [{ code: 'picture-too-small', scaleNeeded: 1.5 }]);
     const action = summarise(small, AUTO).notes[0]?.action;
-    expect(action).toMatchObject({ kind: 'board', boardLongMm: 300 });
-  });
-
-  it('tells a lamp placed off the picture from a picture without room for one', () => {
-    const none: Assembly = {
-      ...assembly({ pieces: 0 }),
-      profile: { bins: 360, center: { x: 0, y: 0 }, runs: [[]] },
-    };
-    const auto = summarise(none, AUTO).notes[0];
-    expect(auto?.title).toBe('There is no room for the lamp.');
-    expect(auto?.action).toBeUndefined();
-    const placed = summarise(none, { elapsedMs: null, autoLamp: false }).notes[0];
-    expect(placed?.title).toBe('The lamp is not on the picture.');
-    expect(placed?.action).toEqual({ kind: 'auto-lamp', label: 'Use the best spot' });
+    expect(action).toMatchObject({ kind: 'settings', patch: { boardLongMm: 300 } });
   });
 
   it('says once that several separate parts are left out', () => {
@@ -231,22 +228,27 @@ describe('mergeNotes', () => {
 });
 
 describe('failureWords', () => {
+  const none = { hasSilhouette: false, ownThreshold: false };
+
   it('names a cause the person can mend, and its fix', () => {
-    const picture = failureWords('the picture is empty: nothing dark to cast a shadow of', true);
-    expect(picture.line).toMatch(/^The picture has nothing dark/);
-    expect(picture.fixes).toEqual(['invert-picture']);
-    const silhouette = failureWords(
-      'silhouette is empty: the mosaic needs a dark shape to tile',
-      true,
-    );
+    expect(failureWords('picture-empty', none).fixes).toEqual(['invert-picture']);
+    expect(failureWords('picture-empty', { ...none, ownThreshold: true }).fixes).toEqual([
+      'auto-threshold',
+      'invert-picture',
+    ]);
+    const silhouette = failureWords('silhouette-empty', { ...none, hasSilhouette: true });
     expect(silhouette.line).toMatch(/^The silhouette has nothing dark/);
     expect(silhouette.fixes).toEqual(['invert-silhouette', 'remove-silhouette']);
+    expect(failureWords('scene', none).fixes).toEqual(['default-lamp']);
+    expect(failureWords('cluster-size', none).fixes).toEqual(['default-cluster']);
+    expect(failureWords('did-not-load', none).line).toContain('did not load');
   });
 
-  it('never shows the raw message, and offers to remove a silhouette that may be the cause', () => {
-    const plain = failureWords('invalid scene: lamp outside the board', false);
-    expect(plain.line).not.toContain('invalid scene');
-    expect(plain.fixes).toEqual(['retry']);
-    expect(failureWords('boom', true).fixes).toEqual(['remove-silhouette', 'retry']);
+  it('offers to remove a silhouette that may be the cause of one without a name', () => {
+    expect(failureWords(undefined, none).fixes).toEqual(['retry']);
+    expect(failureWords(undefined, { ...none, hasSilhouette: true }).fixes).toEqual([
+      'remove-silhouette',
+      'retry',
+    ]);
   });
 });

@@ -211,6 +211,22 @@ describe('layout', () => {
     expect(ruleFor('.k-status__title', phone)).toMatch(/white-space:\s*normal/);
   });
 
+  it('keeps the view in sight above the phone’s open sheet', () => {
+    const height = declarations(tokens).get('--sheet-open') ?? '';
+    expect(Number(/min\((\d+)dvh/.exec(height)?.[1])).toBeLessThanOrEqual(55);
+    expect(ruleFor('.k-sheet[data-open="true"]', kit)).toMatch(/height:\s*var\(--sheet-open\)/);
+    expect(ruleFor('.k-sheet__handle', kit)).toMatch(/min-height:\s*var\(--control-h\)/);
+  });
+
+  it('tells the flat view’s two marks apart by more than hue', () => {
+    expect(ruleFor('.legend__swatch[data-mark="spill"]', app)).toContain('gradient');
+    expect(ruleFor('.legend__swatch[data-mark="leak"]', app)).not.toContain('gradient');
+    const of = (name: string): string => declarations(tokens).get(name) ?? '';
+    for (const mark of ['--scene-flat-leak', '--scene-flat-spill']) {
+      expect(contrast(of(mark), of('--scene-flat-shadow'))).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it('never draws the 3D frame taller than wide', () => {
     expect(ruleFor('.ws-stage', app)).toMatch(/container-type:\s*inline-size/);
     expect(ruleFor('.frame', app)).toMatch(/max-height:\s*min\(100cqw/);

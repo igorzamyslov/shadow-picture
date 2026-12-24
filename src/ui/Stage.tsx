@@ -1,7 +1,7 @@
 /**
- * The stage, the insert generator's order: the status heading (the page's one h1) with the Lamp
- * switch at its right end, an error that stops the next step, the 3D frame, the caption row under the
- * frame with the outline chips and Reset view at its right end, then the notes. A loading message
+ * The stage, the insert generator's order: the status heading (the page's one h1) with the view
+ * switch at its right end, an error that stops the next step, the frame with the 3D or the flat view,
+ * the caption row under it with that view's controls at its right end, then the notes. A loading message
  * takes its own pill over the frame. On a short screen the frame gives way first, then the stage
  * scrolls, so no control is ever cut off.
  */
@@ -20,14 +20,19 @@ export interface OutlineChip {
   readonly onToggle: () => void;
 }
 
+/** The 3D view unlit or lit, or the shadow straight on. */
+export type StageView = 'off' | 'on' | 'flat';
+
 export interface StageProps {
   readonly tone: StatusTone;
   readonly title: string;
   readonly line?: ReactNode;
-  /** What the status asks for (Retry), beside the Lamp switch. */
+  /** What the status asks for (Retry), beside the view switch. */
   readonly action?: ReactNode;
-  readonly lampOn: boolean;
-  readonly onLamp: (on: boolean) => void;
+  readonly view: StageView;
+  readonly onView: (view: StageView) => void;
+  /** Why there is no 3D view here, when there is none. */
+  readonly no3d: string | undefined;
   /** An error in the way of the next step, over the frame. */
   readonly banner?: ReactNode;
   /** Under the caption. */
@@ -36,8 +41,8 @@ export interface StageProps {
   /** A one-line message over the frame (working, no result yet). */
   readonly pill: string | null;
   readonly caption: string;
-  readonly outlines: readonly OutlineChip[];
-  readonly onResetView: () => void;
+  /** The view's own controls, or the flat view's legend, at the caption's right end. */
+  readonly controls: ReactNode;
   /** Read out politely when it changes: the status in words. */
   readonly announce: string;
   /** Read out at once when it appears: a failure and what to do about it. */
@@ -56,16 +61,15 @@ export function Stage(props: StageProps): JSX.Element {
             <>
               {props.action}
               <Segmented
-                label="Lamp"
+                label="View"
                 tone="track"
-                value={props.lampOn ? 'on' : 'off'}
+                value={props.view}
                 options={[
-                  { value: 'off', label: 'Lamp off' },
-                  { value: 'on', label: 'Lamp on' },
+                  { value: 'off', label: 'Lamp off', blockedReason: props.no3d },
+                  { value: 'on', label: 'Lamp on', blockedReason: props.no3d },
+                  { value: 'flat', label: 'Flat' },
                 ]}
-                onChange={(v): void => {
-                  props.onLamp(v === 'on');
-                }}
+                onChange={props.onView}
               />
             </>
           }
@@ -78,7 +82,7 @@ export function Stage(props: StageProps): JSX.Element {
         </p>
       </div>
       {props.banner}
-      <div className="frame" data-lamp={props.lampOn ? 'on' : 'off'}>
+      <div className="frame">
         {props.viewer}
         {props.pill !== null && (
           <div className="frame__pill">
@@ -93,29 +97,42 @@ export function Stage(props: StageProps): JSX.Element {
       </div>
       <div className="caption">
         <span className="caption__hint">{props.caption}</span>
-        <span className="caption__controls">
-          {props.outlines.map((o) => (
-            <button
-              key={o.label}
-              type="button"
-              className="k-chip"
-              aria-pressed={o.pressed}
-              onClick={o.onToggle}
-            >
-              <span
-                className="k-chip__swatch"
-                style={{ ['--swatch' as string]: `var(${o.swatch})` }}
-                aria-hidden="true"
-              />
-              {o.label}
-            </button>
-          ))}
-          <Button variant="quiet" icon="refresh" onClick={props.onResetView}>
-            Reset view
-          </Button>
-        </span>
+        <span className="caption__controls">{props.controls}</span>
       </div>
       {props.notes}
     </div>
+  );
+}
+
+/** The 3D view's controls: which outlines it draws, and the way back to where the camera started. */
+export function ViewControls({
+  outlines,
+  onResetView,
+}: {
+  readonly outlines: readonly OutlineChip[];
+  readonly onResetView: () => void;
+}): JSX.Element {
+  return (
+    <>
+      {outlines.map((o) => (
+        <button
+          key={o.label}
+          type="button"
+          className="k-chip"
+          aria-pressed={o.pressed}
+          onClick={o.onToggle}
+        >
+          <span
+            className="k-chip__swatch"
+            style={{ ['--swatch' as string]: `var(${o.swatch})` }}
+            aria-hidden="true"
+          />
+          {o.label}
+        </button>
+      ))}
+      <Button variant="quiet" icon="refresh" onClick={onResetView}>
+        Reset view
+      </Button>
+    </>
   );
 }

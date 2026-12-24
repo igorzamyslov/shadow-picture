@@ -7,24 +7,34 @@ import { type JSX, useMemo, useRef } from 'react';
 import { rasterToDataUrl } from '../io/imageLoader';
 import { Button } from './kit/Button';
 import { Icon } from './kit/icons';
+import { KitButton } from './KitButton';
+import { THUMB_PX } from './picture';
 import { headExample, heartExample } from './pictures';
 
 export interface EmptyStateProps {
   readonly onFile: (file: File) => void;
   readonly onExample: (withSilhouette: boolean) => void;
+  /** A kit downloaded before, to go on with. */
+  readonly onKit: (file: File) => void;
   /** A file that could not be read. */
   readonly error: string | null;
 }
 
-export function EmptyState({ onFile, onExample, error }: EmptyStateProps): JSX.Element {
+export function EmptyState({ onFile, onExample, onKit, error }: EmptyStateProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
-  const thumbs = useMemo(() => ({ head: rasterToDataUrl(headExample()), heart: rasterToDataUrl(heartExample()) }), []);
+  const thumbs = useMemo(
+    () => ({
+      head: rasterToDataUrl(headExample(), THUMB_PX),
+      heart: rasterToDataUrl(heartExample(), THUMB_PX),
+    }),
+    [],
+  );
   return (
     <div className="empty">
       <h1 className="empty__title">Make a picture out of shadow</h1>
       <p className="empty__lead">
-        Give it a dark shape on a light ground. You get blocks to print and glue round a lamp; lit, they cast your
-        picture.
+        Give it a dark shape on a light ground. You get blocks to print and glue round a lamp; lit,
+        they cast your picture.
       </p>
       <div className="empty__drop">
         <Icon name="image" size={28} />
@@ -45,6 +55,7 @@ export function EmptyState({ onFile, onExample, error }: EmptyStateProps): JSX.E
             event.target.value = '';
           }}
         />
+        <KitButton onKit={onKit} />
       </div>
       {error && (
         <p className="k-field__error empty__error" role="alert">

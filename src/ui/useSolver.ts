@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type RasterImage } from '../core/raster';
 import { type SolveOptions } from '../core/solve';
 import { type Assembly } from '../core/types';
+import { type FailureCode } from './summary';
 import { type SolveRequest, type WorkerMessage } from '../worker/solve.worker';
 
 export interface SolveOutcome {
@@ -33,13 +34,11 @@ export interface SolveOutcome {
 }
 
 export interface SolveFailure {
-  readonly message: string;
+  /** What was at fault, when that is known; `failureWords` puts it in words. */
+  readonly code?: FailureCode;
   /** The request that failed (same object identity). */
   readonly options: SolveOptions;
 }
-
-/** The failure of a worker that never answered: its script did not load. `failureWords` reads it. */
-export const WORKER_DID_NOT_LOAD = 'the worker did not load';
 
 export interface SolverState {
   readonly result: SolveOutcome | null;
@@ -73,7 +72,7 @@ export function useSolver(): SolverState {
       const options = latestOptionsRef.current;
       if (!options) return;
       if (message.kind === 'error') {
-        setFailure({ message: message.message, options });
+        setFailure({ options, ...(message.code ? { code: message.code } : {}) });
         return;
       }
       setFailure(null);
@@ -96,8 +95,8 @@ export function useSolver(): SolverState {
       const options = latestOptionsRef.current;
       if (options) {
         // A script that did not load gives a bare event, without a message.
-        const message = answered || event.message ? event.message : WORKER_DID_NOT_LOAD;
-        setFailure({ message, options });
+        const crashed = answered || event.message !== '';
+        setFailure({ options, ...(crashed ? {} : { code: 'did-not-load' }) });
       }
     };
     workerRef.current = worker;

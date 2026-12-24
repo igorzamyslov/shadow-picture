@@ -1,11 +1,11 @@
 /**
  * React shell round the imperative three.js view (`viewerEngine.ts`). The
  * engine is created once; each prop is pushed in by its own effect so that,
- * say, toggling the lamp never rebuilds piece geometry. Without WebGL the frame
- * gives way to one plain sentence.
+ * say, toggling the lamp never rebuilds piece geometry. Without WebGL it says so
+ * to its owner (`onFail`), who shows the flat view instead.
  */
 
-import { type JSX, useEffect, useRef, useState } from 'react';
+import { type JSX, useEffect, useRef } from 'react';
 import { type RasterImage } from '../core/raster';
 import { type Assembly, type Scene, type Vec2 } from '../core/types';
 import { prefersReducedMotion, readToken, type Scheme } from './theme';
@@ -30,6 +30,8 @@ export interface Viewer3DProps {
   readonly scheme: Scheme;
   /** Bumped to put the camera back where it started. */
   readonly resetCount: number;
+  /** This browser cannot draw it. Read once, when the view appears. */
+  readonly onFail: () => void;
 }
 
 export function Viewer3D({
@@ -41,10 +43,11 @@ export function Viewer3D({
   onBoardClick,
   scheme,
   resetCount,
+  onFail,
 }: Viewer3DProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ViewerEngine | null>(null);
-  const [failed, setFailed] = useState(false);
+  const onFailRef = useRef(onFail);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -53,7 +56,7 @@ export function Viewer3D({
     try {
       engine = createViewer(container);
     } catch {
-      setFailed(true);
+      onFailRef.current();
       return undefined;
     }
     engineRef.current = engine;
@@ -109,11 +112,5 @@ export function Viewer3D({
     if (resetCount > 0) engineRef.current?.resetView();
   }, [resetCount]);
 
-  return (
-    <div ref={containerRef} className="viewer">
-      {failed && (
-        <p className="viewer__fallback">This browser can't draw the 3D view (it needs WebGL).</p>
-      )}
-    </div>
-  );
+  return <div ref={containerRef} className="viewer" />;
 }

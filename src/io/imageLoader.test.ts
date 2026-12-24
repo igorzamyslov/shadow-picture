@@ -3,7 +3,6 @@ import { type RasterImage, binarize } from '../core/raster';
 import {
   alphaIsShape,
   flattenAlpha,
-  invertRaster,
   isSeeThrough,
   looksInverted,
   smallSize,
@@ -148,17 +147,7 @@ describe('smallSize', () => {
   });
 });
 
-describe('invertRaster and looksInverted', () => {
-  it('swaps light and dark', () => {
-    const out = invertRaster({
-      width: 4,
-      height: 4,
-      data: picture([10, 10, 10, 255], [250, 250, 250, 255]),
-    });
-    expect(grey(out.data, 0)).toBe(245);
-    expect(grey(out.data, 5)).toBe(5);
-  });
-
+describe('looksInverted', () => {
   it('spots a light shape on a dark ground by its border', () => {
     const mask = (edge: number, centre: number): Uint8Array =>
       Uint8Array.from({ length: 16 }, (_, i) => {
