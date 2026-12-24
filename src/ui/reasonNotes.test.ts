@@ -32,7 +32,7 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
   },
   'silhouette-overhang': { code: 'silhouette-overhang', share: 0.27 },
   'cluster-covers-picture': { code: 'cluster-covers-picture', visibleShare: 0.004 },
-  'poor-match': { code: 'poor-match', litShare: 0.5, iou: 0.4 },
+  'poor-match': { code: 'poor-match', severity: 'failed', litShare: 0.5, iou: 0.4 },
 };
 
 const CONTEXT: ReasonContext = {
@@ -65,11 +65,38 @@ describe('reasonNote', () => {
     expect(note('glow-too-large').action).toMatchObject({ patch: { lampHeightMm: 60 } });
     expect(note('parts-over-budget').action).toMatchObject({ patch: { pieces: 0.75 } });
     expect(note('pieces-broke-rules').action?.kind).toBe('shuffle');
+    expect(note('lamp-too-low').action).toMatchObject({ patch: { lampHeightMm: 28 } });
+    expect(note('gap-too-wide').action).toMatchObject({
+      label: 'Set the gap to 1 mm',
+      patch: { autoGap: true },
+    });
+    expect(note('picture-too-thin').action?.kind).toBe('choose-picture');
+    expect(note('poor-match').action?.kind).toBe('choose-picture');
+    expect(note('silhouette-open').action?.kind).toBe('remove-silhouette');
     expect(note('silhouette-overhang').action?.kind).toBe('remove-silhouette');
     expect(note('picture-all-dark', { ownThreshold: true }).action?.kind).toBe('auto-threshold');
     expect(note('lamp-off-picture', { autoLamp: false }).action).toMatchObject({
       patch: { autoLamp: true },
     });
+  });
+
+  it('answers too many blocks with a smaller cluster, or without the silhouette', () => {
+    const wide = note('too-many-blocks', { clusterPosition: 1 });
+    expect(wide.action).toMatchObject({ patch: { clusterPosition: 0.4 } });
+    expect(wide.text).toContain('A bed at least 176 mm wide and deep');
+    expect(note('too-many-blocks', { mode: 'mosaic' }).action?.kind).toBe('remove-silhouette');
+    for (const mode of ['scatter', 'mosaic'] as const)
+      expect(note('too-many-blocks', { mode }).other).toMatchObject({ field: 'bed' });
+    // A cluster that is no bigger than usual has nothing to go back to.
+    expect(note('too-many-blocks', { clusterPosition: 0.4 }).action).toBeUndefined();
+  });
+
+  it('tells a weak match from a failed one', () => {
+    const weak = (litShare: number) =>
+      reasonNote({ code: 'poor-match', severity: 'weak', litShare, iou: 0.8 }, CONTEXT);
+    expect(weak(0.12).title).not.toBe(note('poor-match').title);
+    expect(weak(0.12).text).toContain('12 % of it stays lit.');
+    expect(weak(0.01).text).toContain('The shadow spills past its outline.');
   });
 
   it('lowers the light for a low printer, or leads to the printer’s size', () => {

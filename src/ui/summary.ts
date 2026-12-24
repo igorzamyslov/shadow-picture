@@ -27,7 +27,8 @@ import { PAPER_NAMES, aboutLength, area, count, lengthWords, mm, percent, weight
 const FILAMENT_MM3_PER_M = Math.PI * 0.875 ** 2 * 1000;
 
 /**
- * Under this share of the picture matched, the headline says "only" and names the likely cause.
+ * Under this share of the picture matched, the headline says "only" and names the likely cause. It
+ * does so too above it where the core finds the match weak.
  * The examples on their default board match 97 to 98 %; a thin picture about 84 %.
  */
 export const LOW_MATCH = 0.6;
@@ -139,10 +140,23 @@ const NOT_THE_PICTURE: ReadonlySet<SolveReason['code']> = new Set([
   'picture-all-dark',
   'lamp-off-picture',
   'lamp-too-high',
+  'lamp-too-low',
+  'picture-too-thin',
+  'gap-too-wide',
+  'silhouette-open',
+  'too-many-blocks',
   'printer-too-low',
   'silhouette-too-thin',
   'silhouette-overhang',
   'cluster-covers-picture',
+]);
+
+/** Causes that leave directions out of reach, so that saying so again adds nothing. */
+const OUT_OF_REACH: ReadonlySet<SolveReason['code']> = new Set([
+  'lamp-too-high',
+  'lamp-too-low',
+  'picture-too-small',
+  'silhouette-open',
 ]);
 
 /** The picture itself is what to change: it is all specks, or the match is poor for no other cause. */
@@ -207,9 +221,7 @@ function notesOf(a: Assembly, inputs: SummaryInputs, big: BigPrint | null): Note
     out.push(reasonNote(reason, context));
   }
   // The same directions out of reach, already explained by their cause.
-  const explained = reasons.some(
-    (r) => r.code === 'lamp-too-high' || r.code === 'picture-too-small',
-  );
+  const explained = reasons.some((r) => OUT_OF_REACH.has(r.code));
   if (report.infeasibleBins > 0 && !explained) {
     out.push({
       title: 'Some of the outline is out of reach.',
@@ -423,7 +435,9 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
     };
   }
   const match = m.iouBeyondCluster;
-  if (match < LOW_MATCH) {
+  // The core calls it usable but not well drawn: "84 %" alone would sound like a good result.
+  const weak = a.reasons.some((r) => r.code === 'poor-match' && r.severity === 'weak');
+  if (match < LOW_MATCH || weak) {
     // The likely cause is the first note: they are in order of how much each one costs the match.
     const cause =
       notes[0]?.title ??
@@ -435,7 +449,12 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
         match < UNUSABLE_MATCH
           ? 'The shadow hardly matches the picture'
           : `The shadow matches only ${percent(match)} of the picture`,
-      line: match < UNUSABLE_MATCH ? `It matches ${percent(match)}. ${cause}` : cause,
+      line:
+        match < UNUSABLE_MATCH
+          ? `It matches ${percent(match)}. ${cause}`
+          : match < LOW_MATCH
+            ? cause
+            : `${cause} ${built}`,
       notes,
       details,
       ...(match < UNUSABLE_MATCH ? { blocked: 'The shadow hardly matches the picture yet.' } : {}),

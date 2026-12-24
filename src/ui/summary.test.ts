@@ -244,7 +244,7 @@ describe('summarise', () => {
     const s = summarise(
       assembly({ iouBeyondCluster: (LOW_MATCH + UNUSABLE_MATCH) / 2 }, {}, 400, [
         { code: 'silhouette-overhang', share: 0.27 },
-        { code: 'poor-match', litShare: 0.6, iou: 0.4 },
+        { code: 'poor-match', severity: 'failed', litShare: 0.6, iou: 0.4 },
       ]),
       AUTO,
     );
@@ -256,6 +256,21 @@ describe('summarise', () => {
       label: 'Remove the silhouette',
     });
     expect(s.blocked).toBeUndefined();
+  });
+
+  it('says "only" of a weak match, with the cause and what it takes, and leaves Download on', () => {
+    const weak: SolveReason = { code: 'poor-match', severity: 'weak', litShare: 0.12, iou: 0.8 };
+    const fine: SolveReason = { code: 'detail-too-fine', lostShare: 0.2, minWidthMm: 4 };
+    const s = (reasons: SolveReason[]) =>
+      summarise(assembly({ iouBeyondCluster: 0.8 }, {}, 400, reasons), AUTO);
+    expect(s([fine, weak])).toMatchObject({
+      tone: 'warn',
+      title: 'The shadow matches only 80 % of the picture',
+    });
+    expect(s([fine, weak]).line).toMatch(/^Parts of the picture are too fine\. 58 blocks/);
+    expect(s([fine, weak]).blocked).toBeUndefined();
+    // With no other cause the match itself has a note, with a way on.
+    expect(s([weak]).notes[0]?.action?.kind).toBe('choose-picture');
   });
 
   it('blocks Download, with its reason, when the shadow hardly matches (head and heart on 150 mm)', () => {

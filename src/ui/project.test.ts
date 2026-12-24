@@ -60,7 +60,7 @@ describe('a project file', () => {
     const opened = parseProject(
       JSON.stringify({ ...project, settings: { boardLongMm: -4, gapMm: 2, seed: 'x' } }),
     );
-    expect(opened.settings).toEqual({ ...DEFAULT_SETTINGS, gapMm: 2 });
+    expect(opened.settings).toEqual({ ...DEFAULT_SETTINGS, gapMm: 2, autoGap: false });
   });
 });
 

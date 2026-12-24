@@ -154,7 +154,7 @@ export function pageNotes(
   const better = betterHeight(settings);
   const heightKey = `height ${String(settings.boardLongMm)} ${String(settings.lampHeightMm)}`;
   const heightSaid = reasons.some(
-    (r) => r.code === 'printer-too-low' || r.code === 'lamp-too-high',
+    (r) => r.code === 'printer-too-low' || r.code === 'lamp-too-high' || r.code === 'lamp-too-low',
   );
   if (better !== null && heightMatters && !heightSaid) {
     const low = settings.lampHeightMm < better;

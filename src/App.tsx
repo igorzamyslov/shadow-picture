@@ -15,9 +15,9 @@
 import { type JSX, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { type Vec2 } from './core/types';
-import { Controls, PRINT_HEIGHT_ID } from './ui/Controls';
+import { Controls } from './ui/Controls';
 import { EmptyState } from './ui/EmptyState';
-import { thresholdId } from './ui/fieldRules';
+import { PRINTER_FIELD_IDS, thresholdId } from './ui/fieldRules';
 import { FlatLegend, FlatView } from './ui/FlatView';
 import { Header } from './ui/Header';
 import { useHistory } from './ui/history';
@@ -438,7 +438,7 @@ export function App(): JSX.Element {
           setSheetOpen(true);
           setMoreOpen(true);
         });
-        document.getElementById(PRINT_HEIGHT_ID)?.focus();
+        document.getElementById(PRINTER_FIELD_IDS[action.field])?.focus();
         break;
       case 'show-threshold':
         flushSync(() => {

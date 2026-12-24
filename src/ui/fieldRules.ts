@@ -4,9 +4,10 @@
  * be used yet.
  */
 
+import { GAUGE_RADIUS_MM } from '../core/gauge';
 import { SOCKET_KEEP_OUT_MM } from '../core/scene';
-import { MIN_SOLVE_GAP_MM } from '../core/solve';
-import { GNOMON_RADIUS_MM, type Settings, lampHeightFromGnomon } from './settings';
+import { gapRange } from '../core/sizes';
+import { type Settings, lampHeightFromGnomon } from './settings';
 import { BOARD_MAX_MM, BOARD_MIN_MM } from './limits';
 import { lengthWords } from './words';
 
@@ -25,13 +26,17 @@ export const THRESHOLD: Range = { min: 1, max: 255 };
 /** The id of a picture's threshold slider, so that a note can lead to it. */
 export const thresholdId = (kind: 'picture' | 'silhouette'): string => `${kind}-threshold`;
 
+/** The fields a note about the printer leads to. */
+export const PRINTER_FIELD_IDS = { bed: 'bed-width', height: 'print-height' } as const;
+
 /** What each field allows, and so what a stored setting must be inside to be taken back. */
 export const RANGES = {
   pieces: { min: 0, max: 1 },
   // A place between the most compact and the most spread that works at this size (`clusterAt`).
   clusterPosition: { min: 0, max: 1 },
   boardLongMm: { min: BOARD_MIN_MM, max: BOARD_MAX_MM },
-  gapMm: { min: MIN_SOLVE_GAP_MM, max: 5 },
+  // At any size; the field allows what works at the size there is (`gapRange`).
+  gapMm: gapRange(BOARD_MAX_MM),
   lampHeightMm: { min: LAMP_MIN_MM, max: LAMP_MAX_MM },
   glassDiameterMm: { min: 10, max: 300 },
   emitterLateralMm: { min: 0, max: 40 },
@@ -179,15 +184,15 @@ export function clusterWords(share: number): string {
 /** Why the gnomon's figure cannot be used yet, or null when it can. */
 export function gnomonProblem(tip: string): string | null {
   if (tip.trim() === '')
-    return `Enter where the tip of the shadow is, over ${String(GNOMON_RADIUS_MM)} mm from the lamp.`;
+    return `Enter where the tip of the shadow is, over ${String(GAUGE_RADIUS_MM)} mm from the lamp.`;
   const typed = checkNumber(tip);
   if (!typed.ok) return typed.message;
   const height = lampHeightFromGnomon(typed.value);
   if (height === null) {
-    return `The tip is always more than ${String(GNOMON_RADIUS_MM)} mm from the lamp. Measure from the middle of the lamp.`;
+    return `The tip is always more than ${String(GAUGE_RADIUS_MM)} mm from the lamp. Measure from the middle of the lamp.`;
   }
   if (height > LAMP_MAX_MM) {
-    return `That puts the light ${height.toFixed(0)} mm up, and the most is ${lengthWords(LAMP_MAX_MM)}. Check that the post stands ${String(GNOMON_RADIUS_MM)} mm from the lamp, and measure again.`;
+    return `That puts the light ${height.toFixed(0)} mm up, and the most is ${lengthWords(LAMP_MAX_MM)}. Check that the post stands ${String(GAUGE_RADIUS_MM)} mm from the lamp, and measure again.`;
   }
   return null;
 }

@@ -4,9 +4,13 @@
  * a picture is read (its threshold, say) is not here but on the picture.
  */
 
+import { GAUGE_HEIGHT_MM, GAUGE_RADIUS_MM } from '../core/gauge';
 import {
+  DEFAULT_GAP_MM,
   USUAL_CLUSTER_POSITION,
   clusterRange,
+  defaultGapFor,
+  maxLampForBed,
   mosaicClusterFor,
   suggestLampHeight,
 } from '../core/sizes';
@@ -19,7 +23,7 @@ import {
   defaultScene,
   minLampHeight,
 } from '../core/scene';
-import { DEFAULT_GAP_MM, DEFAULT_PIECES } from '../core/solve';
+import { DEFAULT_PIECES } from '../core/solve';
 import { type PieceLimit, type Scene } from '../core/types';
 import { BOARD_DEFAULT_MM } from './limits';
 
@@ -47,7 +51,10 @@ export interface Settings {
   readonly emitterLateralMm: number;
   readonly emitterAxialMm: number;
   readonly glassDiameterMm: number;
+  /** While `autoGap` is on this follows the size (`followSize`), so it is always the gap in use. */
   readonly gapMm: number;
+  /** The person has not said how far apart the blocks should be. */
+  readonly autoGap: boolean;
   readonly tileStyle: TileStyleSetting;
   readonly autoLamp: boolean;
   readonly lampX: number;
@@ -73,6 +80,7 @@ export const DEFAULT_SETTINGS: Settings = {
   emitterAxialMm: DEFAULT_EMITTER_AXIAL_MM,
   glassDiameterMm: DEFAULT_GLASS_DIAMETER_MM,
   gapMm: DEFAULT_GAP_MM,
+  autoGap: true,
   tileStyle: 'shards',
   autoLamp: true,
   lampX: 0,
@@ -155,26 +163,37 @@ export const socketOf = (s: Pick<Settings, 'mounting' | 'fittingMm'>): number =>
 export function suggestedHeight(
   s: Pick<
     Settings,
-    'boardLongMm' | 'bedHeightMm' | 'glassDiameterMm' | 'emitterAxialMm' | 'mounting' | 'fittingMm'
+    keyof Bed | 'boardLongMm' | 'glassDiameterMm' | 'emitterAxialMm' | 'mounting' | 'fittingMm'
   >,
 ): number {
   const glow = Math.min(s.emitterAxialMm, s.glassDiameterMm);
   return Math.max(
-    suggestLampHeight(s.boardLongMm, s.bedHeightMm),
+    // A small bed makes narrow blocks, and those cannot stand as tall as a high light asks for.
+    Math.min(
+      suggestLampHeight(s.boardLongMm, s.bedHeightMm),
+      Math.floor(maxLampForBed(usableBed(s), false)),
+    ),
     Math.ceil(minLampHeight(s.glassDiameterMm, glow, socketOf(s))),
   );
 }
 
-/** Settings whose light height goes with the size, unless it is the person's own. */
+/** Settings whose light height and gap go with the size, unless they are the person's own. */
 export function followSize(s: Settings): Settings {
   const lampHeightMm = s.autoHeight ? suggestedHeight(s) : s.lampHeightMm;
-  return lampHeightMm === s.lampHeightMm ? s : { ...s, lampHeightMm };
+  const gapMm = s.autoGap ? defaultGapFor(s.boardLongMm) : s.gapMm;
+  return lampHeightMm === s.lampHeightMm && gapMm === s.gapMm ? s : { ...s, lampHeightMm, gapMm };
 }
 
-/** `s` with a change made: a height that is named is the person's from then on. */
+/** `s` with a change made: a height or a gap that is named is the person's from then on. */
 export function changeSettings(s: Settings, patch: Partial<Settings>): Settings {
-  const own = patch.lampHeightMm !== undefined && patch.autoHeight === undefined;
-  return followSize({ ...s, ...patch, ...(own ? { autoHeight: false } : {}) });
+  const ownHeight = patch.lampHeightMm !== undefined && patch.autoHeight === undefined;
+  const ownGap = patch.gapMm !== undefined && patch.autoGap === undefined;
+  return followSize({
+    ...s,
+    ...patch,
+    ...(ownHeight ? { autoHeight: false } : {}),
+    ...(ownGap ? { autoGap: false } : {}),
+  });
 }
 
 /** How far a person's own height may be from the suggestion, as a ratio, before the app speaks up. */
@@ -194,9 +213,6 @@ export function silhouetteCluster(s: Omit<Settings, 'seed'>): number {
   return mosaicClusterFor(clusterRange(sceneOf(s), 0.3 * s.boardLongMm, usableBed(s)).min);
 }
 
-/** Gnomon (spec amendment 8): a 25 mm post at 40 mm from the axis. */
-export const GNOMON_HEIGHT_MM = 25;
-export const GNOMON_RADIUS_MM = 40;
 /** Above about this height the shadow's tip hardly moves with the lamp, so it says little of it. */
 export const GNOMON_BEST_MM = 60;
 
@@ -206,8 +222,8 @@ export const GNOMON_BEST_MM = 60;
  * a real measurement (the tip can never fall inside the post).
  */
 export function lampHeightFromGnomon(shadowTipMm: number): number | null {
-  if (!(shadowTipMm > GNOMON_RADIUS_MM)) return null;
-  return (GNOMON_HEIGHT_MM * shadowTipMm) / (shadowTipMm - GNOMON_RADIUS_MM);
+  if (!(shadowTipMm > GAUGE_RADIUS_MM)) return null;
+  return (GAUGE_HEIGHT_MM * shadowTipMm) / (shadowTipMm - GAUGE_RADIUS_MM);
 }
 
 /**
@@ -216,7 +232,7 @@ export function lampHeightFromGnomon(shadowTipMm: number): number | null {
  * the printer: it is a machine the person has, not a change they made.
  */
 export const MORE_OPTIONS: readonly (keyof Design)[] = [
-  'gapMm',
+  'autoGap',
   'tileStyle',
   'autoHeight',
   'glassDiameterMm',

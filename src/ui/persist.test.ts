@@ -92,6 +92,11 @@ describe('persist', () => {
     });
     old({ boardLongMm: 1200, lampHeightMm: 52 });
     expect(loadSettings()).toMatchObject({ lampHeightMm: 52, autoHeight: false });
+    // Nor was a 1 mm gap a choice; another one was.
+    old({ boardLongMm: 3000, gapMm: 1 });
+    expect(loadSettings()).toMatchObject({ gapMm: 2.2, autoGap: true });
+    old({ boardLongMm: 3000, gapMm: 2 });
+    expect(loadSettings()).toMatchObject({ gapMm: 2, autoGap: false });
   });
 
   it('ignores a seed or lamp stored by an older version', () => {
@@ -125,7 +130,7 @@ describe('a stored setting no solve could run with', () => {
 
   it('gives the lamp’s defaults, and only those, when its fields do not go together', () => {
     store({ glassDiameterMm: 95, lampHeightMm: 41, emitterLateralMm: 12, gapMm: 2 });
-    expect(loadSettings()).toEqual({ ...DEFAULT_SETTINGS, gapMm: 2 });
+    expect(loadSettings()).toEqual({ ...DEFAULT_SETTINGS, gapMm: 2, autoGap: false });
   });
 
   it('is never written: the last lamp that worked stays, with the other changes', () => {
@@ -171,6 +176,21 @@ describe('what follows the size', () => {
     const own = changeSettings(at(3000), { lampHeightMm: 60 });
     expect(changeSettings(own, { boardLongMm: 10_000 }).lampHeightMm).toBe(60);
     expect(changeSettings(own, { autoHeight: true }).lampHeightMm).toBe(110);
+  });
+
+  it('widens the gap, until the person says how wide it is', () => {
+    expect([400, 3000, 10_000].map((v) => at(v).gapMm)).toEqual([1, 2.2, 3.6]);
+    const own = changeSettings(at(3000), { gapMm: 4 });
+    expect(changeSettings(own, { boardLongMm: 400 })).toMatchObject({ gapMm: 4, autoGap: false });
+    expect(changedCount(own)).toBe(1);
+    expect(changeSettings(own, { autoGap: true }).gapMm).toBe(2.2);
+    saveSettings(own);
+    expect(loadSettings()).toEqual(own);
+  });
+
+  it('keeps the light low enough for the narrow blocks of a small bed', () => {
+    expect(at(10_000, { bedWidthMm: 100, bedDepthMm: 100 }).lampHeightMm).toBe(180);
+    expect(at(10_000).lampHeightMm).toBe(200);
   });
 
   it('keeps the light above what a large bulb needs, and inside a low printer', () => {

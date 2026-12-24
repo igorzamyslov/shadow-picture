@@ -8,6 +8,7 @@
  * `Lz = h·R/(R − r)` — the one number the picture is most sensitive to.
  */
 
+import { GAUGE_HEIGHT_MM, GAUGE_RADIUS_MM } from '../core/gauge';
 import { MeshBuilder, type TriangleMesh } from '../core/mesh';
 import { type Ring, type Scene, type Vec2, type Vec3 } from '../core/types';
 
@@ -18,8 +19,6 @@ export interface GnomonOptions {
   readonly radiusMm?: number;
 }
 
-export const DEFAULT_GNOMON_HEIGHT_MM = 25;
-export const DEFAULT_GNOMON_RADIUS_MM = 40;
 export const GNOMON_POST_MM = 6;
 export const GNOMON_FOOT_LENGTH_MM = 20;
 export const GNOMON_FOOT_WIDTH_MM = 16;
@@ -32,8 +31,8 @@ export interface GnomonSpec {
 
 export function gnomonSpec(options: GnomonOptions = {}): GnomonSpec {
   return {
-    heightMm: options.heightMm ?? DEFAULT_GNOMON_HEIGHT_MM,
-    radiusMm: options.radiusMm ?? DEFAULT_GNOMON_RADIUS_MM,
+    heightMm: options.heightMm ?? GAUGE_HEIGHT_MM,
+    radiusMm: options.radiusMm ?? GAUGE_RADIUS_MM,
   };
 }
 

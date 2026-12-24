@@ -53,10 +53,11 @@ export function readSettings(stored: object, skip: readonly (keyof Settings)[] =
   const size: unknown = 'clusterSize' in stored ? stored.clusterSize : undefined;
   if (!('clusterPosition' in stored) && typeof size === 'number' && size >= 0.45 && size <= 0.7)
     out['clusterPosition'] = Math.round((size - 0.45) * 400) / 100;
-  // A height stored before the app followed the size was typed in, if it is not the default.
+  // A height or a gap stored before it followed the size was typed in, if it is not the default.
   const height = out['lampHeightMm'];
   if (!('autoHeight' in stored) && height !== DEFAULT_SETTINGS.lampHeightMm)
     out['autoHeight'] = false;
+  if (!('autoGap' in stored) && out['gapMm'] !== DEFAULT_SETTINGS.gapMm) out['autoGap'] = false;
   const settings = followSize(out as unknown as Settings);
   return lampFits(settings) ? settings : changeSettings(settings, lampOf(DEFAULT_SETTINGS));
 }

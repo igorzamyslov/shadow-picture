@@ -13,9 +13,12 @@
 
 import { type JSX, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { GAUGE_RADIUS_MM } from '../core/gauge';
+import { defaultGapFor, gapRange } from '../core/sizes';
 import { type Scene } from '../core/types';
 import { BackTo, ChangedDot, NumberField, Slider } from './Fields';
 import {
+  PRINTER_FIELD_IDS,
   RANGES,
   checkNumber,
   clampTo,
@@ -39,7 +42,6 @@ import {
   DEFAULT_SETTINGS,
   type Design,
   GNOMON_BEST_MM,
-  GNOMON_RADIUS_MM,
   PRINTER_PRESETS,
   type Printer,
   type Settings,
@@ -49,9 +51,6 @@ import {
 } from './settings';
 import { sizeWords } from './summary';
 import { lengthWords, sizeName } from './words';
-
-/** The field a note about the printer leads to. */
-export const PRINT_HEIGHT_ID = 'print-height';
 
 const TILE_STYLE_WORDS: Record<Settings['tileStyle'], string> = {
   shards: 'Shards',
@@ -411,6 +410,7 @@ function PrinterGroup({ settings, onPrinter }: ControlsProps): JSX.Element {
         <NumberField
           label="Bed width"
           unit="mm"
+          id={PRINTER_FIELD_IDS.bed}
           value={bedWidthMm}
           {...RANGES.bedWidthMm}
           onCommit={(v): void => {
@@ -429,7 +429,7 @@ function PrinterGroup({ settings, onPrinter }: ControlsProps): JSX.Element {
         <NumberField
           label="Print height"
           unit="mm"
-          id={PRINT_HEIGHT_ID}
+          id={PRINTER_FIELD_IDS.height}
           value={bedHeightMm}
           {...RANGES.bedHeightMm}
           onCommit={(v): void => {
@@ -537,6 +537,8 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
   const reachY = lampReach(scene.board.height);
   const changed = changedCount(settings);
   const bestHeight = suggestedHeight(settings);
+  const bestGap = defaultGapFor(settings.boardLongMm);
+  const gaps = gapRange(settings.boardLongMm);
   const problem = gnomonProblem(tip);
   const typedTip = checkNumber(tip);
   const calibrated = typedTip.ok ? lampHeightFromGnomon(typedTip.value) : null;
@@ -561,13 +563,26 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
             label="Gap between blocks"
             unit="mm"
             value={settings.gapMm}
-            fallback={DEFAULT_SETTINGS.gapMm}
-            {...RANGES.gapMm}
+            fallback={bestGap}
+            own={{
+              changed: !settings.autoGap,
+              onBack: (): void => {
+                onChange({ autoGap: true });
+              },
+            }}
+            {...gaps}
             onCommit={(gapMm): void => {
               onChange({ gapMm });
             }}
           />
         </div>
+        <p className="opt-hint">
+          {settings.autoGap
+            ? 'The gap goes with the picture size until you type your own.'
+            : `This is your own gap. For this size, about ${lengthWords(bestGap)} suits it${
+                settings.gapMm > gaps.max ? `, and ${lengthWords(gaps.max)} is the most` : ''
+              }.`}
+        </p>
         <ChoiceSetting
           label="Block shape"
           value={settings.tileStyle}
@@ -704,7 +719,7 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
 
       <Group title="Measure the lamp height">
         <p className="opt-hint">
-          Print gnomon.stl from the kit, stand it {String(GNOMON_RADIUS_MM)} mm from the lamp, light
+          Print gnomon.stl from the kit, stand it {String(GAUGE_RADIUS_MM)} mm from the lamp, light
           the lamp and measure from the lamp to the tip of the post's shadow.
         </p>
         <p className="opt-hint">
