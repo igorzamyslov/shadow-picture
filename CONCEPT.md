@@ -197,8 +197,8 @@ the same way (`mosaicClusterFor`): 0.65 at 400 mm, less on a larger picture,
 never under 0.35, where its few tiles would leave light through the outline.
 
 **Gap** (`defaultGapFor`, `gapRange`): `(long side / 400)^0.4` mm, so 1 mm up to
-400 mm, 2.2 mm at 3 m and 3.6 mm at 10 m. The match does not change from 1 to
-5 mm at any size; hairlines between half-metre blocks are only harder to glue.
+400 mm, 2.2 mm at 3 m and 3.6 mm at 10 m. From 1 to 5 mm the match
+stays the same, but for a 10 m mosaic, which can lose a point or two; hairlines between half-metre blocks are only harder to glue.
 The widest gap offered is 5 mm at 400 mm and 9 mm at 10 m; at 400 mm a mosaic
 loses 3 points of overlap by 8 mm. The same number is the mosaic's crack.
 
