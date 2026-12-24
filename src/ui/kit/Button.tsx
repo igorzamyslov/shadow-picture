@@ -60,15 +60,43 @@ export function Button({
 export function IconButton({
   icon,
   label,
+  title = label,
+  shortcuts,
+  blockedReason,
   onClick,
 }: {
   readonly icon: IconName;
   readonly label: string;
+  readonly title?: string;
+  /** Its keys, for a screen reader (`aria-keyshortcuts`). */
+  readonly shortcuts?: string;
+  /** Present: the button is blocked and this says why. */
+  readonly blockedReason?: string | undefined;
   readonly onClick: () => void;
 }): JSX.Element {
+  const id = useId();
+  const blocked = blockedReason !== undefined;
   return (
-    <button type="button" className="k-iconbtn" aria-label={label} title={label} onClick={onClick}>
-      <Icon name={icon} size={18} />
-    </button>
+    <>
+      <button
+        type="button"
+        className="k-iconbtn"
+        aria-label={label}
+        aria-keyshortcuts={shortcuts}
+        aria-disabled={blocked ? 'true' : undefined}
+        aria-describedby={blocked ? id : undefined}
+        title={blocked ? blockedReason : title}
+        onClick={(): void => {
+          if (!blocked) onClick();
+        }}
+      >
+        <Icon name={icon} size={18} />
+      </button>
+      {blocked && (
+        <span id={id} className="visually-hidden">
+          {blockedReason}
+        </span>
+      )}
+    </>
   );
 }

@@ -97,6 +97,14 @@
   background: var(--fill-quiet);
 }
 
+.k-iconbtn[aria-disabled="true"] {
+  --k-fg: var(--ink-off);
+
+  background: transparent;
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 /* ---- Field: the label above, a box with the value and its unit ---- */
 .k-field {
   display: flex;
@@ -406,6 +414,123 @@
   flex-wrap: wrap;
   gap: var(--s-10);
   align-items: center;
+}
+
+/* ---- Dialog: over the page, which shows dimmed behind it ---- */
+.k-dialog {
+  box-sizing: border-box;
+  width: min(var(--dialog-max), calc(100% - 2 * var(--s-16)));
+  max-width: var(--dialog-max);
+  max-height: calc(100dvh - 2 * var(--s-40));
+  margin: auto;
+  padding: var(--dialog-pad);
+  overflow: auto;
+  border: 0;
+  border-radius: var(--r-dialog);
+  background: var(--sheet);
+  box-shadow: var(--shadow-dialog);
+  color: var(--ink);
+}
+
+.k-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-20);
+}
+
+.k-dialog::backdrop {
+  background: var(--scrim-see);
+}
+
+/* The page behind a modal stays where it was. */
+html:has(dialog.k-dialog[open]) {
+  overflow: hidden;
+}
+
+/* ---- Sheet: the phone's, at the foot of the screen ---- */
+.k-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: var(--sheet-peek);
+  border-radius: var(--r-dialog) var(--r-dialog) 0 0;
+  background: var(--sheet);
+  box-shadow: var(--shadow-peek);
+  transition: height 200ms ease;
+}
+
+.k-sheet[data-open="true"] {
+  height: var(--sheet-open);
+}
+
+.k-sheet__handle {
+  --k-bg: transparent;
+
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--s-6);
+  align-items: center;
+  min-height: var(--control-h);
+  margin: 0;
+  padding: var(--s-8) var(--s-20) var(--s-10);
+  border: 0;
+  background: var(--k-bg);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.k-sheet__handle:focus-visible {
+  border-radius: var(--r-dialog) var(--r-dialog) 0 0;
+  outline-offset: -3px;
+}
+
+/* A row of its own, with the bar in its middle. */
+.k-sheet__grip {
+  flex: 1 0 100%;
+  height: 5px;
+}
+
+.k-sheet__grip::after {
+  content: "";
+  display: block;
+  width: var(--s-40);
+  height: 100%;
+  margin-inline: auto;
+  border-radius: var(--r-pill);
+  background: var(--handle);
+}
+
+.k-sheet__title {
+  font: 700 var(--h2-section) / 1.2 var(--font-display);
+}
+
+/* It points where the sheet will go: up when folded, down when open. */
+.k-sheet__chevron {
+  display: flex;
+  transform: rotate(180deg);
+  transition: transform 200ms ease;
+}
+
+.k-sheet[data-open="true"] .k-sheet__chevron {
+  transform: none;
+}
+
+.k-sheet__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Folded, only its top is in reach: scrolling it there would hide what it is folded for. */
+.k-sheet[data-open="false"] .k-sheet__body {
+  overflow: hidden;
 }
 
 @media (width < 760px) {
