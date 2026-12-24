@@ -1,12 +1,15 @@
 # Shadow-Picture — Concept
 
-A wall piece: a board with one bare bulb poking up through a hole, and a cluster
-of small 3D-printed blocks glued round it. With the lamp off the blocks read as
+A wall piece: a board with one bare bulb poking up through a hole, or a wall or
+ceiling with a lamp fitting, and a cluster of 3D-printed blocks fixed round it. With the lamp off the blocks read as
 an abstract heap of offcuts (scatter mode) or as a tiled second picture
 (mosaic mode). With the lamp on, their shadow on the board draws the picture.
 The tool runs in the browser: picture in, preview and build kit out. The goal
-is the photos in [`docs/redesign/reference/`](./docs/redesign/reference/) (odd
-unlit, even lit); the design is [`docs/redesign/spec.md`](./docs/redesign/spec.md)
+was set by ten photos of gallery pieces, five pairs unlit and lit, which are other
+people's and not in this repository: 1–2 wooden chips that cast a flying bird, 3–4 a
+tiled heart that casts a woman's head, 5–6 a tiled disc with a trench that casts a
+helmet, 7–8 gold chunks that cast a head, 9–10 floating cubes (out of scope). "Photo
+n" below means those. The design is [`docs/redesign/spec.md`](./docs/redesign/spec.md)
 (its §12 overrides the rest). Where they differ, this document follows the code.
 
 ## 1. Geometry
@@ -70,7 +73,7 @@ wider opening rounded off tips (beaks, wing ends) that rim chips can reach.
 lamp makes the picture larger); a test pins the mean shift on a 110 mm disc
 for `Lz − 2 mm` below 12 mm. Constant magnification keeps this close to a
 uniform scaling. A lateral offset `δ` shifts the picture by about `(m − 1)·δ`.
-Hence the gnomon (§6) and the build guide's `Lz ± 1 mm` and hole `± 1 mm`.
+Hence the gauge and the tolerances of the guide (§6).
 
 **Lamp position** (`chooseLamp`): among target points deep enough to clear
 the glass, the most star-shaped view with fewest later runs. The search runs on a coarse
@@ -203,7 +206,8 @@ The widest gap offered is 5 mm at 400 mm and 9 mm at 10 m; at 400 mm a mosaic
 loses 3 points of overlap by 8 mm. The same number is the mosaic's crack.
 
 **Lamp height** (`suggestLampHeight`): `40·√(long side / 400)` mm, less if the
-printer is low. From 40 to 300 mm the match changes by under 1 %; low lamps
+printer is low (the app also keeps it under twice the usable bed's shorter side,
+`maxLampForBed`, as narrow blocks cannot stand taller). From 40 to 300 mm the match changes by under 1 %; low lamps
 blur more, high ones need tall blocks, and the two limits on `ρ` meet there.
 
 **Most blocks** (`MAX_BLOCKS` = 1500). Where the bed limits the blocks, their
@@ -251,20 +255,42 @@ the reason names.
 inradius ≥ 2 mm, area ≥ 25 mm²; chips convex (mosaic tiles may not be);
 `h_min = 1.5 mm`; `h ≤ 3 × min width` (local width for non-convex tiles);
 `h ≤ Lz − 8`; gap between pieces as asked (default 1 mm at 400 mm, §5; never under 0.6 mm); no footprint
-within 15 mm of the axis (socket); ≥ 6 mm from the glass; inside the target,
+within 15 mm of the axis (socket), or within the lamp fitting's radius (`lamp.socketRadiusMm`); ≥ 6 mm from the glass; inside the target,
 never where the cone is below `h_min` (except reported mosaic overhang).
 
 **Kit** (`src/export`), downloaded as one zip (`src/io/zip.ts`, a
 dependency-free store-only writer, since browsers drop files downloaded one
 after another):
 
-| file                           | what it is                                                                                                                                                                                                          |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plate-N.stl`                  | parts nested on 220 mm beds, base down, never rotated (bed +y is board +y)                                                                                                                                          |
-| `plate-N.svg`                  | map of which id sits where on that plate                                                                                                                                                                            |
-| `template.svg`                 | 1:1 board template in mm: footprints with ids and orientation ticks, lamp hole (30 mm, E14 holder), gnomon outline and ruler, 100 mm scale bar. Used to mark the board; parts are glued to the board, not the paper |
-| `gnomon.stl`                   | 25 mm post whose far face stands 40 mm from the axis; measure its shadow tip `R` and set `Lz = h·R/(R − r)` under More options                                                                                      |
-| `assembly.json`, `assembly.md` | manifest; bill of materials, bulb guidance, ordered steps, tolerances                                                                                                                                               |
+| file                     | what it is                                                                                                                                                                                          |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `guide.html`, `guide.md` | The build in order: print the gauge, set up the lamp and check its height, print, place, fix, light. With maps, the accuracy each step needs, how much there is to print, and what to do in batches |
+| `gnomon.stl`             | The height gauge: a 25 mm post whose far face stands 40 mm from the axis (`src/core/gauge.ts`). Its shadow's tip `R` gives `Lz = h·R/(R − r)`                                                       |
+| `plate-N.stl`            | Blocks nested on the printer's bed, base down, never rotated (bed +y is picture +y)                                                                                                                 |
+| `plate-N.svg`            | Map of which block sits where on that plate                                                                                                                                                         |
+| `template.pdf`           | The picture at full size on A4 or Letter pages that overlap, with marks to join them by and a page that shows how they go together                                                                  |
+| `template.svg`           | The same on one sheet: footprints with their numbers and groove marks, the lamp hole or the fitting, the gauge, a 100 mm line                                                                       |
+| `placement.csv`          | For every block: angle (clockwise from up) and distance from the lamp of two of its points, its plate and its weight                                                                                |
+| `assembly.json`          | Manifest: every figure behind the kit, the solver's diagnostics too, for programs                                                                                                                   |
+| `project.json`           | Settings, seed and the pictures (as data URLs), to open the kit in the app again                                                                                                                    |
+
+The app counts the plates, pages and filament before the download, and names any
+block that does not fit the bed.
+
+**Mounting** (`mounting`). On a `board` the lamp pokes through a hole (30 mm, an
+E14 holder) and the blocks are placed by the paper template. On a `surface`, a
+wall or a ceiling, there is a lamp fitting: its radius is the scene's
+`socketRadiusMm`, so no block stands in it. The guide then marks the middle of the
+lamp, draws a circle round it with a string and places each block by its angle and
+distance, in place of taping up some hundred pages; it gives each block's weight,
+for choosing what holds it.
+
+**Tolerances** (`guide.ts`). The light's height matters most: within 2.5 % of it,
+never asked closer than 1 mm. The middle of the lamp within 1 mm. Blocks within
+what a string or paper gives when a tape is read to 1 mm, which grows with the
+distance (`stringTolerance`: 2 mm at 25 cm, 9 mm at 4.6 m). The gauge serves for a
+light close to the surface; farther up its tip hardly moves (`gaugeWorks`), and the
+guide says to measure with a ruler.
 
 Every part is a z-graph prism (flat base, vertical walls, heightfield top), so
 it prints without supports; meshes are watertight with outward normals. Where
@@ -284,7 +310,10 @@ Download, a settings rail beside the 3D stage, System/Light/Dark themes.
 `src/styles/style.test.ts` holds the CSS to it (tokens, contrast,
 breakpoints, 44 px targets); `src/ui/copy.test.ts` the wording ("blocks", no
 solver vocabulary). Pictures are dropped or pasted, shown as given and as a
-shadow, and can be inverted; rare settings sit under More options. Settings
+shadow, prepared by the app (threshold, inversion, margins) and adjustable; rare
+settings sit under More options. Pictures and design share one undo history. The
+light's height and the gap follow the size until the person sets them
+(`followSize`). Settings
 persist in the browser; pictures, shuffle and a hand-placed lamp do not.
 
 ## 8. Measured results

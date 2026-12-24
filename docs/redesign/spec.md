@@ -1,7 +1,8 @@
 # Spec v2 — light-cone blocks
 
 Supersedes `brief.md` after review round 1 (physics, photo fidelity, buildability).
-Ground truth is the photo set in `reference/` (odd = unlit, even = lit).
+Ground truth is a set of ten photos, described in `brief.md` §0 and not in this repository
+(odd = unlit, even = lit).
 
 ## 1. Scope
 

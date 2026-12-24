@@ -29,8 +29,8 @@ printer. Bulbs with long LED strips blur the picture.
 
 ## What the app does
 
-- **Any size up to 10 m.** Type it in mm, cm, m, feet or inches. The height of the light follows
-  the size until you set your own.
+- **Any size up to 10 m.** Type it in mm, cm, m, feet or inches. The height of the light and the
+  gap between the blocks follow the size until you set your own.
 - **Board, wall or ceiling.** For a wall or a ceiling the blocks keep clear of the fitting, and the
   guide places them with a string instead of paper, gives the weight of each and says how to work
   in batches.

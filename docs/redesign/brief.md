@@ -2,11 +2,12 @@
 
 Status: DRAFT for adversarial review. Nothing here is settled until it survives.
 
-## 0. What the user wants (ground truth = the photos in `reference/`)
+## 0. What the user wants (ground truth = ten reference photos)
 
-Pairs of unlit/lit photos of gallery pieces:
+Pairs of unlit/lit photos of gallery pieces. They are other people's, so they are not in this
+repository; the table says what each shows:
 
-| files | unlit object | lit shadow |
+| photos | unlit object | lit shadow |
 |---|---|---|
 | 1, 2 | ~45 small wooden chips scattered round a bulb, a few strays far out | a flying bird filling the frame |
 | 3, 4 | a heart, fully tiled like a broken mosaic | a woman's head in profile, much larger than the heart |
