@@ -1,68 +1,112 @@
 # shadow-picture
 
-Turns a picture into a buildable wall piece: a cluster of small 3D-printed
-blocks round a bare bulb that pokes up through a board. Lit, the blocks' shadow
-draws the picture on the board. Unlit, they read as a heap of offcuts, or as a
-tiled second picture if you give one. Runs entirely in the browser.
+Built app: **Vite + TypeScript + React + three.js**. Turns a picture into 3D-printable blocks that
+stand round one bare bulb: lit, their shadow draws the picture. It works from 150 mm on a board to
+10 m across a wall or a ceiling. Everything runs in the browser and no picture is uploaded.
 
-Each block on the outer edge has its top cut by the light cone from the bulb to
-the picture's outline, so its shadow ends exactly on the outline; inner blocks
-stay low. The bulb's filament is simulated in 3D, so the preview shows the real
-soft edge. After placing the blocks the solver simulates that shadow and
-repairs lit patches. See [`CONCEPT.md`](./CONCEPT.md) for the geometry,
-measured results, limits, and the approaches that were tried and dropped.
+**Use it: <https://igorzamyslov.github.io/shadow-picture/>**
 
-## Quick start
+Design, geometry, measured results and the approaches that were dropped: [`CONCEPT.md`](CONCEPT.md).
 
-```sh
-npm install
-npm run dev      # Vite dev server
-npm run check    # typecheck, lint, test, build (stop the dev server first)
-npm run render   # solve the sample pictures, print metrics, PNGs to tools/out/
-npx vite-node tools/leak.ts bird   # why the picture is lit (also seeds.ts, profile.ts)
+Status: **preview (0.x)**: kits may not open in a later version. What changed:
+[`CHANGELOG.md`](CHANGELOG.md).
+
+![The app with an example picture: the settings on the left, and on the right the lit blocks and the shadow they cast](docs/app.jpg)
+
+## How to use it
+
+1. **Choose a picture**: a dark shape on a light ground works best. Drop it anywhere, paste it, or
+   start from an example.
+2. **Set the size and where it goes**: a board with a hole for the lamp, or a wall or ceiling that
+   has a lamp fitting.
+3. **Look at the shadow**, change the number of blocks or their spread, and read what the notes
+   under the view suggest.
+4. **Download the kit** and start with `guide.html`. Set up the lamp first: the blocks are cut for
+   one exact height of the light.
+
+You need a **clear bulb with a small glowing part** and a mirrored top, opaque filament and a 3D
+printer. Bulbs with long LED strips blur the picture.
+
+## What the app does
+
+- **Any size up to 10 m.** Type it in mm, cm, m, feet or inches. The height of the light follows
+  the size until you set your own.
+- **Board, wall or ceiling.** For a wall or a ceiling the blocks keep clear of the fitting, and the
+  guide places them with a string instead of paper, gives the weight of each and says how to work
+  in batches.
+- **Silhouettes.** Give a second picture and the blocks themselves form it with the lamp off, while
+  their shadow still draws the first.
+- **Pictures are prepared for you.** The app finds what counts as dark, turns light-on-dark
+  pictures round, fills in see-through ones and cuts wide margins off. Each can be changed. It says
+  so when a picture is one plain colour or comes out as specks.
+- **A true preview.** The bulb's glow is simulated, so the 3D view shows the real soft edge, and the
+  status says how much of the picture the shadow matches. There is also a flat view of the shadow
+  straight on, which needs no 3D graphics.
+- **Honest about the job.** Filament and plates are counted before you download, and a big print
+  comes with a smaller way to cast the same picture where there is one.
+- **Undo and redo** cover the pictures and every setting.
+- **Open a kit again.** Drop the zip, or its `project.json`, to go on where you left off. Your own
+  printer's size stays as you set it.
+- Settings are kept in the browser. Pictures are not.
+
+## What is in the kit
+
+| File                         | What it is                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------- |
+| `guide.html`, `guide.md`     | The build, step by step, with maps and a table of where every block goes     |
+| `gnomon.stl`                 | A gauge for the height of the light, for lamps close to the surface          |
+| `plate-N.stl`, `plate-N.svg` | The blocks laid out on print beds, no supports; which block is which on each |
+| `template.pdf`               | The places of the blocks at full size, on A4 or Letter pages                 |
+| `template.svg`               | The same on one sheet                                                        |
+| `placement.csv`              | Angle, distance, plate and weight of every block                             |
+| `project.json`               | The pictures and settings, to open the kit in the app again                  |
+| `assembly.json`              | Every figure behind the kit, for programs                                    |
+
+Each block has a small groove on the side that faces the lamp, so that it cannot go in the wrong
+way round.
+
+## Development
+
+Needs Node 26.13 or newer.
+
+```bash
+npm ci
+npm run dev        # dev server
+npm test           # vitest run
+npm run check      # typecheck, lint, test, build and smoke test (what CI runs)
+npm run build      # typecheck, vite build → dist/, smoke test of dist/
+npm run preview    # serve the production build
+npm run render     # solve the sample pictures, print figures, PNGs to tools/out/
+npm run format     # prettier
 ```
 
-## Using the app
+| Folder        | What it does                                                                                              |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| `src/core/`   | The solver: picture → blocks, their shapes, the simulated shadow, the reasons when it falls short. No DOM |
+| `src/worker/` | Runs the solver off the main thread                                                                       |
+| `src/export/` | The kit: plates, template, maps, table, guide. Loaded when first needed                                   |
+| `src/io/`     | Reading pictures, writing STL and zip                                                                     |
+| `src/ui/`     | The controls, the stage, the 3D and flat views, settings, undo, words                                     |
+| `src/styles/` | Tokens, components, layout; `style.test.ts` holds the design rules                                        |
+| `tools/`      | Command-line helpers for looking into the solver                                                          |
 
-The interface shares its design system with the sibling project
-boardgame-insert-generator; `src/styles/style.test.ts` and
-`src/ui/copy.test.ts` hold the CSS and the wording to it.
+**Data flow.** The pictures and the design are one value with one undo history; the printer is kept
+apart, because it belongs to the person and not to the project. A change waits a moment, goes to the
+worker, and the result comes back with its simulated shadow. A result whose inputs have changed
+since is never exported.
 
-- **Picture**: the shadow you want, dark shape on light. Drop or paste it
-  anywhere, or try an example. It is shown as given and as the shadow will
-  draw it; light-on-dark and transparent pictures are handled.
-- **Silhouette** (optional): a second picture for the blocks themselves to
-  form. With one, the app switches from scatter to mosaic mode.
-- **How many blocks**: few ↔ many. **Cluster size** (without a silhouette):
-  compact ↔ spread, how far the picture is shrunk about the lamp (0.45–0.70).
-- **Shuffle the blocks**: a new random layout with the same settings.
-- **Lamp off / Lamp on**: the 3D view unlit or lit, with the simulated soft
-  shadow; picture and silhouette outlines can be overlaid.
-- **More options**: black threshold and invert, board size, gap, block shape
-  (shards or masonry), lamp height, glass, glow size, lamp position, lamp
-  height measured with the gnomon, appearance. Settings are kept in the
-  browser; pictures are not.
-- **Download**: the whole build kit as one zip.
+The look is shared with
+[boardgame-insert-generator](https://github.com/igorzamyslov/boardgame-insert-generator).
+`src/styles/style.test.ts`, `src/ui/copy.test.ts` and `src/export/copy.test.ts` hold the CSS and the
+wording to it.
 
-## The build kit
+## Publishing
 
-| file                         | what it is                                                                                                                                        |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plate-N.stl`, `plate-N.svg` | parts nested on 220 mm print beds, base down, no supports; map of ids on each bed                                                                 |
-| `template.svg`               | 1:1 board template: footprints with ids, lamp hole, gnomon outline, scale bar. Print at 100 %, mark the board through it, glue parts to the board |
-| `gnomon.stl`                 | calibration post: stand it 40 mm from the lamp axis, measure its shadow tip, enter it under More options to set the lamp height                   |
-| `assembly.json`              | full manifest                                                                                                                                     |
-| `assembly.md`                | bill of materials, step-by-step build, tolerances                                                                                                 |
+Every push to `main` builds and publishes to GitHub Pages (`.github/workflows/deploy.yml`). The
+build uses relative URLs, so it works under any subpath. A pull request to `main` must raise
+`version` in `package.json` and add to `CHANGELOG.md`; a push that changes the version tags it and
+makes a release with those notes (`.github/workflows/release.yml`).
 
-Each part has a small groove on the side that faces the lamp, matched by a tick
-on the template, so it cannot be glued the wrong way round. Print in opaque
-filament with at least 3 walls.
+## Licence
 
-## The bulb
-
-A **clear** (not frosted) bulb with a **compact, short filament** and a
-**crown-silvered (mirrored) top**, in an E14 holder (30 mm hole). The defaults
-assume a 45 mm glass and an emitter about 8 mm wide by 4 mm tall, centred 40 mm
-above the board; change them under More options if yours differs. Avoid long LED
-filament strips: they smear the picture. The lamp height matters most: set it
-to ± 1 mm, using the gnomon.
+[PolyForm Noncommercial 1.0.0](LICENSE): free for any noncommercial use.
