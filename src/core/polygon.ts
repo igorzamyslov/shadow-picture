@@ -739,3 +739,39 @@ export function isSimple(ring: Ring): boolean {
   }
   return true;
 }
+
+/** Distance from a point to a ring's boundary (0 inside). */
+export function ringPointDistance(ring: Ring, p: Vec2): number {
+  if (pointInRing(ring, p)) return 0;
+  let d = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (a && b) d = Math.min(d, distanceToSegment(p, a, b));
+  }
+  return d;
+}
+
+/** Closest pair of points between two disjoint rings (vertex–edge search). */
+export function closestPair(a: Ring, b: Ring): { d: number; from: Vec2; to: Vec2 } {
+  let best = { d: Number.POSITIVE_INFINITY, from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
+  const pass = (p: Ring, q: Ring, flip: boolean): void => {
+    for (const v of p) {
+      for (let j = 0; j < q.length; j++) {
+        const q1 = q[j];
+        const q2 = q[(j + 1) % q.length];
+        if (!q1 || !q2) continue;
+        const dx = q2.x - q1.x;
+        const dy = q2.y - q1.y;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, ((v.x - q1.x) * dx + (v.y - q1.y) * dy) / len2)) : 0;
+        const w = { x: q1.x + t * dx, y: q1.y + t * dy };
+        const d = Math.sqrt((w.x - v.x) ** 2 + (w.y - v.y) ** 2);
+        if (d < best.d) best = flip ? { d, from: w, to: v } : { d, from: v, to: w };
+      }
+    }
+  };
+  pass(a, b, false);
+  pass(b, a, true);
+  return best;
+}
