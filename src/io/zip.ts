@@ -57,7 +57,10 @@ const VERSION = 20; // 2.0: the lowest version that knows folders and stored ent
 const MAX_U32 = 0xffffffff;
 
 /** Packs `entries` into one stored ZIP archive. Names may contain `/` for folders. */
-export function zip(entries: readonly ZipEntry[], modified: Date = new Date()): Uint8Array<ArrayBuffer> {
+export function zip(
+  entries: readonly ZipEntry[],
+  modified: Date = new Date(),
+): Uint8Array<ArrayBuffer> {
   const encoder = new TextEncoder();
   const stamp = dosDateTime(modified);
   const files = entries.map((e) => {
