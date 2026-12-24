@@ -56,6 +56,8 @@ function assembly(metrics: Partial<Metrics> = {}, report: Partial<SolveReport> =
     },
     pieces,
     mode: 'mosaic',
+    status: 'ok',
+    reasons: [],
     metrics: { ...METRICS, ...metrics },
     report: {
       infeasibleBins: 0,

@@ -14,7 +14,7 @@
 
 import { coneHeight, footprintSamples, pieceTopHeight, planeHeight } from './cone';
 import { bounds, boundsOverlap, centroid, inradius, isConvex, ringDistance } from './polygon';
-import { binAngle, buildProfile, firstRunRadii, percentile, runAt } from './profile';
+import { binAngle, buildProfile, colourDistance, firstRunRadii, percentile, runAt } from './profile';
 import {
   type GridSpec,
   type Mask,
@@ -85,6 +85,14 @@ export interface SilhouetteFit {
   readonly overhang: number;
   /** The lamp was moved from the one passed in. */
   readonly lampMoved: boolean;
+  /**
+   * Set when no placement both stays inside the picture and leaves the lamp
+   * clear of the silhouette's edge: the most room round the lamp any offers,
+   * the room the glass needs, and how much bigger a board would do.
+   */
+  readonly tooThin?: { readonly depthMm: number; readonly neededMm: number; readonly scaleNeeded: number };
+  /** The lamp stands on no dark part of the picture, so nothing could be fitted. */
+  readonly lampOffPicture?: boolean;
 }
 
 export interface MosaicCoverage {
@@ -110,6 +118,8 @@ export interface MosaicResult {
    * cone-topped tile drawing that run — the metrics' "bins covered".
    */
   readonly binCoverage: { readonly runStride: number; readonly counts: Int32Array };
+  /** Tiles the final rule check left out. */
+  readonly ruleDrops: number;
 }
 
 export type MosaicSolver = (
@@ -190,8 +200,8 @@ interface LampCandidate {
   readonly visible: number;
 }
 
-function lampCandidate(grid: GridSpec, target: Mask, x: number, y: number): LampCandidate | null {
-  const prof = buildProfile(grid, target, { x, y }, { bins: FIT_BINS, filterRadiusMm: 0, rStepMm: 1, mergeGapMm: 10 });
+function lampCandidate(grid: GridSpec, target: Mask, clear: Float32Array, x: number, y: number): LampCandidate | null {
+  const prof = buildProfile(grid, target, { x, y }, { bins: FIT_BINS, filterRadiusMm: 0, rStepMm: 1, mergeGapMm: 10, clear });
   const dth = (2 * Math.PI) / FIT_BINS;
   let total = 0;
   let first = 0;
@@ -209,6 +219,8 @@ interface FitScore {
   readonly s: number;
   readonly overhang: number;
   readonly rho: number;
+  /** Room round the lamp when B is as large as the picture holds, mm. */
+  readonly roomMm: number;
 }
 
 /**
@@ -255,6 +267,9 @@ function select(a: Float64Array, n: number, k: number): number {
   }
   return a[k] ?? 0;
 }
+
+/** What a lamp loses in `scoreFit` for the picture it cannot see directly. */
+const UNSEEN_COST = 1.5;
 
 const fitScratchQ = new Float64Array(FIT_BINS);
 const fitScratchR = new Float64Array(FIT_BINS);
@@ -303,8 +318,8 @@ function scoreFit(lamp: LampCandidate, anchor: Anchor, rho: number, keepOut: num
   }
   const overhang = over / Math.max(tot, 1e-9);
   const score =
-    -Math.abs(Math.log(s / sTarget)) - 4 * overhang - penalty - (2 * far) / FIT_BINS - 1.5 * (1 - lamp.visible);
-  return { score, s, overhang, rho: selectPercentile(ratios, nr, 50) };
+    -Math.abs(Math.log(s / sTarget)) - 4 * overhang - penalty - (2 * far) / FIT_BINS - UNSEEN_COST * (1 - lamp.visible);
+  return { score, s, overhang, rho: selectPercentile(ratios, nr, 50), roomMm: anchor.depth * sContain };
 }
 
 /**
@@ -363,8 +378,9 @@ export function fitSilhouette(
   // Lamp candidates on a coarse copy of the picture.
   const coarse = gridAtResolution(grid.board, 2);
   const cmask = resampleMask(target, coarse.width, coarse.height);
+  const clear = colourDistance(cmask);
   const lamps: LampCandidate[] = [];
-  const given = lampCandidate(coarse, cmask, scene.lamp.x, scene.lamp.y);
+  const given = lampCandidate(coarse, cmask, clear, scene.lamp.x, scene.lamp.y);
   if (given) lamps.push(given);
   if (options.moveLamp) {
     const cdt = distanceTransform(cmask);
@@ -374,21 +390,25 @@ export function fitSilhouette(
       for (let x = step >> 1; x < coarse.width; x += step) {
         if ((cdt.data[y * coarse.width + x] ?? 0) * px < keepOut) continue;
         const w = pixelToWorld(coarse, x, y);
-        const c = lampCandidate(coarse, cmask, w.x, w.y);
+        const c = lampCandidate(coarse, cmask, clear, w.x, w.y);
         if (c) lamps.push(c);
       }
     }
   }
 
   type Best = { lamp: LampCandidate; anchor: Anchor; fit: FitScore; score: number } | null;
+  let roomMm = 0;
   const search = (ls: readonly LampCandidate[], as: readonly Anchor[]): Best => {
     let best: Best = null;
     for (const lamp of ls) {
       // A small pull towards the lamp the caller chose, so ties stay put.
       const pull = 0.002 * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y);
+      // No anchor can make up for what this lamp does not see.
+      if (best && UNSEEN_COST * (lamp.visible - 1) - pull <= best.score) continue;
       for (const anchor of as) {
         const fit = scoreFit(lamp, anchor, rho, keepOut, lz);
         if (!fit) continue;
+        roomMm = Math.max(roomMm, fit.roomMm);
         const score = fit.score - pull;
         if (!best || score > best.score) best = { lamp, anchor, fit, score };
       }
@@ -424,6 +444,7 @@ export function fitSilhouette(
       clusterSize: rho,
       overhang: 1,
       lampMoved: false,
+      lampOffPicture: true,
     };
   }
   return {
@@ -435,6 +456,10 @@ export function fitSilhouette(
     clusterSize: best.fit.rho,
     overhang: best.fit.overhang,
     lampMoved: best.lamp.x !== scene.lamp.x || best.lamp.y !== scene.lamp.y,
+    // A hair of slack: at exactly the keep-out the fit is still a good one.
+    ...(roomMm < keepOut - 0.01
+      ? { tooThin: { depthMm: roomMm, neededMm: keepOut, scaleNeeded: keepOut / Math.max(roomMm, 1) } }
+      : {}),
   };
 }
 
@@ -453,6 +478,22 @@ export function placeSilhouette(grid: GridSpec, silhouette: Mask, p: SilhouetteP
     }
   }
   return out;
+}
+
+/** Area of the placed silhouette lying off the board, mm². */
+function offBoardArea(grid: GridSpec, silhouette: Mask, p: SilhouettePlacement): number {
+  const hw = grid.board.width / 2;
+  const hh = grid.board.height / 2;
+  let n = 0;
+  for (let v = 0; v < silhouette.height; v++) {
+    const y = p.lamp.y + (p.anchor.y - v - 0.5) * p.mmPerPx;
+    for (let u = 0; u < silhouette.width; u++) {
+      if (silhouette.data[v * silhouette.width + u] !== 1) continue;
+      const x = p.lamp.x + (u + 0.5 - p.anchor.x) * p.mmPerPx;
+      if (Math.abs(x) > hw || Math.abs(y) > hh) n++;
+    }
+  }
+  return n * p.mmPerPx * p.mmPerPx;
 }
 
 // ---------------------------------------------------------------------------
@@ -495,6 +536,25 @@ interface RimScan {
   readonly covered: Int32Array;
 }
 
+/** Of `n` rays from `(ox, oy)`, ray k at angle (k + ½)·2π/n, the first and last that can meet `ring` (not wrapped). */
+function rayRange(ring: Ring, ox: number, oy: number, n: number): [number, number] {
+  let at = 0;
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  let prev: Vec2 | undefined;
+  for (const p of [...ring, ...ring.slice(0, 1)]) {
+    const d = { x: p.x - ox, y: p.y - oy };
+    // The bearing followed round the outline, so it never jumps by a turn.
+    at = prev ? at + Math.atan2(prev.x * d.y - prev.y * d.x, prev.x * d.x + prev.y * d.y) : Math.atan2(d.y, d.x);
+    lo = Math.min(lo, at);
+    hi = Math.max(hi, at);
+    prev = d;
+  }
+  if (hi - lo >= 2 * Math.PI - 0.1) return [0, n - 1];
+  const perRad = n / (2 * Math.PI);
+  return [Math.floor(lo * perRad - 0.5) - 1, Math.ceil(hi * perRad - 0.5) + 1];
+}
+
 function scanRim(scene: Scene, profile: PolarProfile, rings: readonly Ring[]): RimScan {
   const rim = rings.map(() => false);
   const exitCone = rings.map(() => 0);
@@ -502,19 +562,32 @@ function scanRim(scene: Scene, profile: PolarProfile, rings: readonly Ring[]): R
   const { x: ox, y: oy } = profile.center;
   let bare = 0;
   const n = profile.bins * RIM_SUBRAYS;
+  const uxs = new Float64Array(n);
+  const uys = new Float64Array(n);
   for (let k = 0; k < n; k++) {
     const th = ((k + 0.5) * 2 * Math.PI) / n;
-    const ux = Math.cos(th);
-    const uy = Math.sin(th);
-    let bestT = -1;
-    let bestI = -1;
-    rings.forEach((ring, i) => {
-      const t = exitRadius(ring, ox, oy, ux, uy);
-      if (t > bestT) {
-        bestT = t;
-        bestI = i;
+    uxs[k] = Math.cos(th);
+    uys[k] = Math.sin(th);
+  }
+  // Tile by tile, over only the rays its outline can meet.
+  const outT = new Float64Array(n).fill(-1);
+  const outI = new Int32Array(n).fill(-1);
+  rings.forEach((ring, i) => {
+    const [from, to] = rayRange(ring, ox, oy, n);
+    for (let j = from; j <= to; j++) {
+      const k = ((j % n) + n) % n;
+      const t = exitRadius(ring, ox, oy, uxs[k] ?? 0, uys[k] ?? 0);
+      if (t > (outT[k] ?? 0)) {
+        outT[k] = t;
+        outI[k] = i;
       }
-    });
+    }
+  });
+  for (let k = 0; k < n; k++) {
+    const ux = uxs[k] ?? 0;
+    const uy = uys[k] ?? 0;
+    const bestT = outT[k] ?? -1;
+    const bestI = outI[k] ?? -1;
     const isCentre = k % RIM_SUBRAYS === RIM_SUBRAYS >> 1;
     if (bestI < 0) {
       const bin = Math.floor(k / RIM_SUBRAYS);
@@ -582,7 +655,10 @@ export function solveMosaic(
     bCount++;
     if (target.data[i] !== 1) bOut++;
   }
-  const overhang = bCount > 0 ? bOut / bCount : 0;
+  // What the board's edge cut off hangs over the picture as much as the rest:
+  // left out of the count, a silhouette twice the board's size looked fine.
+  const cropped = offBoardArea(grid, silhouette, { ...placement, lamp }) / (mm * mm);
+  const overhang = bCount + cropped > 0 ? (bOut + cropped) / (bCount + cropped) : 0;
   if (overhang > 0.002) notes.push(`silhouette overhangs the picture: ${(100 * overhang).toFixed(1)} % of it`);
 
   // Achieved ρ: B's outer radius over the outline's, per bin.
@@ -803,6 +879,7 @@ export function solveMosaic(
     silhouette: placed,
     coverage: cov,
     binCoverage: { runStride: stride, counts },
+    ruleDrops,
   };
 }
 

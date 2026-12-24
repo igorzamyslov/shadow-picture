@@ -42,7 +42,21 @@ export interface MetricsInput {
   readonly target?: Mask;
 }
 
-export function computeMetrics(input: MetricsInput): Metrics {
+/** The metrics, and what is needed to say whether they mean anything. */
+export interface ScoredMetrics extends Metrics {
+  /**
+   * Share of the picture that is neither in the cluster zone nor under a
+   * piece: all that the headline numbers are measured on. Near 0 they are
+   * empty, a perfect or a hopeless score alike.
+   */
+  readonly visibleShare: number;
+  /** Share of the picture the profile lacks (too fine), 0 without a target. */
+  readonly lostShare: number;
+  /** Light board the profile takes for picture (gaps too fine), as a share of the picture. */
+  readonly filledShare: number;
+}
+
+export function computeMetrics(input: MetricsInput): ScoredMetrics {
   const { profile, pieces, hf, field, clusterSize: rho } = input;
   const { grid } = hf;
   const px = grid.board.width / grid.width;
@@ -53,6 +67,9 @@ export function computeMetrics(input: MetricsInput): Metrics {
   for (const r of profile.runs) stride = Math.max(stride, r.length);
   const target = input.target ? onGrid(input.target, grid.width, grid.height) : undefined;
 
+  let tAll = 0;
+  let lost = 0;
+  let filled = 0;
   let tOut = 0;
   let dOut = 0;
   let unionOut = 0;
@@ -66,7 +83,11 @@ export function computeMetrics(input: MetricsInput): Metrics {
     const wy = grid.board.height / 2 - (py + 0.5) * px;
     for (let pxi = 0; pxi < grid.width; pxi++) {
       const i = py * grid.width + pxi;
-      if ((hf.ids[i] ?? -1) >= 0) continue;
+      if ((hf.ids[i] ?? -1) >= 0) {
+        // Pieces stand on the picture (a mosaic's overhang apart).
+        if (!target || target.data[i] === 1) tAll++;
+        continue;
+      }
       const wx = -grid.board.width / 2 + (pxi + 0.5) * px;
       const dx = wx - cx;
       const dy = wy - cy;
@@ -86,6 +107,10 @@ export function computeMetrics(input: MetricsInput): Metrics {
       const inZone = b1 !== undefined && r <= rho * b1 * CLUSTER_ZONE_FACTOR;
       const dark = (field.data[i] ?? 0) >= 0.5;
       const inT = target ? target.data[i] === 1 : k >= 0;
+      if (inT) {
+        tAll++;
+        if (k < 0) lost++;
+      } else if (k >= 0) filled++;
       if (inZone) {
         if (!inT && dark) spill++;
         if (inT) {
@@ -168,6 +193,9 @@ export function computeMetrics(input: MetricsInput): Metrics {
     filamentGrams: filament * PLA_G_PER_MM3,
     infeasibleBins: input.infeasibleBins,
     droppedFeatures: input.droppedFeatures,
+    visibleShare: tAll > 0 ? tOut / tAll : 0,
+    lostShare: tAll > 0 ? lost / tAll : 0,
+    filledShare: tAll > 0 ? filled / tAll : 0,
   };
 }
 
