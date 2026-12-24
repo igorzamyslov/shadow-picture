@@ -16,12 +16,31 @@ export default defineConfig({
     chunkSizeWarningLimit: 650,
   },
   test: {
-    environment: 'happy-dom',
     // These suites solve real scenes and convolve real grids. The 5 s default
     // trips whenever several heavy files run in parallel, which looks like a
     // correctness failure and is not one.
     testTimeout: 30_000,
-    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
+    projects: [
+      {
+        // Plain sums and files: no DOM, and nothing one file leaves behind for the next, so the
+        // workers are kept and the start-up is paid once each, not once a file.
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          isolate: false,
+          include: ['src/{core,export,worker}/**/*.test.ts', 'scripts/**/*.test.mjs'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'app',
+          environment: 'happy-dom',
+          include: ['src/*.test.tsx', 'src/{io,styles,ui}/**/*.test.ts'],
+        },
+      },
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

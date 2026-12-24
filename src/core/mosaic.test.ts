@@ -197,8 +197,10 @@ describe('mosaic: heart casting a head (photos 3–4)', () => {
 
 describe('mosaic: masonry disc with a trench (photos 5–6)', () => {
   const disc = silhouetteMask('trench-disc', 320, 320);
+  let solved: Assembly | undefined;
+  const wall = (): Assembly => (solved ??= solveB(disc, 'masonry'));
   it('masonry: every §6 promise holds, B in two pieces', () => {
-    const a = solveB(disc, 'masonry');
+    const a = wall();
     checkMosaic(a, disc, 13);
     expect(a.metrics.iouBeyondCluster).toBeGreaterThanOrEqual(0.97);
     // Coursed bricks run out to the edge and are cut by it (photo 5), not a
@@ -222,7 +224,7 @@ describe('mosaic: masonry disc with a trench (photos 5–6)', () => {
   });
 
   it('masonry: courses are level and bricks true rectangles, cut only by B\'s edge', () => {
-    const a = solveB(disc, 'masonry');
+    const a = wall();
     const b = placedB(a, disc);
     const dt = distanceTransform(b);
     const mm = mmPerPixel(grid);

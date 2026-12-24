@@ -39,11 +39,12 @@ const FORBIDDEN: readonly RegExp[] = [
 ];
 
 describe('the kit’s words', () => {
-  for (const [name, assembly, heightMm, mounting] of [
+  // The words do not depend on how finely the blocks are cut.
+  for (const [name, assembly, heightMm, mounting, meshPitchMm = 4] of [
     ['a scatter kit', headAssembly, 250, 'board'],
     ['a silhouette kit', heartHeadMosaic, 250, 'board'],
     ['a kit for a wall or ceiling', headAssembly, 250, 'surface'],
-    ['a kit in batches', () => enlarged(20), 250, 'surface'],
+    ['a kit in batches', () => enlarged(20), 250, 'surface', 40],
     // The bed is too low for any block, so that problem is in the text too.
     ['a kit with every problem', troubledAssembly, 5, 'board'],
   ] as const) {
@@ -53,7 +54,7 @@ describe('the kit’s words', () => {
         project,
         mounting,
         bed: { heightMm },
-        meshPitchMm: 4,
+        meshPitchMm,
       });
       const found: string[] = [];
       let checked = 0;

@@ -23,21 +23,19 @@ function disc(radius: number): Mask {
 }
 
 describe('verdicts: a good solve', () => {
+  // Judged in one test, simulated again in the next.
+  const bird = run(fixtureMask('bird', grid));
+  const heart = run(fixtureMask('head', grid), { silhouette: silhouetteMask('heart', 180, 165) });
+
   it('is ok, with nothing to say', () => {
-    for (const name of ['head', 'blob', 'bird'] as const) {
-      const a = run(fixtureMask(name, grid));
-      expect(a.status, name).toBe('ok');
-      expect(a.reasons, name).toEqual([]);
-    }
-    const heart = run(fixtureMask('head', grid), { silhouette: silhouetteMask('heart', 180, 165) });
-    expect([heart.status, heart.reasons]).toEqual(['ok', []]);
+    for (const a of [run(fixtureMask('head', grid)), run(fixtureMask('blob', grid)), bird, heart])
+      expect([a.status, a.reasons]).toEqual(['ok', []]);
   });
 
   it('hands back the very shadow it was scored on', () => {
     const target = fixtureMask('bird', grid);
-    const scatter = run(target);
-    const mosaic = run(fixtureMask('head', grid), { silhouette: silhouetteMask('heart', 180, 165) });
-    for (const a of [scatter, mosaic]) {
+    const scatter = bird;
+    for (const a of [scatter, heart]) {
       const s = a.shadow;
       if (!s) throw new Error('no shadow');
       expect(s.mmPerPx).toBe(2);
