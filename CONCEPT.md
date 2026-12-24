@@ -73,7 +73,9 @@ uniform scaling. A lateral offset `δ` shifts the picture by about `(m − 1)·�
 Hence the gnomon (§6) and the build guide's `Lz ± 1 mm` and hole `± 1 mm`.
 
 **Lamp position** (`chooseLamp`): among target points deep enough to clear
-the glass, the most star-shaped view with fewest later runs. If rim chips
+the glass, the most star-shaped view with fewest later runs. The search runs on a coarse
+raster (2 mm at 400 mm, 50 mm at 10 m); where that shows no room, or a spot
+given by hand seems not to fit, the solver's own raster decides. If rim chips
 cannot clear the glass (spec amendment 6 gate) the solve still runs and a
 warning says how much to enlarge the picture; the spec says to refuse.
 
@@ -90,7 +92,9 @@ dial sets a budget of 30–60 pieces and scales chip size.
 1. **Strays** (`strays.ts`; later runs, e.g. a detached wing): greedy chip cover per run,
    chips hugging the run's inner edge `a_k`, slid toward the lamp until they
    touch it. Done first because they need the room near the main run;
-   uncovered bins are reported as dropped features.
+   uncovered bins are reported as dropped features. One greedy
+   start is a matter of luck, so all strays are placed three times over with
+   other random numbers and the best try is kept.
 2. **Rim cover** (`cover.ts`): greedy set cover of first-run bins: for the widest
    uncovered span, 16 seeded candidates near `ρ·b_1`, valid ones scored
    `bins covered − 20·max(0, r_out/r_in − 1.25)`; on failure shrink, then
@@ -160,10 +164,11 @@ filament estimate (1.2 mm walls, 0.8 mm skins, 15 % infill, PLA).
 
 Nothing caps the board. Three kinds of length are kept apart:
 
-- **Set by printer, bulb or hand** (narrowest footprint, gap, glass clearance,
-  socket): the same millimetres at any size.
+- **Set by printer, bulb or hand** (narrowest footprint, least gap, glass
+  clearance, socket): the same millimetres at any size.
 - **Set by the eye** (raster pitches, filter floors, lit patches worth
   mending): tuned at 400 mm and multiplied by `long side / 400`, never below 1.
+  The gap, too, but more slowly (below).
 - **Block size**: grows with the cluster until the printer's bed stops it.
 
 **Pitches.** The solver raster is 0.5 mm up to 400 mm, then 800 pixels along
@@ -183,29 +188,69 @@ the first of these gives out: blur relative to the picture as at 0.45 on
 height under the lamp or in the printer. A size outside the range is brought
 to its nearer end.
 
+**Cluster position** (`clusterAt`). The interface asks for a place on the dial
+from compact (0) to spread (1), not for a `ρ`: position 0 is the least of the
+range, 1 its most. Even steps at 400 mm; on a larger picture the dial is bent,
+so that its default, 0.4, is `ρ = 0.55` at 400 mm and a fifth above the least at
+every size, and the costly end is left to whoever turns it up. A silhouette's median `ρ` follows
+the same way (`mosaicClusterFor`): 0.65 at 400 mm, less on a larger picture,
+never under 0.35, where its few tiles would leave light through the outline.
+
+**Gap** (`defaultGapFor`, `gapRange`): `(long side / 400)^0.4` mm, so 1 mm up to
+400 mm, 2.2 mm at 3 m and 3.6 mm at 10 m. The match does not change from 1 to
+5 mm at any size; hairlines between half-metre blocks are only harder to glue.
+The widest gap offered is 5 mm at 400 mm and 9 mm at 10 m; at 400 mm a mosaic
+loses 3 points of overlap by 8 mm. The same number is the mosaic's crack.
+
 **Lamp height** (`suggestLampHeight`): `40·√(long side / 400)` mm, less if the
 printer is low. From 40 to 300 mm the match changes by under 1 %; low lamps
 blur more, high ones need tall blocks, and the two limits on `ρ` meet there.
 
-| long side | lamp height | cluster range | pieces | largest | IoU   | time   |
-| --------- | ----------- | ------------- | ------ | ------- | ----- | ------ |
-| 400 mm    | 40 mm       | 0.45–0.70     | 42     | 47 mm   | 0.982 | 0.25 s |
-| 1.2 m     | 69 mm       | 0.29–0.70     | 44     | 162 mm  | 0.984 | 0.27 s |
-| 3 m       | 110 mm      | 0.18–0.70     | 58     | 220 mm  | 0.986 | 0.36 s |
-| 6 m       | 155 mm      | 0.14–0.70     | 229    | 220 mm  | 0.986 | 0.54 s |
-| 10 m      | 200 mm      | 0.11–0.70     | 552    | 220 mm  | 0.987 | 1.6 s  |
+**Most blocks** (`MAX_BLOCKS` = 1500). Where the bed limits the blocks, their
+number goes with the area of the cluster: a 10 m picture spread wide from a
+100 mm bed asked for over 5000 and took a minute. A scatter over the limit is
+made more compact until it fits, and says so; a mosaic, whose size is its
+silhouette's, is refused before it starts, with the bed that would do. The
+repair pass may simulate three boards' worth of pixels
+(`report.repairBoards`), a limit that, unlike one in seconds, gives the same
+blocks on every machine.
 
-(head, scatter, `ρ = 0.55`, seed 1, bed 220 × 220 × 250 mm.) At 10 m that is
-95 kg of filament; at the least `ρ` about 15 kg, with the same match. Mosaics
-are slower: up to 3.7 s at 10 m. At 150 mm a mosaic no longer fits
-round the bulb.
+What the app makes by default (head, seed 1, bed 210 × 210 × 250 mm):
+
+| long side | lamp height | gap    | cluster range | `ρ`  | blocks | largest | IoU   | filament | time   |
+| --------- | ----------- | ------ | ------------- | ---- | ------ | ------- | ----- | -------- | ------ |
+| 400 mm    | 40 mm       | 1 mm   | 0.45–0.70     | 0.55 | 42     | 47 mm   | 0.982 | 0.12 kg  | 0.26 s |
+| 1.2 m     | 69 mm       | 1.6 mm | 0.28–0.70     | 0.35 | 32     | 95 mm   | 0.987 | 0.73 kg  | 0.26 s |
+| 3 m       | 110 mm      | 2.2 mm | 0.18–0.70     | 0.23 | 30     | 202 mm  | 0.989 | 3.2 kg   | 0.31 s |
+| 6 m       | 155 mm      | 3 mm   | 0.14–0.70     | 0.17 | 34     | 205 mm  | 0.988 | 8.4 kg   | 0.34 s |
+| 10 m      | 200 mm      | 3.6 mm | 0.11–0.70     | 0.13 | 53     | 208 mm  | 0.989 | 18 kg    | 0.34 s |
+
+The same with a heart in shards:
+
+| long side | `ρ`  | blocks | largest | IoU   | filament | time   |
+| --------- | ---- | ------ | ------- | ----- | -------- | ------ |
+| 400 mm    | 0.65 | 61     | 34 mm   | 0.971 | 0.13 kg  | 0.65 s |
+| 1.2 m     | 0.40 | 41     | 108 mm  | 0.979 | 1.0 kg   | 0.80 s |
+| 3 m       | 0.35 | 55     | 188 mm  | 0.983 | 6.4 kg   | 1.1 s  |
+| 6 m       | 0.35 | 194    | 204 mm  | 0.984 | 29 kg    | 1.6 s  |
+| 10 m      | 0.35 | 545    | 198 mm  | 0.982 | 94 kg    | 2.1 s  |
+
+At 150 mm a mosaic no longer fits round the bulb.
+
+**What is said of a poor result** (`reasons.ts`). Under an overlap of 0.5, or
+with over half the picture lit, a result is `unsuitable`. Under 0.85, or with
+over 10 % lit, it stays `ok` but carries `poor-match`, after the cause: lamp too
+high or too low, printer too low, picture too small or only a line (narrower
+than 8 % of its reach), gaps too wide, a silhouette that light gets past, more
+separate parts than blocks. Each limit was set by solving again with the change
+the reason names.
 
 ## 6. Build rules and kit
 
 **Rules** (`rules.ts`, re-checked independently of the solvers): footprint
 inradius ≥ 2 mm, area ≥ 25 mm²; chips convex (mosaic tiles may not be);
 `h_min = 1.5 mm`; `h ≤ 3 × min width` (local width for non-convex tiles);
-`h ≤ Lz − 8`; gap ≥ 1 mm between pieces (solver floor 0.6 mm); no footprint
+`h ≤ Lz − 8`; gap between pieces as asked (default 1 mm at 400 mm, §5; never under 0.6 mm); no footprint
 within 15 mm of the axis (socket); ≥ 6 mm from the glass; inside the target,
 never where the cone is below `h_min` (except reported mosaic overhang).
 
