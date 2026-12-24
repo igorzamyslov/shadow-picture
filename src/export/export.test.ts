@@ -7,13 +7,14 @@ import {
   GNOMON_FOOT_THICKNESS_MM,
   GNOMON_FOOT_WIDTH_MM,
   GNOMON_POST_MM,
+  gaugeWorks,
   gnomonMesh,
   gnomonSpec,
   lampHeightFromShadow,
   shadowTipRadius,
 } from './gnomon';
-import { buildKit, planKit } from './index';
-import { buildInstructions, toJson } from './manifest';
+import { type BuildKitOptions, buildKit, planKit, summariseKit } from './index';
+import { toJson } from './manifest';
 import {
   DEFAULT_NOTCH_DEPTH_MM,
   DEFAULT_NOTCH_WIDTH_MM,
@@ -22,7 +23,8 @@ import {
   printedFootprint,
 } from './parts';
 import { type Placement, nestParts, plateMesh } from './plate';
-import { escapeXml, templateSvg, templateTransform } from './template';
+import { escapeXml } from './svg';
+import { templateSvg, templateTransform } from './template';
 import { headAssembly, heartHeadMosaic, troubledAssembly } from './testAssembly';
 
 const rect = (
@@ -48,6 +50,12 @@ function boxesOverlap(a: Placement, b: Placement, gap: number): boolean {
     a.min.y < b.max.y + gap - 1e-9 &&
     b.min.y < a.max.y + gap - 1e-9
   );
+}
+
+function fileText(a: Assembly, name: string, options: BuildKitOptions = {}): string {
+  const content = buildKit(a, { meshPitchMm: 4, ...options }).find((f) => f.name === name)?.content;
+  if (typeof content !== 'string') throw new Error(`no text file ${name}`);
+  return content;
 }
 
 describe('orientation groove', () => {
@@ -86,7 +94,7 @@ describe('orientation groove', () => {
     it(`${name}: every groove faces the lamp and the template tick sits on it`, () => {
       const m = fixture();
       expect(m.pieces.length).toBeGreaterThan(5);
-      const svg = templateSvg(m, { spec: gnomonSpec(), angle: 0 });
+      const svg = templateSvg(m.scene, planKit(m, { meshPitchMm: 4 }).drawing);
       const toSvg = templateTransform(m.scene, 25);
       for (const piece of m.pieces) {
         const id = `piece ${String(piece.id)}`;
@@ -146,10 +154,15 @@ describe('orientation groove', () => {
     const tiny: Piece = { ...first, id: 999, footprint: rect(999, c.x, c.y, 1, 1).footprint };
     const m: Assembly = { ...base, pieces: [...base.pieces, tiny] };
     expect(orientationMark(m.scene, tiny)).toBeNull();
-    const md = buildInstructions(m, planKit(m).manifest);
-    expect(md).toMatch(/^\| 999 \|.*NO GROOVE/m);
-    expect(md).toContain('without an orientation groove** (ids 999)');
-    const svg = templateSvg(m, { spec: gnomonSpec(), angle: 0 });
+    const md = fileText(m, 'guide.md');
+    expect(md).toMatch(/^\| 999 \* \|/m);
+    expect(md).toContain('Block 999 has no groove');
+    expect(planKit(m).manifest.pieces.find((p) => p.id === 999)).toMatchObject({
+      groove: false,
+      orientationMark: null,
+      placement: { point: 'nearest corner' },
+    });
+    const svg = templateSvg(m.scene, planKit(m, { meshPitchMm: 4 }).drawing);
     expect(svg).toMatch(/id="piece-999"[^]*?class="no-groove"[^>]*>no groove/);
   });
 
@@ -165,7 +178,7 @@ describe('nestParts', () => {
     const parts = Array.from({ length: 60 }, (_, i) =>
       rect(i + 1, i * 7, -i * 3, 15 + (i % 7) * 6, 10 + (i % 5) * 7),
     );
-    const n = nestParts(parts, { bedWidthMm: 120, bedDepthMm: 100, spacingMm: 4 });
+    const n = nestParts(parts, { widthMm: 120, depthMm: 100, spacingMm: 4 });
     expect(n.placements.map((p) => p.id).sort((x, y) => x - y)).toEqual(parts.map((p) => p.id));
     expect(n.plateCount).toBeGreaterThan(1);
     for (const p of n.placements) {
@@ -186,6 +199,18 @@ describe('nestParts', () => {
           expect(boxesOverlap(p, q, 4), `${String(p.id)}/${String(q.id)}`).toBe(false);
       }
     }
+  });
+
+  it('prints a part that just fills the bed by itself, without calling it a problem', () => {
+    const n = nestParts([rect(1, 0, 0, 220, 218), rect(2, 0, 0, 20, 20)]);
+    const p = n.placements.find((q) => q.id === 1);
+    expect(p).toMatchObject({ oversized: false, over: [], min: { x: 0, y: 1 } });
+    expect(n.plateCount).toBe(2);
+  });
+
+  it('checks the height too', () => {
+    const n = nestParts([{ ...rect(1, 0, 0, 20, 20), heightMm: 120 }], { heightMm: 100 });
+    expect(n.placements[0]).toMatchObject({ oversized: true, over: ['height'] });
   });
 
   it('puts an oversized part on its own plate and flags it', () => {
@@ -230,8 +255,7 @@ describe('gnomon', () => {
 
 describe('template.svg', () => {
   const a = headAssembly();
-  const angle = 0.5;
-  const svg = templateSvg(a, { spec: gnomonSpec(), angle }, { holderDiameterMm: 32 });
+  const svg = templateSvg(a.scene, planKit(a, { holderDiameterMm: 32, meshPitchMm: 4 }).drawing);
 
   it('is 1:1 in mm with a matching viewBox', () => {
     const w = a.scene.board.width + 50;
@@ -266,7 +290,7 @@ describe('template.svg', () => {
       expect(svg.split(`id="piece-${String(p.id)}"`)).toHaveLength(2);
       expect(svg).toMatch(
         new RegExp(
-          `id="piece-${String(p.id)}"[^>]*><path d="M[^"]+Z"/><line[^>]*class="orientation"[^>]*/><text[^>]*>${String(p.id)}</text>`,
+          `id="piece-${String(p.id)}"[^>]*><path d="M[^"]+Z"[^>]*/><line[^>]*class="orientation"[^>]*/><text[^>]*>${String(p.id)}</text>`,
         ),
       );
     }
@@ -274,7 +298,8 @@ describe('template.svg', () => {
 
   it('draws the lamp hole at the configured diameter, a centre cross and the gnomon', () => {
     expect(svg).toMatch(/<g id="lamp-hole"[^]*?<circle [^>]*r="16"/);
-    expect(svg).toContain('Ø32 mm');
+    expect(svg).toContain('>Ø32<');
+    expect(svg).toContain('<g id="up"');
     expect(svg).toContain('<g id="gnomon"');
     expect(svg).toContain('<g id="gnomon-ruler"');
   });
@@ -311,81 +336,149 @@ describe('manifest and instructions', () => {
     expect(JSON.parse(JSON.stringify(plan.manifest))).toEqual(plan.manifest);
   });
 
-  it('assembly.md states every report item plainly', () => {
+  it('records the seed, the settings and what else the assembly says about its solve', () => {
+    const project = {
+      settings: { gapMm: 1, threshold: 'auto' },
+      seed: 42,
+      pictures: { target: 'data:,x' },
+    };
+    const solved = { ...headAssembly(), reasons: [{ code: 'x' }], shadow: new Float32Array(9) };
+    const { manifest } = planKit(solved, { project, meshPitchMm: 4 });
+    expect(manifest).toMatchObject({
+      seed: 42,
+      settings: project.settings,
+      clusterSize: solved.clusterSize,
+      solve: { reasons: [{ code: 'x' }] },
+    });
+    // The raster behind the figures is not a solve option.
+    expect(JSON.stringify(manifest.solve)).not.toContain('shadow');
+    expect(planKit(solved, { meshPitchMm: 4 }).manifest.seed).toBeNull();
+  });
+});
+
+describe('the guide', () => {
+  it('says every reported problem in plain words, and keeps the raw notes in assembly.json', () => {
     const a = troubledAssembly();
-    const md = buildInstructions(a, planKit(a).manifest);
-    expect(md).toContain('7 infeasible outline bins');
-    expect(md).toContain('Dropped feature');
-    expect(md).toContain('no chip fits this feature');
-    expect(md).toContain('The picture is small around the lamp');
-    expect(md).toContain('enlarge it ×1.37 (or use a bigger board) for a cleaner shadow');
-    expect(md).not.toContain('nothing to build');
-    expect(md).toContain('Silhouette overhang 4.2 %');
-    expect(md).not.toMatch(/overhang[^\n]*mm²/);
-    expect(md).toContain('a <note> & "quotes"');
+    const md = fileText(a, 'guide.md');
+    expect(md).toContain('## Good to know');
+    expect(md).toContain('A little of the outline has no block to draw it');
+    expect(md).toContain('1 detail of the picture stays lit');
+    expect(md).toContain('Make it 1.4 times bigger in the app');
+    expect(md).toContain('4.2 % of the silhouette sticks out');
+    expect(md).not.toContain('a <note>');
+    expect(md).not.toContain('no chip fits');
+    expect(fileText(a, 'assembly.json')).toContain('no chip fits this feature');
+    expect(fileText(headAssembly(), 'guide.md')).not.toContain('Good to know');
   });
 
-  it('assembly.md carries the BOM, steps, tolerances, bulb and gnomon guidance', () => {
-    const a = headAssembly();
-    const md = buildInstructions(a, planKit(a).manifest);
-    for (const s of [
-      'clear',
-      'compact, short filament',
-      'mirrored (crown-silvered) top',
-      'Long LED filament strips smear the picture',
-      'small emitter runs cooler',
-      'opaque',
-      '≥ 3 walls',
-      '15 % infill is fine',
-      'PETG',
-      'centre of the lamp hole to the tip of the post',
-      'differs from',
-      're-export',
-      `${a.scene.lamp.heightMm.toFixed(1)} mm above the board`,
-      'Lz = h·R/(R − r)',
-      'exactly 100 mm',
-      'do not glue pieces to the paper',
+  it('puts the lamp before the blocks, and sends the builder to the app, not to a formula', () => {
+    const md = fileText(headAssembly(), 'guide.md');
+    const order = [
+      'Print the gauge',
       'Cut the lamp hole',
-      'Glue the pieces in id order',
-      'groove toward the lamp',
-      '± 1 mm',
-      '± 0.5 mm',
-      'None: every outline direction was covered',
-    ]) {
-      expect(md, s).toContain(s);
+      'Measure the light',
+      'Set the height in the app',
+      'Print the blocks',
+      'Mark where the blocks go',
+      'Glue the blocks',
+      'Check the shadow',
+    ].map((s, i) => md.indexOf(`### Step ${String(i + 1)}. ${s}`));
+    expect(Math.min(...order)).toBeGreaterThan(0);
+    expect([...order].sort((p, q) => p - q)).toEqual(order);
+    expect(md).toContain('press "Set height"');
+    expect(md).not.toMatch(/Lz|h·R/);
+  });
+
+  it('measures a tall lamp directly, where the gauge would say nothing', () => {
+    const base = headAssembly();
+    const tall: Assembly = {
+      ...base,
+      scene: { ...base.scene, lamp: { ...base.scene.lamp, heightMm: 200 } },
+    };
+    const md = fileText(tall, 'guide.md');
+    expect(md).toContain('### Step 1. Cut the lamp hole');
+    expect(md).not.toContain('Print the gauge');
+    expect(md).toContain('200 mm, within 5 mm');
+    expect(gaugeWorks(gnomonSpec(), 40, 150)).toBe(true);
+    expect(gaugeWorks(gnomonSpec(), 40, 100)).toBe(false);
+    expect(gaugeWorks(gnomonSpec(), 25, 1e6)).toBe(false);
+  });
+
+  it('lists every block, in both formats', () => {
+    const a = headAssembly();
+    const md = fileText(a, 'guide.md');
+    const html = fileText(a, 'guide.html');
+    for (const p of a.pieces) {
+      expect(md).toMatch(new RegExp(`^\\| ${String(p.id)} \\|`, 'm'));
+      expect(html).toContain(`<tr><td>${String(p.id)}</td>`);
     }
-    for (const p of a.pieces) expect(md).toMatch(new RegExp(`^\\| ${String(p.id)} \\|`, 'm'));
-    // Calibrate right after the hole, before marking and gluing: a wrong lamp
-    // height means re-exporting, which would waste every mark made before it.
-    const at = (s: string): number => md.indexOf(s);
-    expect(at('Cut the lamp hole')).toBeGreaterThan(0);
-    expect(at('Calibrate the lamp height')).toBeGreaterThan(at('Cut the lamp hole'));
-    expect(at('Mark the board')).toBeGreaterThan(at('Calibrate the lamp height'));
-    expect(at('Glue the pieces')).toBeGreaterThan(at('Mark the board'));
-    // The gnomon is read with a ruler, not through a template laid over it.
-    expect(md).not.toContain('Lay the template back on');
-    // The bulb advice no longer recommends LED filament bulbs.
-    expect(md).not.toContain('prefer an LED filament bulb');
-    // "None:" is never followed by a bullet list.
-    expect(md).not.toMatch(/^None:.*\n(\s*\n)*- /m);
+  });
+
+  it('guide.html stands alone: nothing to fetch, no markup left over', () => {
+    const html = fileText(headAssembly(), 'guide.html');
+    expect(html).toMatch(/^<!doctype html>/);
+    expect(html).not.toMatch(/<link|<script|<img|url\(|https?:/);
+    expect(html).toContain('@page');
+    expect(html.replace(/<style>.*<\/style>/s, '')).not.toMatch(/\*\*|`/);
+    for (const tag of ['table', 'ul', 'ol', 'figure', 'svg', 'g', 'main'])
+      expect(html.split(new RegExp(`<${tag}[ >]`)).length, tag).toBe(
+        html.split(`</${tag}>`).length,
+      );
+  });
+
+  it('names only files the kit has', () => {
+    const project = { settings: {}, seed: 1, pictures: { target: 'data:,x' } };
+    for (const options of [{}, { project }]) {
+      const files = buildKit(headAssembly(), { meshPitchMm: 4, ...options });
+      const names = new Set(files.map((f) => f.name));
+      const md = files.find((f) => f.name === 'guide.md')?.content as string;
+      for (const [, name] of md.matchAll(/`([\w-]+\.\w+)`/g)) expect(names, name).toContain(name);
+      expect(names.has('project.json')).toBe('project' in options);
+    }
+  });
+});
+
+describe('kit problems', () => {
+  it('reports a block that exceeds the printer as numbers, from the plan and the summary', () => {
+    const a = headAssembly();
+    const options: BuildKitOptions = { bed: { widthMm: 30, depthMm: 30, heightMm: 20 } };
+    const { problems, summary, nesting } = planKit(a, { ...options, meshPitchMm: 4 });
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems).toHaveLength(nesting.placements.filter((p) => p.oversized).length);
+    for (const p of problems) {
+      expect(p.code).toBe('block-too-big');
+      expect(p.bedMm).toEqual({ width: 30, depth: 30, height: 20 });
+      expect(p.over.length).toBeGreaterThan(0);
+      for (const axis of p.over) expect(p.sizeMm[axis]).toBeGreaterThanOrEqual(p.bedMm[axis]);
+    }
+    expect(summariseKit(a, options)).toEqual(summary);
+    expect(summariseKit(a)).toMatchObject({ blocks: a.pieces.length, problems: [], paper: 'a4' });
   });
 });
 
 describe('buildKit', () => {
   const a: Assembly = headAssembly();
-  const files = buildKit(a, { bed: { bedWidthMm: 120, bedDepthMm: 120 } });
+  const files = buildKit(a, { bed: { widthMm: 120, depthMm: 120 } });
   const byName = new Map(files.map((f) => [f.name, f]));
 
   it('emits plates, plate maps, template, gnomon and the manifest', () => {
     const plates = files.filter((f) => /^plate-\d+\.stl$/.test(f.name));
     expect(plates.length).toBeGreaterThan(1);
     expect(files.filter((f) => /^plate-\d+\.svg$/.test(f.name))).toHaveLength(plates.length);
-    for (const name of ['template.svg', 'gnomon.stl', 'assembly.json', 'assembly.md'])
+    for (const name of [
+      'guide.html',
+      'guide.md',
+      'template.pdf',
+      'template.svg',
+      'placement.csv',
+      'gnomon.stl',
+      'assembly.json',
+    ])
       expect(byName.has(name), name).toBe(true);
   });
 
   it('every STL header count matches its size, and every plate is watertight', () => {
-    const plan = planKit(a, { bed: { bedWidthMm: 120, bedDepthMm: 120 } });
+    const plan = planKit(a, { bed: { widthMm: 120, depthMm: 120 } });
     for (const f of files) {
       if (!f.name.endsWith('.stl')) continue;
       if (!(f.content instanceof ArrayBuffer)) throw new Error('binary STL expected');
