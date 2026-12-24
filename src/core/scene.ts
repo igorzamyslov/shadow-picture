@@ -11,8 +11,9 @@ import { type Scene, type Vec3 } from './types';
 /** Solid stays this far from the glass sphere — heat and fingers. */
 export const GLASS_CLEARANCE_MM = 6;
 /**
- * No footprint inside this radius of the axis: the hole the lamp pokes through
- * plus its socket collar. `glassClearHeight` handles everything above it.
+ * No footprint inside this radius of the axis, unless the scene says otherwise
+ * (`lamp.socketRadiusMm`): the hole the lamp pokes through plus its socket
+ * collar. `glassClearHeight` handles everything above it.
  */
 export const SOCKET_KEEP_OUT_MM = 15;
 /** Shortest top worth printing; also the floor of every piece's heightfield. */
@@ -66,17 +67,17 @@ export type SceneProblem =
  * h_min term matters: without it the glass itself just cleared the board, and
  * every block by the socket stood up to 1.5 mm inside the clearance.
  */
-export function minLampHeight(glassDiameterMm: number, emitterAxialMm: number): number {
+export function minLampHeight(glassDiameterMm: number, emitterAxialMm: number, socketMm = SOCKET_KEEP_OUT_MM): number {
   const rg = glassDiameterMm / 2 + GLASS_CLEARANCE_MM;
-  const overGlass = Math.sqrt(Math.max(0, rg * rg - SOCKET_KEEP_OUT_MM * SOCKET_KEEP_OUT_MM));
+  const overGlass = Math.sqrt(Math.max(0, rg * rg - socketMm * socketMm));
   return MIN_PIECE_HEIGHT_MM + Math.max(LAMP_HEADROOM_MM, overGlass, emitterAxialMm / 2);
 }
 
 /** Largest glass (whole mm) that passes at this lamp height, or 0. */
-function maxGlass(heightMm: number, emitterAxialMm: number): number {
+function maxGlass(heightMm: number, emitterAxialMm: number, socketMm: number): number {
   const dz = heightMm - MIN_PIECE_HEIGHT_MM;
   if (dz < LAMP_HEADROOM_MM || dz < emitterAxialMm / 2) return 0;
-  return Math.max(0, Math.floor(2 * (Math.hypot(dz, SOCKET_KEEP_OUT_MM) - GLASS_CLEARANCE_MM) + 1e-9));
+  return Math.max(0, Math.floor(2 * (Math.hypot(dz, socketMm) - GLASS_CLEARANCE_MM) + 1e-9));
 }
 
 /** Everything that stops a scene from being solved; empty when it is usable. */
@@ -99,9 +100,9 @@ export function sceneProblems(scene: Scene): SceneProblem[] {
     }
     // A glow already reported as too big must not also raise the height asked for.
     const axial = glowOk ? Math.min(lamp.emitterAxialMm, lamp.glassDiameterMm) : 0;
-    const min = minLampHeight(lamp.glassDiameterMm, axial);
+    const min = minLampHeight(lamp.glassDiameterMm, axial, socketRadius(scene));
     if (!(lamp.heightMm >= min && Number.isFinite(lamp.heightMm))) {
-      const glass = maxGlass(lamp.heightMm, axial);
+      const glass = maxGlass(lamp.heightMm, axial, socketRadius(scene));
       out.push({
         code: 'lamp-too-low',
         // Whole millimetres: what a person can measure, and never under `min`.
@@ -131,6 +132,11 @@ export function validateScene(scene: Scene): string[] {
         return 'emitter cannot be larger than the glass';
     }
   });
+}
+
+/** Radius round the lamp axis that no footprint may enter. */
+export function socketRadius(scene: Scene): number {
+  return scene.lamp.socketRadiusMm ?? SOCKET_KEEP_OUT_MM;
 }
 
 /** Radius of the keep-out sphere round the emitter centre. */

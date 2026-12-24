@@ -39,7 +39,7 @@ import { type Rng, uniform } from './random';
 import { analyticPointShadow } from './simulate';
 import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, footprintWidth } from './rules';
 import { REFERENCE_BOARD_MM, coarseScale, lampPitchFor } from './scale';
-import { DEFAULT_LAMP_HEIGHT_MM, MIN_PIECE_HEIGHT_MM, SOCKET_KEEP_OUT_MM, keepOutRadius } from './scene';
+import { DEFAULT_LAMP_HEIGHT_MM, MIN_PIECE_HEIGHT_MM, keepOutRadius, socketRadius } from './scene';
 import { maxPieceHeight } from './sizes';
 import { type TileStyle, tileSilhouette } from './tiling';
 import {
@@ -689,9 +689,10 @@ export function solveMosaic(
     grid,
     silhouette: placed,
     lamp,
+    socketMm: socketRadius(scene),
     gapMm: options.gapMm,
     style: options.tileStyle,
-    tileCount: tileCountFor(areaToTile(grid, placed, lamp), options.pieces, cut, (scale / cut) ** 2),
+    tileCount: tileCountFor(areaToTile(grid, placed, lamp, socketRadius(scene)), options.pieces, cut, (scale / cut) ** 2),
     scale: cut,
     ...(limit ? { maxSize: { width: limit.width, depth: limit.depth } } : {}),
     rng,
@@ -769,13 +770,13 @@ function achievedCluster(profile: PolarProfile, grid: GridSpec, placed: Mask): n
 }
 
 /** The silhouette's area outside the socket disc, mm²: what the tiles share. */
-function areaToTile(grid: GridSpec, placed: Mask, lamp: Vec2): number {
+function areaToTile(grid: GridSpec, placed: Mask, lamp: Vec2, socketMm: number): number {
   const mm = mmPerPixel(grid);
   let sum = 0;
   for (let i = 0; i < placed.data.length; i++) {
     if (placed.data[i] !== 1) continue;
     const w = pixelToWorld(grid, i % grid.width, Math.floor(i / grid.width));
-    if (Math.hypot(w.x - lamp.x, w.y - lamp.y) >= SOCKET_KEEP_OUT_MM) sum += mm * mm;
+    if (Math.hypot(w.x - lamp.x, w.y - lamp.y) >= socketMm) sum += mm * mm;
   }
   return sum;
 }

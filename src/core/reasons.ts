@@ -8,7 +8,7 @@
 
 import { type ScoredMetrics } from './metrics';
 import { type SilhouetteFit } from './mosaic';
-import { LAMP_HEADROOM_MM, SOCKET_KEEP_OUT_MM, minLampHeight } from './scene';
+import { LAMP_HEADROOM_MM, minLampHeight, socketRadius } from './scene';
 import { RIM_INNER, TALLEST_SHARE } from './sizes';
 import { type PolarProfile, type Scene, type SolveReason, type SolveStatus } from './types';
 
@@ -69,7 +69,7 @@ export interface Verdict {
 
 /** The lamp heights this picture works at, whole mm; null if there are none. */
 function lampHeightRange(scene: Scene, outlineMm: number): { min: number; max: number } | null {
-  const min = Math.ceil(minLampHeight(scene.lamp.glassDiameterMm, scene.lamp.emitterAxialMm));
+  const min = Math.ceil(minLampHeight(scene.lamp.glassDiameterMm, scene.lamp.emitterAxialMm, socketRadius(scene)));
   const max = Math.floor(MAX_LAMP_PER_RADIUS * outlineMm);
   return max >= min ? { min, max } : null;
 }
@@ -126,7 +126,7 @@ export function judge(i: JudgeInput): Verdict {
 
   if (i.allDark) reasons.push({ code: 'picture-all-dark' });
   let around = 0;
-  for (const runs of profile.runs) if ((runs[0]?.a ?? Number.POSITIVE_INFINITY) < SOCKET_KEEP_OUT_MM) around++;
+  for (const runs of profile.runs) if ((runs[0]?.a ?? Number.POSITIVE_INFINITY) < socketRadius(scene)) around++;
   // A lamp in a light spot can still work (the middle of a ring): it is only
   // to blame when the result is poor.
   if (i.fit?.lampOffPicture === true || (poor && around < profile.bins / 2)) reasons.push({ code: 'lamp-off-picture' });

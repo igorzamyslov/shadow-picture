@@ -4,6 +4,7 @@ import { fixtureMask, silhouetteMask } from './fixtures';
 import { rasterizeAssembly } from './heightfield';
 import { computeMetrics, outlineErrors } from './metrics';
 import { percentile } from './profile';
+import { distanceToSegment } from './polygon';
 import { type Mask, createMask, forEachPixelInRing, gridAtResolution, rasterizeRing } from './raster';
 import { mulberry32 } from './random';
 import { buildRuleViolations, gapViolations } from './rules';
@@ -460,5 +461,41 @@ describe('quality over several seeds', () => {
       };
       expect(solve(options)).toEqual(solve(options));
     }
+  });
+});
+
+describe('a lamp fitting wider than the usual holder', () => {
+  const scene = defaultScene(1, 800);
+  const target = fixtureMask('head', gridAtResolution(scene.board, 1));
+  const wide: Scene = { ...scene, lamp: { ...scene.lamp, socketRadiusMm: 50 } };
+
+  it.each([
+    ['scattered blocks', {}],
+    ['a silhouette in shards', { silhouette: silhouetteMask('heart', 180, 165) }],
+    [
+      'a silhouette in masonry',
+      { silhouette: silhouetteMask('heart', 180, 165), tileStyle: 'masonry' as const },
+    ],
+  ])('keeps %s clear of it, and the picture still comes out', (_name, extra) => {
+    const a = solve({ ...defaultSolveOptions(wide, target), ...extra, metricsMmPerPx: 4 });
+    expect(a.pieces.length).toBeGreaterThan(10);
+    const { x, y } = a.scene.lamp;
+    for (const p of a.pieces) {
+      const near = Math.min(
+        ...p.footprint.map((v, i) =>
+          distanceToSegment({ x, y }, v, p.footprint[(i + 1) % p.footprint.length] ?? v),
+        ),
+      );
+      expect(near, `piece ${String(p.id)}`).toBeGreaterThanOrEqual(50 - 1e-6);
+      expect(buildRuleViolations(a.scene, a.profile, p)).toEqual([]);
+    }
+    expect(a.metrics.iouBeyondCluster).toBeGreaterThan(0.9);
+  });
+
+  it('is the usual holder when the scene does not say', () => {
+    const said: Scene = { ...scene, lamp: { ...scene.lamp, socketRadiusMm: 15 } };
+    const pieces = (s: Scene): Assembly['pieces'] =>
+      solve({ ...defaultSolveOptions(s, target), metricsMmPerPx: 4 }).pieces;
+    expect(pieces(said)).toEqual(pieces(scene));
   });
 });

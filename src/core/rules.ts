@@ -23,10 +23,10 @@ import {
 import { runAt } from './profile';
 import {
   MIN_PIECE_HEIGHT_MM,
-  SOCKET_KEEP_OUT_MM,
   glassClearHeight,
   keepOutRadius,
   maxSolidHeight,
+  socketRadius,
 } from './scene';
 import { type Piece, type PieceLimit, type PolarProfile, type Ring, type Scene } from './types';
 
@@ -148,6 +148,7 @@ export function buildRuleViolations(
 
   const lz = scene.lamp.heightMm;
   const rg = keepOutRadius(scene);
+  const rs = socketRadius(scene);
   let hMax = 0;
   let belowMin = false;
   let tooNearAxis = false;
@@ -160,7 +161,7 @@ export function buildRuleViolations(
     const r = Math.hypot(p.x - scene.lamp.x, p.y - scene.lamp.y);
     const h = Math.max(piece.minHeightMm, Math.min(cone, planeHeight(piece.plane, p.x, p.y), glassClearHeight(scene, r)));
     hMax = Math.max(hMax, h);
-    if (r < SOCKET_KEEP_OUT_MM - EPS) tooNearAxis = true;
+    if (r < rs - EPS) tooNearAxis = true;
     if (Math.hypot(r, lz - h) < rg - 1e-3) inGlass = true;
     if (!hit) outside = true;
     else if (cone < piece.minHeightMm - 1e-3) belowMin = true;

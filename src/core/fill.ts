@@ -20,7 +20,7 @@ import {
   worldToPixel,
 } from './raster';
 import { MIN_INRADIUS_MM } from './rules';
-import { DEFAULT_LAMP_HEIGHT_MM, SOCKET_KEEP_OUT_MM } from './scene';
+import { DEFAULT_LAMP_HEIGHT_MM, socketRadius } from './scene';
 import { type Ring, type TopPlane, type Vec2 } from './types';
 
 /** Pitch of the free-space raster the inner fill packs into. */
@@ -99,12 +99,13 @@ export function fillCluster(s: Cluster, budget: number): void {
   }
   const fg = subGrid(board, s.cx - reach - 2 * unit, s.cy - reach - 2 * unit, s.cx + reach + 2 * unit, s.cy + reach + 2 * unit);
   const pitch = mmPerPixel(board);
+  const socket = socketRadius(s.scene);
   const free = createMask(fg.width, fg.height);
   for (let py = 0; py < fg.height; py++) {
     for (let px = 0; px < fg.width; px++) {
       const w = fg.world(px, py);
       const r = Math.hypot(w.x - s.cx, w.y - s.cy);
-      if (r < SOCKET_KEEP_OUT_MM || r > reach) continue;
+      if (r < socket || r > reach) continue;
       const bin = binOfDirection(s.bins, w.x - s.cx, w.y - s.cy);
       const r1 = s.run(bin, 0);
       if (!r1 || !s.needsRim(bin) || r > s.rho * r1.b) continue;

@@ -9,7 +9,7 @@ import { minWidth } from './polygon';
 import { binAngle, runAt } from './profile';
 import { gaussian, uniform } from './random';
 import { MAX_HEIGHT_TO_WIDTH } from './rules';
-import { SOCKET_KEEP_OUT_MM, glassClearHeight } from './scene';
+import { glassClearHeight, socketRadius } from './scene';
 import { type Ring } from './types';
 
 const RIM_CANDIDATES = 16;
@@ -36,7 +36,7 @@ function rimCandidates(s: Cluster, theta: number, shrink: number, depth?: number
     // socket: clamp the chip clear of it but short of the outline, as the
     // prototype did. Only then is the extra number drawn, so pictures that
     // pass the gate solve exactly as before.
-    const floor = SOCKET_KEEP_OUT_MM + 12 * unit;
+    const floor = socketRadius(s.scene) + 12 * unit;
     if (rc < floor) rc = Math.min(floor + uniform(s.rng, 0, 6), r1.b - 6);
     const centre = { x: s.cx + rc * Math.cos(t), y: s.cy + rc * Math.sin(t) };
     // Amendment 5: orientation uniform — tangential chips read as a ring of plates.

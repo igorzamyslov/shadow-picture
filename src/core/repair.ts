@@ -22,7 +22,7 @@ import {
 import { binOfDirection, runAt } from './profile';
 import { uniform } from './random';
 import { worldToPixel } from './raster';
-import { SOCKET_KEEP_OUT_MM } from './scene';
+import { socketRadius } from './scene';
 import { compactness } from './sizes';
 import { type Piece, type PieceRole, type Ring, type TopPlane, type Vec2 } from './types';
 
@@ -276,7 +276,7 @@ function readPatch(s: Cluster, region: LitRegion, ledger: ShadowLedger): Patch |
   const seen = new Set<number>();
   const half = pitch / 2;
   for (const p of pixels) {
-    const start = k === 0 ? Math.max(SOCKET_KEEP_OUT_MM + 1, 0.6 * compactness(s.rho) * p.r) : p.a + 0.2 * s.coarse;
+    const start = k === 0 ? Math.max(socketRadius(s.scene) + 1, 0.6 * compactness(s.rho) * p.r) : p.a + 0.2 * s.coarse;
     for (let t = p.r; t >= start; t -= half) {
       const x = s.cx + t * p.ux;
       const y = s.cy + t * p.uy;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LAMP_HEADROOM_MM,
   MIN_PIECE_HEIGHT_MM,
   SOCKET_KEEP_OUT_MM,
   defaultScene,
@@ -70,6 +71,16 @@ describe('scene', () => {
     for (const h of [24.3, 25, 25.5]) expect(sceneProblems(at(h)), String(h)).toMatchObject([{ code: 'lamp-too-low', minHeightMm: 26 }]);
     expect(sceneProblems(at(26))).toEqual([]);
     expect(glassClearHeight(at(26), SOCKET_KEEP_OUT_MM)).toBeGreaterThanOrEqual(MIN_PIECE_HEIGHT_MM);
+  });
+
+  it('asks less height where a wide fitting keeps the blocks out from under the glass', () => {
+    expect(minLampHeight(45, 4)).toBe(minLampHeight(45, 4, SOCKET_KEEP_OUT_MM));
+    // Past the glass and its clearance only the headroom counts.
+    expect(minLampHeight(45, 4, 40)).toBe(MIN_PIECE_HEIGHT_MM + LAMP_HEADROOM_MM);
+    const s = defaultScene(1);
+    const wide: Scene = { ...s, lamp: { ...s.lamp, heightMm: 24, socketRadiusMm: 25 } };
+    expect(sceneProblems(wide)).toEqual([]);
+    expect(sceneProblems({ ...s, lamp: { ...s.lamp, heightMm: 24 } })).not.toEqual([]);
   });
 
   it('offers fixes that pass when applied, over the whole range of lamps', () => {

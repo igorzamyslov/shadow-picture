@@ -32,7 +32,7 @@ import {
   gapViolations,
 } from './rules';
 import { REFERENCE_BOARD_MM, coarseScale } from './scale';
-import { MIN_PIECE_HEIGHT_MM, SOCKET_KEEP_OUT_MM, glassClearHeight, keepOutRadius } from './scene';
+import { MIN_PIECE_HEIGHT_MM, glassClearHeight, keepOutRadius, socketRadius } from './scene';
 import { compactness, maxPieceHeight } from './sizes';
 import {
   type DroppedFeature,
@@ -289,7 +289,7 @@ export class Cluster {
       rMin = Math.min(rMin, distanceToSegment(axis, a, b));
       rMax = Math.max(rMax, Math.hypot(a.x - this.cx, a.y - this.cy));
     }
-    if (rMin < SOCKET_KEEP_OUT_MM) return null;
+    if (rMin < socketRadius(this.scene)) return null;
     for (let k = 0; k < this.placed.length; k++) {
       const p = this.placed[k];
       if (!p || k === skip || !boundsOverlap(box, p.box, gap)) continue;
@@ -649,7 +649,7 @@ export class Cluster {
 
   needsRim(bin: number): boolean {
     const r = this.run(bin, 0);
-    return r !== undefined && r.a < SOCKET_KEEP_OUT_MM;
+    return r !== undefined && r.a < socketRadius(this.scene);
   }
 
   /** Scale of the lengths that shape a chip (jitter, clearances): 1 for chips up to the usual size. */

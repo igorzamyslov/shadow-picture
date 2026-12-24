@@ -45,7 +45,6 @@ import {
 import { type Rng, uniform } from './random';
 import { MAX_HEIGHT_TO_WIDTH, MIN_AREA_MM2, MIN_INRADIUS_MM } from './rules';
 import { coarseScale } from './scale';
-import { SOCKET_KEEP_OUT_MM } from './scene';
 import { type Ring, type Vec2 } from './types';
 
 export type TileStyle = 'shards' | 'masonry';
@@ -75,6 +74,8 @@ export interface TilingInput {
   /** B on the solver grid. */
   readonly silhouette: Mask;
   readonly lamp: Vec2;
+  /** No tile inside this radius of the lamp, mm. */
+  readonly socketMm: number;
   readonly gapMm: number;
   readonly style: TileStyle;
   /** Tiles to aim for. */
@@ -314,8 +315,8 @@ class Cutter {
     this.inB = Uint8Array.from(input.silhouette.data);
     this.dtB = distanceTransform(input.silhouette).data;
     this.half = input.gapMm / 2;
-    // The socket disc, padded so its traced edge stays clear of the 15 mm rule.
-    this.keepOut = SOCKET_KEEP_OUT_MM + Math.max(this.half, 0.8 * this.coarse);
+    // The socket disc, padded so its traced edge stays clear of the rule.
+    this.keepOut = input.socketMm + Math.max(this.half, 0.8 * this.coarse);
     this.avail = new Uint8Array(n);
     // DT counts to the nearest outside pixel *centre*; B's edge is half a pixel nearer.
     const margin = EDGE_MARGIN_MM * this.coarse;

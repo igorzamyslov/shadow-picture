@@ -46,6 +46,11 @@ export interface Lamp {
   readonly glassDiameterMm: number;
   readonly emitterLateralMm: number;
   readonly emitterAxialMm: number;
+  /**
+   * No block inside this radius of the axis: the hole and its collar, or the
+   * fitting on a wall or ceiling. Default `SOCKET_KEEP_OUT_MM`.
+   */
+  readonly socketRadiusMm?: number;
 }
 
 export interface Scene {
