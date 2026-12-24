@@ -4,7 +4,9 @@
  * be used yet.
  */
 
-import { GNOMON_RADIUS_MM, lampHeightFromGnomon } from './settings';
+import { MIN_SOLVE_GAP_MM } from '../core/solve';
+import { GNOMON_RADIUS_MM, type Settings, lampHeightFromGnomon } from './settings';
+import { BOARD_MAX_MM, BOARD_MIN_MM } from './summary';
 
 /**
  * Cluster-size range offered: below ~0.45 rim blocks crowd the lamp glass and above ~0.7 they grow
@@ -15,6 +17,37 @@ export const CLUSTER_MAX = 0.7;
 /** The lamp heights the solver takes. */
 export const LAMP_MIN_MM = 12;
 export const LAMP_MAX_MM = 200;
+
+export interface Range {
+  readonly min: number;
+  readonly max: number;
+}
+
+/** What each field allows, and so what a stored setting must be inside to be taken back. */
+export const RANGES = {
+  pieces: { min: 0, max: 1 },
+  clusterSize: { min: CLUSTER_MIN, max: CLUSTER_MAX },
+  threshold: { min: 10, max: 245 },
+  boardLongMm: { min: BOARD_MIN_MM, max: BOARD_MAX_MM },
+  gapMm: { min: MIN_SOLVE_GAP_MM, max: 5 },
+  lampHeightMm: { min: LAMP_MIN_MM, max: LAMP_MAX_MM },
+  glassDiameterMm: { min: 10, max: 150 },
+  emitterLateralMm: { min: 0, max: 40 },
+  emitterAxialMm: { min: 0, max: 40 },
+} as const satisfies Partial<Record<keyof Settings, Range>>;
+
+/**
+ * How far from the centre the lamp can stand along one side of the board, in whole millimetres,
+ * which is what a click on the board and the fields give.
+ */
+export function lampReach(boardSideMm: number): Range {
+  const half = Math.floor(boardSideMm / 2);
+  return { min: -half, max: half };
+}
+
+export function clampTo(value: number, { min, max }: Range): number {
+  return Math.max(min, Math.min(max, value));
+}
 
 /** A number as a field shows it: at most two decimals, no trailing zeros. */
 export function formatNumber(v: number): string {

@@ -1,10 +1,14 @@
 /**
  * What this browser remembers: the settings and the colour scheme. Never the pictures (they can be
  * large and private), and never what only makes sense for one picture: the shuffle and a lamp the
- * person placed by hand (`SESSION_ONLY`); a new visit starts those from their defaults. Storage that is blocked, full or damaged gives the defaults, and a stored
- * value of the wrong type is ignored field by field, so a setting added later never breaks a load.
+ * person placed by hand (`SESSION_ONLY`); a new visit starts those from their defaults. Storage that
+ * is blocked, full or damaged gives the defaults, and a stored value of the wrong type or outside
+ * its field's range is ignored field by field, so a setting added later never breaks a load. A lamp
+ * no solve can run with is neither stored nor taken back: it would fail on every later visit.
  */
 
+import { RANGES, type Range } from './fieldRules';
+import { lampFits, lampOf } from './lampRules';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 
 const PREFIX = 'shadow-picture:';
@@ -25,6 +29,11 @@ function storage(): Storage | null {
   }
 }
 
+function inRange(key: string, v: number): boolean {
+  const range = (RANGES as Partial<Record<string, Range>>)[key];
+  return Number.isFinite(v) && (!range || (v >= range.min && v <= range.max));
+}
+
 export function loadSettings(): Settings {
   try {
     const raw = storage()?.getItem(SETTINGS_KEY);
@@ -35,11 +44,12 @@ export function loadSettings(): Settings {
     for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) {
       if ((SESSION_ONLY as readonly string[]).includes(key)) continue;
       const v: unknown = (stored as Record<string, unknown>)[key];
-      if (typeof fallback === 'number' && typeof v === 'number' && Number.isFinite(v)) out[key] = v;
+      if (typeof fallback === 'number' && typeof v === 'number' && inRange(key, v)) out[key] = v;
       else if (typeof fallback === 'boolean' && typeof v === 'boolean') out[key] = v;
       else if (key === 'tileStyle' && (v === 'shards' || v === 'masonry')) out[key] = v;
     }
-    return out as unknown as Settings;
+    const settings = out as unknown as Settings;
+    return lampFits(settings) ? settings : { ...settings, ...lampOf(DEFAULT_SETTINGS) };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -47,10 +57,10 @@ export function loadSettings(): Settings {
 
 export function saveSettings(settings: Settings): void {
   try {
+    // A lamp being edited can pass through values that do not go together: the last good one stays.
+    const good = lampFits(settings) ? settings : { ...settings, ...lampOf(loadSettings()) };
     const kept = Object.fromEntries(
-      Object.entries(settings).filter(
-        ([key]) => !(SESSION_ONLY as readonly string[]).includes(key),
-      ),
+      Object.entries(good).filter(([key]) => !(SESSION_ONLY as readonly string[]).includes(key)),
     );
     storage()?.setItem(SETTINGS_KEY, JSON.stringify(kept));
   } catch {

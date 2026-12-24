@@ -62,6 +62,39 @@ describe('persist', () => {
   });
 });
 
+describe('a stored setting no solve could run with', () => {
+  const store = (v: object): void => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(v));
+  };
+
+  it('is ignored when it is outside its field’s range, one field at a time', () => {
+    store({
+      boardLongMm: 9,
+      gapMm: -1,
+      pieces: 7,
+      clusterSize: 0,
+      threshold: 300,
+      glassDiameterMm: 30,
+    });
+    expect(loadSettings()).toEqual({ ...DEFAULT_SETTINGS, glassDiameterMm: 30 });
+  });
+
+  it('gives the lamp’s defaults, and only those, when its fields do not go together', () => {
+    store({ glassDiameterMm: 95, lampHeightMm: 40, emitterLateralMm: 12, gapMm: 2 });
+    expect(loadSettings()).toEqual({ ...DEFAULT_SETTINGS, gapMm: 2 });
+  });
+
+  it('is never written: the last lamp that worked stays, with the other changes', () => {
+    saveSettings({ ...DEFAULT_SETTINGS, glassDiameterMm: 60, lampHeightMm: 50 });
+    saveSettings({ ...DEFAULT_SETTINGS, glassDiameterMm: 95, lampHeightMm: 50, gapMm: 2 });
+    expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}')).toMatchObject({
+      glassDiameterMm: 60,
+      lampHeightMm: 50,
+      gapMm: 2,
+    });
+  });
+});
+
 describe('More options’ changes', () => {
   it('counts what differs from the default and puts it back', () => {
     const s = { ...DEFAULT_SETTINGS, boardLongMm: 150, gapMm: 2, pieces: 0.9 };
