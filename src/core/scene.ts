@@ -43,34 +43,94 @@ export function defaultScene(aspect: number, boardLongSideMm = 400): Scene {
   };
 }
 
+/** A way a scene cannot be built, with the numbers a one-click fix needs. */
+export type SceneProblem =
+  | { readonly code: 'board-size' }
+  /** The nearest point that is on the board. */
+  | { readonly code: 'lamp-off-board'; readonly x: number; readonly y: number }
+  | { readonly code: 'glass-size' }
+  /**
+   * The lamp's height is under what the glass, the lowest block and the glow
+   * need. `minHeightMm` passes; so does `maxGlassMm` at the given height, when
+   * a smaller glass can answer it at all.
+   */
+  | { readonly code: 'lamp-too-low'; readonly minHeightMm: number; readonly maxGlassMm?: number }
+  | { readonly code: 'glow-negative' }
+  /** The glow cannot be larger than the glass round it. */
+  | { readonly code: 'glow-too-big'; readonly maxMm: number };
+
+/**
+ * Lowest emitter height that leaves room for a block: the tallest block needs
+ * its headroom, the lowest one (h_min, standing at the socket's edge) needs
+ * its clearance to the glass, and the glow must not dip into the board. The
+ * h_min term matters: without it the glass itself just cleared the board, and
+ * every block by the socket stood up to 1.5 mm inside the clearance.
+ */
+export function minLampHeight(glassDiameterMm: number, emitterAxialMm: number): number {
+  const rg = glassDiameterMm / 2 + GLASS_CLEARANCE_MM;
+  const overGlass = Math.sqrt(Math.max(0, rg * rg - SOCKET_KEEP_OUT_MM * SOCKET_KEEP_OUT_MM));
+  return MIN_PIECE_HEIGHT_MM + Math.max(LAMP_HEADROOM_MM, overGlass, emitterAxialMm / 2);
+}
+
+/** Largest glass (whole mm) that passes at this lamp height, or 0. */
+function maxGlass(heightMm: number, emitterAxialMm: number): number {
+  const dz = heightMm - MIN_PIECE_HEIGHT_MM;
+  if (dz < LAMP_HEADROOM_MM || dz < emitterAxialMm / 2) return 0;
+  return Math.max(0, Math.floor(2 * (Math.hypot(dz, SOCKET_KEEP_OUT_MM) - GLASS_CLEARANCE_MM) + 1e-9));
+}
+
+/** Everything that stops a scene from being solved; empty when it is usable. */
+export function sceneProblems(scene: Scene): SceneProblem[] {
+  const out: SceneProblem[] = [];
+  const { board, lamp } = scene;
+  const boardOk = board.width > 0 && board.height > 0 && Number.isFinite(board.width) && Number.isFinite(board.height);
+  if (!boardOk) out.push({ code: 'board-size' });
+  else if (!(Math.abs(lamp.x) <= board.width / 2 && Math.abs(lamp.y) <= board.height / 2)) {
+    const clamp = (v: number, half: number): number => (Number.isFinite(v) ? Math.min(half, Math.max(-half, v)) : 0);
+    out.push({ code: 'lamp-off-board', x: clamp(lamp.x, board.width / 2), y: clamp(lamp.y, board.height / 2) });
+  }
+  const glassOk = lamp.glassDiameterMm > 0 && Number.isFinite(lamp.glassDiameterMm);
+  if (!glassOk) out.push({ code: 'glass-size' });
+  const glowOk = lamp.emitterLateralMm >= 0 && lamp.emitterAxialMm >= 0;
+  if (!glowOk) out.push({ code: 'glow-negative' });
+  if (glassOk) {
+    if (lamp.emitterLateralMm > lamp.glassDiameterMm || lamp.emitterAxialMm > lamp.glassDiameterMm) {
+      out.push({ code: 'glow-too-big', maxMm: lamp.glassDiameterMm });
+    }
+    // A glow already reported as too big must not also raise the height asked for.
+    const axial = glowOk ? Math.min(lamp.emitterAxialMm, lamp.glassDiameterMm) : 0;
+    const min = minLampHeight(lamp.glassDiameterMm, axial);
+    if (!(lamp.heightMm >= min && Number.isFinite(lamp.heightMm))) {
+      const glass = maxGlass(lamp.heightMm, axial);
+      out.push({
+        code: 'lamp-too-low',
+        // Whole millimetres: what a person can measure, and never under `min`.
+        minHeightMm: Math.ceil(min),
+        ...(glass >= axial && glass > 0 ? { maxGlassMm: glass } : {}),
+      });
+    }
+  }
+  return out;
+}
+
 /** Human-readable problems with a scene; empty when it is usable. */
 export function validateScene(scene: Scene): string[] {
-  const errors: string[] = [];
-  const { board, lamp } = scene;
-  if (!(board.width > 0 && board.height > 0)) errors.push('board must have positive size');
-  if (Math.abs(lamp.x) > board.width / 2 || Math.abs(lamp.y) > board.height / 2) {
-    errors.push('lamp axis must be on the board');
-  }
-  if (!(lamp.glassDiameterMm > 0)) errors.push('glass diameter must be positive');
-  if (!(lamp.heightMm > LAMP_HEADROOM_MM + MIN_PIECE_HEIGHT_MM)) {
-    errors.push(`lamp height must exceed ${String(LAMP_HEADROOM_MM + MIN_PIECE_HEIGHT_MM)} mm`);
-  }
-  // The keep-out sphere may dip into the board only inside the socket hole;
-  // lower, and the glass itself would be at (or through) the board's surface.
-  const rg = lamp.glassDiameterMm / 2 + GLASS_CLEARANCE_MM;
-  const minLz = Math.sqrt(Math.max(0, rg * rg - SOCKET_KEEP_OUT_MM * SOCKET_KEEP_OUT_MM));
-  if (lamp.glassDiameterMm > 0 && lamp.heightMm < minLz) {
-    errors.push(
-      `lamp height ${lamp.heightMm.toFixed(1)} mm puts the glass within ${String(GLASS_CLEARANCE_MM)} mm of the board — raise it to at least ${minLz.toFixed(1)} mm`,
-    );
-  }
-  if (lamp.emitterLateralMm < 0 || lamp.emitterAxialMm < 0) {
-    errors.push('emitter size cannot be negative');
-  }
-  if (lamp.emitterLateralMm > lamp.glassDiameterMm || lamp.emitterAxialMm > lamp.glassDiameterMm) {
-    errors.push('emitter cannot be larger than the glass');
-  }
-  return errors;
+  return sceneProblems(scene).map((p) => {
+    switch (p.code) {
+      case 'board-size':
+        return 'board must have positive size';
+      case 'lamp-off-board':
+        return 'lamp axis must be on the board';
+      case 'glass-size':
+        return 'glass diameter must be positive';
+      case 'lamp-too-low':
+        return `lamp height ${scene.lamp.heightMm.toFixed(1)} mm leaves no room under the glass — raise it to at least ${String(p.minHeightMm)} mm`;
+      case 'glow-negative':
+        return 'emitter size cannot be negative';
+      case 'glow-too-big':
+        return 'emitter cannot be larger than the glass';
+    }
+  });
 }
 
 /** Radius of the keep-out sphere round the emitter centre. */
