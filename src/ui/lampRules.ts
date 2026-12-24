@@ -7,9 +7,11 @@
 import { type SceneProblem, sceneProblems } from '../core/scene';
 import { type Scene } from '../core/types';
 import { DEFAULT_SETTINGS, type Settings, sceneOf } from './settings';
+import { lengthWords } from './words';
 
 export const LAMP_KEYS = [
   'lampHeightMm',
+  'autoHeight',
   'glassDiameterMm',
   'emitterLateralMm',
   'emitterAxialMm',
@@ -78,9 +80,9 @@ function wordsFor(problem: SceneProblem, { lamp }: Scene): LampProblem[] {
       return [
         {
           key: code,
-          text: 'The lamp is not on the board.',
+          text: 'The lamp is not on the picture.',
           fix: {
-            label: 'Move it onto the board',
+            label: 'Move it onto the picture',
             patch: { lampX: Math.trunc(problem.x), lampY: Math.trunc(problem.y) },
           },
         },
@@ -90,9 +92,9 @@ function wordsFor(problem: SceneProblem, { lamp }: Scene): LampProblem[] {
       return [
         {
           key: code,
-          text: 'The board has no size.',
+          text: 'The picture has no size.',
           fix: {
-            label: `Use a ${String(DEFAULT_SETTINGS.boardLongMm)} mm board`,
+            label: `Make it ${lengthWords(DEFAULT_SETTINGS.boardLongMm)}`,
             patch: { boardLongMm: DEFAULT_SETTINGS.boardLongMm },
           },
         },
@@ -120,6 +122,6 @@ export function lampFits(settings: Settings): boolean {
 
 /** Only the lamp's fields of a settings record. */
 export function lampOf(settings: LampFields): LampFields {
-  const { lampHeightMm, glassDiameterMm, emitterLateralMm, emitterAxialMm } = settings;
-  return { lampHeightMm, glassDiameterMm, emitterLateralMm, emitterAxialMm };
+  const { lampHeightMm, autoHeight, glassDiameterMm, emitterLateralMm, emitterAxialMm } = settings;
+  return { lampHeightMm, autoHeight, glassDiameterMm, emitterLateralMm, emitterAxialMm };
 }

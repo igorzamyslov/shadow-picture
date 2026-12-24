@@ -7,10 +7,13 @@
  * One noun for what is printed: "blocks". Estimates say "about"; nothing is glossed.
  */
 
+import { type KitSummary } from '../export/index';
+import { minLampHeight } from '../core/scene';
+import { clusterRange, pictureRadius } from '../core/sizes';
 import { type SolveInputError } from '../core/solve';
-import { type Assembly, type Metrics, type Piece } from '../core/types';
+import { type Assembly, type Metrics, type Piece, type PieceLimit } from '../core/types';
 import { type Note, reasonNote } from './reasonNotes';
-import { count, mm, percent } from './words';
+import { PAPER_NAMES, aboutLength, area, count, mm, percent, weight } from './words';
 
 /** 1.75 mm filament: mm³ per metre. */
 const FILAMENT_MM3_PER_M = Math.PI * 0.875 ** 2 * 1000;
@@ -124,11 +127,15 @@ function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
   const context = {
     // The result's own board, not the setting: a fix pressed twice must ask for the same board twice.
     boardLongMm: Math.max(a.scene.board.width, a.scene.board.height),
+    lampHeightMm: a.scene.lamp.heightMm,
     mode: a.mode,
     autoLamp: inputs.autoLamp,
     ownThreshold: inputs.ownThreshold,
     pieces: inputs.pieces,
-    clusterSize: inputs.clusterSize,
+    clusterPosition: inputs.clusterPosition,
+    leastLampHeightMm: Math.ceil(
+      minLampHeight(a.scene.lamp.glassDiameterMm, a.scene.lamp.emitterAxialMm),
+    ),
   };
   const out: Note[] = [];
   for (const reason of reasons) {
@@ -156,14 +163,74 @@ function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
   return mergeNotes(out);
 }
 
-/** Where the lamp stands, from the board's centre, in words. */
+/** "400 × 300 mm", "3 × 2.25 m": both sides in the unit of the longer one. */
+export function sizeWords(width: number, height: number): string {
+  if (Math.max(width, height) < 999.5) return `${width.toFixed(0)} × ${height.toFixed(0)} mm`;
+  const metres = (v: number): string => String(Number((v / 1000).toFixed(2)));
+  return `${metres(width)} × ${metres(height)} m`;
+}
+
+/** From here a print is worth a word before it is started: about two spools, or a week of evenings. */
+export const BIG_PRINT_GRAMS = 2000;
+const BIG_PRINT_PLATES = 10;
+/** The least cluster is offered when it is at most this much of the present one. */
+const WORTH_SHRINKING = 0.7;
+
+/** Said about a large job before it is downloaded, beside its figures. */
+export interface BigPrint {
+  readonly title: string;
+  readonly text: string;
+  /** The smallest cluster would take far less filament. What a cluster costs goes with its size. */
+  readonly smaller: boolean;
+}
+
+export function bigPrint(
+  a: Assembly,
+  plates: number,
+  limit: PieceLimit | undefined,
+): BigPrint | null {
+  if (a.metrics.filamentGrams < BIG_PRINT_GRAMS && plates < BIG_PRINT_PLATES) return null;
+  const least = clusterRange(a.scene, pictureRadius(a.profile), limit).min;
+  const wide = least < WORTH_SHRINKING * a.clusterSize;
+  const smaller = wide && a.mode === 'scatter';
+  return {
+    title: 'This is a big print.',
+    text: smaller
+      ? 'The smallest cluster casts the same picture with far less filament.'
+      : wide
+        ? 'Without the silhouette the blocks can stand closer together and take far less filament.'
+        : 'Print one plate first, to check the fit and the colour.',
+    smaller,
+  };
+}
+
+/** What the kit will hold, once it is counted, for the end of the details. */
+export function printRows(
+  kit: Pick<KitSummary, 'plates' | 'templatePages' | 'paper'>,
+): readonly DetailRow[] {
+  return [
+    { label: 'Print plates', value: String(kit.plates) },
+    {
+      label: 'Template',
+      value: `${count(kit.templatePages, 'page')} of ${PAPER_NAMES[kit.paper]}`,
+    },
+  ];
+}
+
+/** Where the lamp stands, from the picture's centre, in words. */
 function lampWhere(a: Assembly): string {
   const { x, y, heightMm } = a.scene.lamp;
   const parts: string[] = [];
-  if (Math.abs(x) >= 1) parts.push(`${mm(Math.abs(x))} ${x < 0 ? 'left' : 'right'}`);
-  if (Math.abs(y) >= 1) parts.push(`${mm(Math.abs(y))} ${y < 0 ? 'down' : 'up'}`);
+  if (Math.abs(x) >= 1) parts.push(`${aboutLength(Math.abs(x))} ${x < 0 ? 'left' : 'right'}`);
+  if (Math.abs(y) >= 1) parts.push(`${aboutLength(Math.abs(y))} ${y < 0 ? 'down' : 'up'}`);
   const at = parts.length > 0 ? `${parts.join(' and ')} from the centre` : 'at the centre';
-  return `${mm(heightMm)} above the board, ${at}`;
+  return `the light ${mm(heightMm)} from the surface, ${at}`;
+}
+
+/** To a tenth on a small print, where it is read against what is left on a spool. */
+function filamentMetres(mm3: number): string {
+  const metres = mm3 / FILAMENT_MM3_PER_M;
+  return metres.toFixed(metres < 100 ? 1 : 0);
 }
 
 /** How close the shadow is, in figures. */
@@ -175,7 +242,7 @@ function shadowDetails(m: Metrics): DetailRow[] {
   });
   out.push({
     label: 'Light gaps in the shadow',
-    value: `${m.litBeyondClusterMm2.toFixed(0)} mm² (${m.litBeyondClusterPct > 0 && m.litBeyondClusterPct < 0.05 ? 'under 0.1 %' : `${m.litBeyondClusterPct.toFixed(1)} %`})`,
+    value: `${area(m.litBeyondClusterMm2)} (${m.litBeyondClusterPct > 0 && m.litBeyondClusterPct < 0.05 ? 'under 0.1 %' : `${m.litBeyondClusterPct.toFixed(1)} %`})`,
   });
   // Runs beyond the first are the picture's separate parts on a ray.
   const detached = m.runCoverage.filter((r) => r.run > 1 && r.targetMm2 > 0);
@@ -195,7 +262,7 @@ export interface SummaryInputs {
   readonly ownThreshold: boolean;
   /** The two sliders, as the result was asked for. */
   readonly pieces: number;
-  readonly clusterSize: number;
+  readonly clusterPosition: number;
 }
 
 export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
@@ -216,20 +283,20 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
   const extent = clusterExtent(a.pieces);
   const { width, height } = a.scene.board;
   details.push({
-    label: 'Board',
+    label: 'Picture size',
     value: extent
-      ? `${width.toFixed(0)} × ${height.toFixed(0)} mm, the blocks cover ${extent.w.toFixed(0)} × ${extent.h.toFixed(0)} mm`
-      : `${width.toFixed(0)} × ${height.toFixed(0)} mm`,
+      ? `${sizeWords(width, height)}, the blocks cover ${sizeWords(extent.w, extent.h)}`
+      : sizeWords(width, height),
   });
   details.push({
     label: 'To print',
-    value: `about ${m.filamentGrams.toFixed(0)} g of filament (${(m.filamentMm3 / FILAMENT_MM3_PER_M).toFixed(1)} m)`,
+    value: `about ${weight(m.filamentGrams)} of filament (${filamentMetres(m.filamentMm3)} m)`,
   });
   details.push({ label: 'Lamp', value: lampWhere(a) });
   if (elapsedMs !== null)
     details.push({ label: 'Worked out in', value: `${(elapsedMs / 1000).toFixed(1)} s` });
 
-  const built = `${count(m.pieces, 'block')} · the tallest ${mm(m.tallestMm)} · about ${m.filamentGrams.toFixed(0)} g of filament. Light between the blocks near the lamp is normal.`;
+  const built = `${count(m.pieces, 'block')} · the tallest ${mm(m.tallestMm)} · about ${weight(m.filamentGrams)} of filament. Light between the blocks near the lamp is normal.`;
   if (m.pieces === 0) {
     return {
       tone: 'warn',
@@ -284,6 +351,7 @@ export type FailureFix =
   | 'auto-threshold'
   | 'default-lamp'
   | 'default-cluster'
+  | 'default-printer'
   | 'retry';
 
 /** Why a solve gave nothing: an input the core refused, or a worker whose script never arrived. */
@@ -331,6 +399,11 @@ function failureLine(
       return {
         line: 'The cluster size is outside what can be built.',
         fixes: ['default-cluster'],
+      };
+    case 'piece-limit':
+      return {
+        line: 'The printer is set too small to print any block. Go back to the usual size, or change it in More options.',
+        fixes: ['default-printer'],
       };
     case 'did-not-load':
       return {

@@ -7,16 +7,11 @@
 import { MIN_SOLVE_GAP_MM } from '../core/solve';
 import { GNOMON_RADIUS_MM, type Settings, lampHeightFromGnomon } from './settings';
 import { BOARD_MAX_MM, BOARD_MIN_MM } from './limits';
+import { lengthWords } from './words';
 
-/**
- * Cluster-size range offered: below ~0.45 rim blocks crowd the lamp glass and above ~0.7 they grow
- * tall and thin with soft, wide shadow edges.
- */
-export const CLUSTER_MIN = 0.45;
-export const CLUSTER_MAX = 0.7;
 /** The lamp heights the solver takes. */
 export const LAMP_MIN_MM = 12;
-export const LAMP_MAX_MM = 200;
+export const LAMP_MAX_MM = 2000;
 
 export interface Range {
   readonly min: number;
@@ -29,13 +24,17 @@ export const THRESHOLD: Range = { min: 1, max: 255 };
 /** What each field allows, and so what a stored setting must be inside to be taken back. */
 export const RANGES = {
   pieces: { min: 0, max: 1 },
-  clusterSize: { min: CLUSTER_MIN, max: CLUSTER_MAX },
+  // A place between the most compact and the most spread that works at this size (`clusterAt`).
+  clusterPosition: { min: 0, max: 1 },
   boardLongMm: { min: BOARD_MIN_MM, max: BOARD_MAX_MM },
   gapMm: { min: MIN_SOLVE_GAP_MM, max: 5 },
   lampHeightMm: { min: LAMP_MIN_MM, max: LAMP_MAX_MM },
-  glassDiameterMm: { min: 10, max: 150 },
+  glassDiameterMm: { min: 10, max: 300 },
   emitterLateralMm: { min: 0, max: 40 },
   emitterAxialMm: { min: 0, max: 40 },
+  bedWidthMm: { min: 100, max: 2000 },
+  bedDepthMm: { min: 100, max: 2000 },
+  bedHeightMm: { min: 50, max: 2000 },
 } as const satisfies Partial<Record<keyof Settings, Range>>;
 
 /**
@@ -57,8 +56,7 @@ export function formatNumber(v: number): string {
 }
 
 export type NumberCheck =
-  | { readonly ok: true; readonly value: number }
-  | { readonly ok: false; readonly message: string };
+  { readonly ok: true; readonly value: number } | { readonly ok: false; readonly message: string };
 
 /**
  * What a typed number means under the field's rules. A comma is a decimal point. The message names
@@ -88,6 +86,50 @@ export function checkNumber(text: string, min?: number, max?: number, unit?: str
   return { ok: true, value: v };
 }
 
+const UNIT_MM: Readonly<Record<string, number>> = { mm: 1, cm: 10, m: 1000 };
+const LENGTH = /^([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*(mm|cm|m)?$/i;
+
+/** From here up a field holds a size a person may think of in metres. */
+const METRES_FROM_MM = 1000;
+
+/**
+ * What a typed length means, in mm: "1.5 m", "150cm", "2,4 m", and a number alone is millimetres. In
+ * a field that reaches metres, a number alone that is out of range but right in metres or
+ * centimetres is told how to say so, as the likelier slip; in millimetres too, for a phone's keypad
+ * has no letters.
+ */
+export function checkLength(text: string, min?: number, max?: number): NumberCheck {
+  const typed = text.trim();
+  const large = max === undefined || max >= METRES_FROM_MM;
+  const like = large ? '400 mm, 80 cm or 1.5 m' : '45 or 45 mm';
+  if (typed === '') return { ok: false, message: `Enter a size, like ${like}.` };
+  const match = LENGTH.exec(typed);
+  if (!match) return { ok: false, message: `Not a size. Type it like ${like}.` };
+  const unit = match[2]?.toLowerCase();
+  const number = Number((match[1] ?? '').replace(',', '.'));
+  // Micrometres mean nothing here, and 0.07 m is 70.00000000000001 mm.
+  const value = Math.round(number * (UNIT_MM[unit ?? 'mm'] ?? 1) * 1000) / 1000;
+  const inside = (v: number): boolean =>
+    (min === undefined || v >= min) && (max === undefined || v <= max);
+  if (inside(value)) return { ok: true, value };
+  const range =
+    min !== undefined && max !== undefined
+      ? `Must be between ${lengthWords(min)} and ${lengthWords(max)}.`
+      : min !== undefined
+        ? `Must be at least ${lengthWords(min)}.`
+        : `Must be at most ${lengthWords(max ?? 0)}.`;
+  const meant =
+    unit === undefined && large
+      ? ['m', 'cm'].find((u) => inside(number * (UNIT_MM[u] ?? 1)))
+      : undefined;
+  if (meant === undefined) return { ok: false, message: range };
+  const inMm = formatNumber(number * (UNIT_MM[meant] ?? 1));
+  return {
+    ok: false,
+    message: `${range} For ${formatNumber(number)} ${meant}, type the ${meant} too, or ${inMm}.`,
+  };
+}
+
 /** The blocks slider's value in words, for a screen reader. */
 export function piecesWords(v: number): string {
   if (v <= 0.05) return 'Fewest blocks';
@@ -98,8 +140,7 @@ export function piecesWords(v: number): string {
 }
 
 /** The cluster slider's value in words, for a screen reader. */
-export function clusterWords(v: number): string {
-  const share = (v - CLUSTER_MIN) / (CLUSTER_MAX - CLUSTER_MIN);
+export function clusterWords(share: number): string {
   if (share < 0.2) return 'Compact, close round the lamp';
   if (share < 0.45) return 'Fairly compact';
   if (share <= 0.55) return 'Middling';
@@ -118,7 +159,7 @@ export function gnomonProblem(tip: string): string | null {
     return `The tip is always more than ${String(GNOMON_RADIUS_MM)} mm from the lamp. Measure from the middle of the lamp.`;
   }
   if (height > LAMP_MAX_MM) {
-    return `That puts the light ${height.toFixed(0)} mm up, and the most is ${String(LAMP_MAX_MM)} mm. Check that the post stands ${String(GNOMON_RADIUS_MM)} mm from the lamp, and measure again.`;
+    return `That puts the light ${height.toFixed(0)} mm up, and the most is ${lengthWords(LAMP_MAX_MM)}. Check that the post stands ${String(GNOMON_RADIUS_MM)} mm from the lamp, and measure again.`;
   }
   return null;
 }

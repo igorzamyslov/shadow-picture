@@ -10,6 +10,8 @@ import { Button, IconButton } from './Button';
 export interface NoticeChoice {
   readonly label: string;
   readonly onClick: () => void;
+  /** It takes the person somewhere and puts the keyboard there itself; the note stays. */
+  readonly leads?: boolean;
 }
 
 export interface NoticeProps {

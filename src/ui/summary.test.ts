@@ -4,8 +4,10 @@ import {
   LOW_MATCH,
   type SummaryInputs,
   UNUSABLE_MATCH,
+  bigPrint,
   failureWords,
   mergeNotes,
+  sizeWords,
   summarise,
 } from './summary';
 
@@ -14,7 +16,7 @@ const AUTO: SummaryInputs = {
   autoLamp: true,
   ownThreshold: false,
   pieces: 0.5,
-  clusterSize: 0.6,
+  clusterPosition: 0.4,
 };
 
 const METRICS: Metrics = {
@@ -101,6 +103,39 @@ function words(s: ReturnType<typeof summarise>): string {
   ].join('\n');
 }
 
+describe('a big print', () => {
+  const wall = (clusterSize: number, mode: Assembly['mode'], filamentGrams = 6000): Assembly => ({
+    ...assembly({ filamentGrams }, {}, 3000),
+    // Seen from the lamp the picture reaches 900 mm, as a head does on 3 m.
+    profile: { bins: 360, center: { x: 45, y: -35 }, runs: Array(360).fill([{ a: 10, b: 900 }]) },
+    clusterSize,
+    mode,
+  });
+
+  it('is said from 2 kg or ten plates, not of a small one', () => {
+    expect(bigPrint(wall(0.3, 'scatter', 900), 4, undefined)).toBeNull();
+    expect(bigPrint(wall(0.3, 'scatter', 900), 10, undefined)?.title).toBe('This is a big print.');
+  });
+
+  it('offers the smallest cluster only where it saves a lot', () => {
+    expect(bigPrint(wall(0.7, 'scatter'), 40, undefined)).toMatchObject({ smaller: true });
+    const usual = bigPrint(wall(0.43, 'scatter'), 40, undefined);
+    expect(usual).toMatchObject({ smaller: false });
+    expect(usual?.text).toContain('Print one plate first');
+    const mosaic = bigPrint(wall(0.7, 'mosaic'), 40, undefined);
+    expect(mosaic).toMatchObject({ smaller: false });
+    expect(mosaic?.text).toContain('Without the silhouette');
+  });
+
+  it('is told in kilograms and metres', () => {
+    const text = words(summarise(wall(0.3, 'scatter'), AUTO));
+    expect(text).toContain('about 6.0 kg of filament');
+    expect(text).toContain('3 × 3 m');
+    expect(sizeWords(3000, 2250)).toBe('3 × 2.25 m');
+    expect(sizeWords(400, 300)).toBe('400 × 300 mm');
+  });
+});
+
 describe('summarise', () => {
   it('says the result in plain words, never the solver’s own notes', () => {
     const text = words(summarise(assembly(), { ...AUTO, elapsedMs: 1234 }));
@@ -151,7 +186,7 @@ describe('summarise', () => {
     expect(s.line).toBe('It matches 0 %. The silhouette sticks out of the picture.');
     expect(s.notes[0]?.action).toEqual({
       kind: 'settings',
-      label: 'Use a 400 mm board',
+      label: 'Make the picture 400 mm',
       patch: { boardLongMm: 400 },
     });
     expect(s.blocked).toBe('The shadow hardly matches the picture yet.');

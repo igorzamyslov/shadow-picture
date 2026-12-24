@@ -429,6 +429,7 @@ describe('a lamp that cannot work', () => {
   it('is not solved or stored: the page says what it needs, and does it', async () => {
     await solvedExample();
     await press(/^More options/);
+    await type('Height of the light', '40');
     await type('Glass diameter', '80');
     expect(heading()).toBe('The lamp needs a change first');
     expect(status()).toContain('An 80 mm bulb needs the light at least 45 mm up.');
@@ -454,7 +455,114 @@ describe('a lamp that cannot work', () => {
     await press(/^More options/);
     await press('Where I put it');
     await type('Across', '900');
-    expect(host.textContent).toContain('Must be between -200 and 200 mm.');
+    expect(host.textContent).toContain('Must be between -200 mm and 200 mm.');
+  });
+});
+
+describe('a size for a wall or a ceiling', () => {
+  const last = (): SolveOptions => {
+    const request = asked().at(-1);
+    if (!request) throw new Error('no request');
+    return request.options;
+  };
+
+  it('is typed in metres or pressed, and takes the light with it', async () => {
+    await solvedExample();
+    await type('Longer side', '2,4 m');
+    expect(field('Longer side').value).toBe('2.4 m');
+    await settledRequest();
+    expect(last().scene).toMatchObject({ board: { width: 2400 }, lamp: { heightMm: 98 } });
+    // Never more than 800 pixels a side, whatever the size.
+    expect(last().target.width).toBe(800);
+
+    await press('3 m');
+    expect(button('3 m').getAttribute('aria-pressed')).toBe('true');
+    await settledRequest();
+    expect(last().scene).toMatchObject({ board: { width: 3000 }, lamp: { heightMm: 110 } });
+    expect(JSON.parse(items.get(SETTINGS_KEY) ?? '{}')).toMatchObject({ boardLongMm: 3000 });
+
+    await type('Longer side', '3 feet');
+    expect(host.textContent).toContain('Not a size. Type it like 400 mm, 80 cm or 1.5 m.');
+    await pause(400);
+    expect(last().scene.board.width).toBe(3000);
+  });
+
+  it('leaves a height the person typed, says when it is far off, and goes back on request', async () => {
+    await solvedExample();
+    await press(/^More options/);
+    await type('Height of the light', '45');
+    await press('3 m');
+    await settledRequest();
+    expect(last().scene.lamp.heightMm).toBe(45);
+    expect(host.querySelector('.notes')?.textContent).toContain('Your light is low for this size.');
+    await press('Use 110 mm');
+    expect(host.querySelector('.notes')).toBeNull();
+    await press('40 cm');
+    await settledRequest();
+    expect(last().scene.lamp.heightMm).toBe(40);
+  });
+
+  it('keeps the slider where it is, for the range of the new size', async () => {
+    await solvedExample();
+    await slide('Cluster size', [0.8]);
+    await press('1.5 m');
+    await settledRequest();
+    expect(field('Cluster size').value).toBe('0.8');
+    expect(last().clusterPosition).toBe(0.8);
+  });
+
+  it('makes the blocks for the printer, and lays the kit out for it and its paper', async () => {
+    await solvedExample();
+    await press(/^More options/);
+    await press(/^180 mm bed/);
+    const next = await settledRequest();
+    expect(next.options.maxPieceMm).toEqual({ width: 170, depth: 170, height: 180 });
+    await press('Letter');
+    await reply(StubWorker.last, next);
+    await press('Download');
+    await until('the summary', () => host.textContent.includes('Print plates'));
+    const dialog = host.querySelector('dialog')?.textContent;
+    expect(dialog).toContain('for a printer of 180 × 180 × 180 mm');
+    expect(dialog).toContain('Letter');
+  });
+
+  it('counts the plates and the pages for the details', async () => {
+    await solvedExample();
+    await press(/^Details/);
+    await until('the count', () => host.textContent.includes('Print plates'));
+    expect(host.textContent).toMatch(/Template\d+ pages of A4/);
+  });
+
+  it('shows what a big print takes before it is saved, and the way to a smaller one', async () => {
+    await solvedExample((a) => ({
+      ...a,
+      metrics: { ...a.metrics, filamentGrams: 8100 },
+      clusterSize: 0.7,
+    }));
+    expect(host.textContent).toContain('about 8.1 kg of filament');
+    await press('Download');
+    await until('the summary', () => host.textContent.includes('Print plates'));
+    expect(host.querySelector('dialog')?.textContent).toContain('This is a big print.');
+    await press('Use the smallest cluster');
+    expect(host.querySelector('dialog')).toBeNull();
+    expect((await settledRequest()).options.clusterPosition).toBe(0);
+  });
+
+  it('leads from a printer that is too low to its height', async () => {
+    await solvedExample((a) => ({
+      ...a,
+      reasons: [
+        {
+          code: 'printer-too-low',
+          bedHeightMm: 60,
+          neededBedHeightMm: 90,
+          maxLampHeightMm: 34,
+        },
+      ],
+    }));
+    expect(button('Lower the light to 34 mm')).toBeDefined();
+    await press("Change the printer's size");
+    expect(document.activeElement).toBe(field('Print height'));
   });
 });
 
@@ -519,10 +627,10 @@ describe('the notes under the view', () => {
     expect(frame.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('enlarge the board once, however often the fix is pressed', async () => {
+  it('enlarge the picture once, however often the fix is pressed', async () => {
     await solvedExample(noted);
-    await press('Use a 600 mm board');
-    await press('Use a 600 mm board');
+    await press('Make the picture 600 mm');
+    await press('Make the picture 600 mm');
     const { board } = (await nextRequest(1)).options.scene;
     expect(Math.max(board.width, board.height)).toBe(600);
   });

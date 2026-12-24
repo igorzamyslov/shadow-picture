@@ -8,12 +8,14 @@ import { type SolveMode, type SolveReason } from '../core/types';
 import { RANGES } from './fieldRules';
 import { type Settings } from './settings';
 import { BOARD_DEFAULT_MM, BOARD_MAX_MM } from './limits';
-import { count, mm, percent } from './words';
+import { count, lengthWords, mm, percent } from './words';
 
 export type NoteAction =
   | { readonly kind: 'settings'; readonly label: string; readonly patch: Partial<Settings> }
   | { readonly kind: 'shuffle'; readonly label: string }
   | { readonly kind: 'auto-threshold'; readonly label: string }
+  /** Not a change: it leads to the printer's size, which only the person knows. */
+  | { readonly kind: 'show-printer'; readonly label: string }
   | { readonly kind: 'remove-silhouette'; readonly label: string };
 
 export interface Note {
@@ -22,18 +24,23 @@ export interface Note {
   readonly text: string;
   /** A change that answers it, when one is well defined. */
   readonly action?: NoteAction;
+  /** Another way out, beside it. */
+  readonly other?: NoteAction;
 }
 
 /** What the wording depends on besides the reason: the result's own settings, not the next ones. */
 export interface ReasonContext {
   readonly boardLongMm: number;
+  readonly lampHeightMm: number;
   readonly mode: SolveMode;
   /** False when the person placed the lamp: then a lamp off the picture is theirs to move. */
   readonly autoLamp: boolean;
   /** How much of the picture is dark was set by hand. */
   readonly ownThreshold: boolean;
   readonly pieces: number;
-  readonly clusterSize: number;
+  readonly clusterPosition: number;
+  /** The lowest the light can be with this bulb: a lower one is no fix. */
+  readonly leastLampHeightMm: number;
 }
 
 /** A silhouette that sticks out this far is worth a fix of its own. */
@@ -41,9 +48,11 @@ const OVERHANG_FIX = 0.05;
 /** How much one press of "Use more blocks" moves the blocks slider. */
 const MORE_BLOCKS = 0.25;
 
-/** A bigger board, rounded up to 10 mm, when one is allowed. */
+/** A bigger picture, rounded up to 10 mm, or to 10 cm from a metre up, when one is allowed. */
 function biggerBoard(boardLongMm: number, scale: number): { readonly action?: NoteAction } {
-  const bigger = Math.ceil((boardLongMm * scale) / 10) * 10;
+  const exact = boardLongMm * scale;
+  const step = exact > 1000 ? 100 : 10;
+  const bigger = Math.ceil(exact / step) * step;
   return Number.isFinite(bigger) && bigger <= BOARD_MAX_MM && bigger > boardLongMm
     ? { action: boardAction(bigger) }
     : {};
@@ -51,7 +60,7 @@ function biggerBoard(boardLongMm: number, scale: number): { readonly action?: No
 
 const boardAction = (boardLongMm: number): NoteAction => ({
   kind: 'settings',
-  label: `Use a ${String(boardLongMm)} mm board`,
+  label: `Make the picture ${lengthWords(boardLongMm)}`,
   patch: { boardLongMm },
 });
 
@@ -88,7 +97,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
     case 'no-lamp-room':
       return {
         title: 'There is no room for the lamp.',
-        text: `The bulb needs a dark part ${mm(2 * reason.neededRadiusMm)} across to hide in, and the widest here is ${mm(2 * reason.widestRadiusMm)}. A bigger board, a smaller bulb or a bolder picture makes room.`,
+        text: `The bulb needs a dark part ${mm(2 * reason.neededRadiusMm)} across to hide in, and the widest here is ${mm(2 * reason.widestRadiusMm)}. A bigger size, a smaller bulb or a bolder picture makes room.`,
         // A little over, so that the lamp has somewhere to stand and not a single spot.
         ...biggerBoard(boardLongMm, (1.1 * reason.neededRadiusMm) / reason.widestRadiusMm),
       };
@@ -100,13 +109,13 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
           }
         : {
             title: 'The lamp is not on the picture.',
-            text: 'No dark part of the picture is round the place you put it. Click a dark part of the board, or let the app find the best spot.',
+            text: 'No dark part of the picture is round the place you put it. Click a dark part of the picture, or let the app find the best spot.',
             action: { kind: 'settings', label: 'Use the best spot', patch: { autoLamp: true } },
           };
     case 'picture-too-small':
       return {
         title: 'The picture is small for the lamp.',
-        text: `The blocks crowd the bulb, so the shadow's edge goes soft. A board about ${reason.scaleNeeded.toFixed(1)} times as big fixes it.`,
+        text: `The blocks crowd the bulb, so the shadow's edge goes soft. A size about ${reason.scaleNeeded.toFixed(1)} times as big fixes it.`,
         ...biggerBoard(boardLongMm, reason.scaleNeeded),
       };
     case 'lamp-too-high':
@@ -115,6 +124,23 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
         text: `With it ${mm(reason.heightMm)} up, blocks that reach the outline would be too slender to stand. This picture works with the light ${String(reason.minHeightMm)} to ${mm(reason.maxHeightMm)} up.`,
         ...lampHeight(reason.maxHeightMm),
       };
+    case 'printer-too-low': {
+      const lower = Math.floor(reason.maxLampHeightMm);
+      return {
+        title: 'Your printer is too low for this light.',
+        text: `With the light ${mm(context.lampHeightMm)} up, the tallest blocks need ${mm(reason.neededBedHeightMm)}, and the printer is set to ${mm(reason.bedHeightMm)}. So the blocks stand farther out than they should, or stop short of the outline.`,
+        ...(lower >= context.leastLampHeightMm
+          ? {
+              action: {
+                kind: 'settings',
+                label: `Lower the light to ${mm(lower)}`,
+                patch: { lampHeightMm: lower },
+              },
+            }
+          : {}),
+        other: { kind: 'show-printer', label: "Change the printer's size" },
+      };
+    }
     case 'glow-too-large': {
       const { maxGlowHeightMm: high, maxGlowWidthMm: wide, minLampHeightMm: height } = reason;
       const bulb =
@@ -134,7 +160,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
     case 'detail-too-fine':
       return {
         title: 'Parts of the picture are too fine.',
-        text: `About ${percent(reason.lostShare)} of it is finer than ${mm(reason.minWidthMm)}, the least this lamp can draw at this size. A bolder picture or a bigger board keeps more of it.`,
+        text: `About ${percent(reason.lostShare)} of it is finer than ${mm(reason.minWidthMm)}, the least this lamp can draw at this size. A bolder picture or a bigger size keeps more of it.`,
       };
     case 'parts-over-budget':
       return {
@@ -159,7 +185,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
     case 'silhouette-too-thin':
       return {
         title: 'The silhouette is too thin for the lamp.',
-        text: `Where the bulb stands it reaches ${mm(reason.depthMm)} out, and the bulb needs ${mm(reason.neededMm)}. A bolder silhouette or a bigger board makes room.`,
+        text: `Where the bulb stands it reaches ${mm(reason.depthMm)} out, and the bulb needs ${mm(reason.neededMm)}. A bolder silhouette or a bigger size makes room.`,
         ...biggerBoard(boardLongMm, reason.scaleNeeded),
       };
     case 'silhouette-overhang': {
@@ -171,23 +197,23 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
             : REMOVE_SILHOUETTE;
       return {
         title: 'The silhouette sticks out of the picture.',
-        text: `${percent(reason.share)} of it lies outside the picture's outline, so the blocks there cast shadow where the picture has none. A smaller silhouette, or a bigger board, avoids it.`,
+        text: `${percent(reason.share)} of it lies outside the picture's outline, so the blocks there cast shadow where the picture has none. A smaller silhouette, or a bigger size, avoids it.`,
         ...(action ? { action } : {}),
       };
     }
     case 'cluster-covers-picture': {
-      const { min } = RANGES.clusterSize;
+      const { min } = RANGES.clusterPosition;
       return {
         title: 'The blocks stand on nearly the whole picture.',
         text: `Only ${percent(reason.visibleShare)} of it is left for their shadow to draw.`,
         ...(mode === 'mosaic'
           ? { action: REMOVE_SILHOUETTE }
-          : context.clusterSize > min
+          : context.clusterPosition > min
             ? {
                 action: {
                   kind: 'settings',
                   label: 'Use the smallest cluster',
-                  patch: { clusterSize: min },
+                  patch: { clusterPosition: min },
                 },
               }
             : {}),

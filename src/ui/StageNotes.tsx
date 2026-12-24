@@ -25,6 +25,7 @@ export interface StageNote {
 
 /** A choice whose note goes with it: the heading says what came of it. */
 function thenStatus(choice: NoticeChoice | undefined): NoticeChoice | undefined {
+  if (choice?.leads) return choice;
   return (
     choice && {
       label: choice.label,

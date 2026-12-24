@@ -9,7 +9,9 @@ export interface DisclosureProps {
   readonly summary?: string;
   /** "<n> changed" in place of the summary, with the changed dot, while settings inside differ from their defaults. */
   readonly changed?: number;
-  readonly defaultOpen?: boolean;
+  /** With `onOpen`: held open or closed from outside, so that something elsewhere can open it. */
+  readonly open?: boolean;
+  readonly onOpen?: (open: boolean) => void;
   readonly children: ReactNode;
 }
 
@@ -17,10 +19,12 @@ export function Disclosure({
   title,
   summary,
   changed = 0,
-  defaultOpen = false,
+  open: held,
+  onOpen,
   children,
 }: DisclosureProps): JSX.Element {
-  const [open, setOpen] = useState(defaultOpen);
+  const [own, setOwn] = useState(false);
+  const open = held ?? own;
   const panelId = useId();
   return (
     <div className="k-disclosure">
@@ -30,7 +34,8 @@ export function Disclosure({
         aria-expanded={open}
         aria-controls={panelId}
         onClick={(): void => {
-          setOpen(!open);
+          setOwn(!open);
+          onOpen?.(!open);
         }}
       >
         <span className="k-disclosure__text">

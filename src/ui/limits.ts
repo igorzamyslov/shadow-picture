@@ -1,8 +1,13 @@
-/** The sizes of board the app offers, in one place for the field, the fixes and the tests. */
+/** The picture sizes the app offers, in one place for the field, the fixes and the tests. */
 
-/** The largest board the settings allow (Controls' board field). */
-export const BOARD_MAX_MM = 1200;
-/** The smallest board the settings allow. */
+/**
+ * The largest picture, along its longer side: a ceiling. Nothing in the solver stops there; past it
+ * a small bulb lights the far edge too little to see a shadow in.
+ */
+export const BOARD_MAX_MM = 10_000;
+/** The smallest: below it the bulb itself covers most of the picture. */
 export const BOARD_MIN_MM = 150;
-/** The board the examples and the defaults are drawn for. */
+/** The size the examples and the defaults are drawn for. */
 export const BOARD_DEFAULT_MM = 400;
+/** One-press sizes: a shelf, a frame over a sofa, a wall, a ceiling. */
+export const QUICK_SIZES_MM = [400, 800, 1500, 3000] as const;

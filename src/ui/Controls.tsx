@@ -1,6 +1,6 @@
 /**
- * The rail. Deliberately minimal: the picture, the optional silhouette, two sliders and Shuffle.
- * Everything physical (board, lamp, glass) and the look of the page are under "More options" (the
+ * The rail. Deliberately minimal: the picture, the optional silhouette, its size, two
+ * sliders and Shuffle. Everything physical (printer, lamp, glass) and the look of the page are under "More options" (the
  * insert generator's progressive disclosure: no mode switch), because the defaults match the
  * photographed blocks and most people should never need to touch them. More options says how many
  * of its settings differ from their defaults, gives each one "Back to <default>", and "Reset all"
@@ -31,15 +31,24 @@ import { Segmented } from './kit/Segmented';
 import { lampProblems } from './lampRules';
 import { KitButton } from './KitButton';
 import { type ThemeChoice } from './persist';
+import { QUICK_SIZES_MM } from './limits';
 import { type Look } from './prepare';
 import {
+  BED_MARGIN_MM,
   DEFAULT_SETTINGS,
   GNOMON_BEST_MM,
   GNOMON_RADIUS_MM,
+  PRINTER_PRESETS,
   type Settings,
   changedCount,
   lampHeightFromGnomon,
+  suggestedHeight,
 } from './settings';
+import { sizeWords } from './summary';
+import { lengthWords, sizeName } from './words';
+
+/** The field a note about the printer leads to. */
+export const PRINT_HEIGHT_ID = 'print-height';
 
 const TILE_STYLE_WORDS: Record<Settings['tileStyle'], string> = {
   shards: 'Shards',
@@ -76,6 +85,8 @@ export interface ControlsProps {
   /** Reset all was the last change: it can be undone in its place. */
   readonly justReset: boolean;
   readonly onUndoReset: () => void;
+  readonly moreOpen: boolean;
+  readonly onMoreOpen: (open: boolean) => void;
   /** The result's details, under the controls. */
   readonly details: ReactNode;
 }
@@ -138,69 +149,69 @@ export function Controls(props: ControlsProps): JSX.Element {
   const { settings, picture, silhouette, onChange } = props;
   const mosaic = silhouette !== null;
   if (picture === null) return <FirstVisitRail {...props} />;
-  const pictures = (
-    <>
-      <section className="rail-section" aria-labelledby="rail-picture">
-        <h2 id="rail-picture" className="rail-head">
-          Picture
-        </h2>
-        <ImageDrop
-          label="Picture"
-          kind="picture"
-          hint="The shadow you want: a dark shape on a light ground. Drop it here or paste it."
-          picture={picture}
-          onFile={props.onPicture}
-          onLook={props.onLookPicture}
-          onInvert={props.onInvertPicture}
-          onReject={props.onPictureReject}
-          error={props.pictureError}
-        />
-        <p className="rail-examples">
-          Or try an example:{' '}
-          <button
-            type="button"
-            className="link"
-            onClick={(): void => {
-              props.onExample(false);
-            }}
-          >
-            Head
-          </button>
-          {' · '}
-          <button
-            type="button"
-            className="link"
-            onClick={(): void => {
-              props.onExample(true);
-            }}
-          >
-            Head and heart
-          </button>
-        </p>
-        <p className="rail-examples">
-          Or go on with one you made: <KitButton link onKit={props.onKit} />
-        </p>
-      </section>
-
-      <section className="rail-section" aria-labelledby="rail-silhouette">
-        <h2 id="rail-silhouette" className="rail-head">
-          Silhouette <span className="rail-head__aside">optional</span>
-        </h2>
-        <ImageDrop
-          label="Silhouette"
-          kind="silhouette"
-          hint="A second picture for the blocks themselves to form, seen with the lamp off."
-          picture={silhouette}
-          onFile={props.onSilhouette}
-          onLook={props.onLookSilhouette}
-          onInvert={props.onInvertSilhouette}
-          onReject={props.onSilhouetteReject}
-          onClear={props.onClearSilhouette}
-          error={props.silhouetteError}
-        />
-      </section>
-    </>
+  const pictureSection = (
+    <section className="rail-section" aria-labelledby="rail-picture">
+      <h2 id="rail-picture" className="rail-head">
+        Picture
+      </h2>
+      <ImageDrop
+        label="Picture"
+        kind="picture"
+        hint="The shadow you want: a dark shape on a light ground. Drop it here or paste it."
+        picture={picture}
+        onFile={props.onPicture}
+        onLook={props.onLookPicture}
+        onInvert={props.onInvertPicture}
+        onReject={props.onPictureReject}
+        error={props.pictureError}
+      />
+      <p className="rail-examples">
+        Or try an example:{' '}
+        <button
+          type="button"
+          className="link"
+          onClick={(): void => {
+            props.onExample(false);
+          }}
+        >
+          Head
+        </button>
+        {' · '}
+        <button
+          type="button"
+          className="link"
+          onClick={(): void => {
+            props.onExample(true);
+          }}
+        >
+          Head and heart
+        </button>
+      </p>
+      <p className="rail-examples">
+        Or go on with one you made: <KitButton link onKit={props.onKit} />
+      </p>
+    </section>
   );
+  const silhouetteSection = (
+    <section className="rail-section" aria-labelledby="rail-silhouette">
+      <h2 id="rail-silhouette" className="rail-head">
+        Silhouette <span className="rail-head__aside">optional</span>
+      </h2>
+      <ImageDrop
+        label="Silhouette"
+        kind="silhouette"
+        hint="A second picture for the blocks themselves to form, seen with the lamp off."
+        picture={silhouette}
+        onFile={props.onSilhouette}
+        onLook={props.onLookSilhouette}
+        onInvert={props.onInvertSilhouette}
+        onReject={props.onSilhouetteReject}
+        onClear={props.onClearSilhouette}
+        error={props.silhouetteError}
+      />
+    </section>
+  );
+  const size = <SizeSection {...props} />;
   const blocks = (
     <section className="rail-section" aria-labelledby="rail-blocks">
       <h2 id="rail-blocks" className="rail-head">
@@ -219,9 +230,9 @@ export function Controls(props: ControlsProps): JSX.Element {
       />
       <Slider
         label="Cluster size"
-        value={clampTo(settings.clusterSize, RANGES.clusterSize)}
-        {...RANGES.clusterSize}
-        step={0.01}
+        value={settings.clusterPosition}
+        {...RANGES.clusterPosition}
+        step={0.04}
         ends={['compact', 'spread']}
         valueText={clusterWords}
         blockedReason={
@@ -229,8 +240,8 @@ export function Controls(props: ControlsProps): JSX.Element {
             ? 'With a silhouette, the blocks take its size. Remove it to set the size here.'
             : undefined
         }
-        onCommit={(clusterSize): void => {
-          onChange({ clusterSize });
+        onCommit={(clusterPosition): void => {
+          onChange({ clusterPosition });
         }}
       />
       <Button variant="secondary" icon="shuffle" onClick={props.onShuffle}>
@@ -240,14 +251,29 @@ export function Controls(props: ControlsProps): JSX.Element {
   );
   return (
     <div className="rail-body">
-      {props.phone ? blocks : pictures}
-      {props.phone ? pictures : blocks}
+      {props.phone ? (
+        <>
+          {blocks}
+          {size}
+          {pictureSection}
+          {silhouetteSection}
+        </>
+      ) : (
+        <>
+          {pictureSection}
+          {size}
+          {silhouetteSection}
+          {blocks}
+        </>
+      )}
 
       <div className="rail-disclosures">
         {props.details}
         <Disclosure
           title="More options"
-          summary="Board, lamp, appearance"
+          summary="Printer, lamp, appearance"
+          open={props.moreOpen}
+          onOpen={props.onMoreOpen}
           changed={changedCount(settings)}
         >
           <MoreOptions {...props} mosaic={mosaic} />
@@ -256,6 +282,123 @@ export function Controls(props: ControlsProps): JSX.Element {
 
       <p className="rail-foot">Your settings are kept in this browser. Pictures are not.</p>
     </div>
+  );
+}
+
+/** How big the shadow picture is: on a board, a wall or a ceiling. */
+function SizeSection({ settings, scene, onChange }: ControlsProps): JSX.Element {
+  const { boardLongMm } = settings;
+  const { width, height } = scene.board;
+  return (
+    <section className="rail-section" aria-labelledby="rail-size">
+      <h2 id="rail-size" className="rail-head">
+        Picture size
+      </h2>
+      <NumberField
+        label="Longer side"
+        long
+        value={boardLongMm}
+        {...RANGES.boardLongMm}
+        onCommit={(v): void => {
+          onChange({ boardLongMm: v });
+        }}
+      />
+      <div className="k-chips" role="group" aria-label="Common sizes">
+        {QUICK_SIZES_MM.map((v) => (
+          <button
+            key={v}
+            type="button"
+            className="k-chip"
+            aria-pressed={v === boardLongMm}
+            onClick={(): void => {
+              onChange({ boardLongMm: v });
+            }}
+          >
+            {sizeName(v)}
+          </button>
+        ))}
+      </div>
+      <p className="opt-hint">
+        {`The shadow is ${sizeWords(width, height)}: on a board, a wall or a ceiling. Any size up to ${lengthWords(RANGES.boardLongMm.max)}.`}
+      </p>
+    </section>
+  );
+}
+
+function PrinterGroup({ settings, onChange }: ControlsProps): JSX.Element {
+  const { bedWidthMm, bedDepthMm, bedHeightMm } = settings;
+  return (
+    <Group title="Printer">
+      <div className="k-field">
+        <span className="k-field__label" aria-hidden="true">
+          Common beds (mm)
+        </span>
+        <div className="k-chips" role="group" aria-label="Common print beds">
+          {PRINTER_PRESETS.map(({ side, height }) => (
+            <button
+              key={side}
+              type="button"
+              className="k-chip"
+              aria-label={`${String(side)} mm bed, ${String(height)} mm high`}
+              aria-pressed={bedWidthMm === side && bedDepthMm === side && bedHeightMm === height}
+              onClick={(): void => {
+                onChange({ bedWidthMm: side, bedDepthMm: side, bedHeightMm: height });
+              }}
+            >
+              {side}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="opt-grid">
+        <NumberField
+          label="Bed width"
+          unit="mm"
+          value={bedWidthMm}
+          fallback={DEFAULT_SETTINGS.bedWidthMm}
+          {...RANGES.bedWidthMm}
+          onCommit={(v): void => {
+            onChange({ bedWidthMm: v });
+          }}
+        />
+        <NumberField
+          label="Bed depth"
+          unit="mm"
+          value={bedDepthMm}
+          fallback={DEFAULT_SETTINGS.bedDepthMm}
+          {...RANGES.bedDepthMm}
+          onCommit={(v): void => {
+            onChange({ bedDepthMm: v });
+          }}
+        />
+        <NumberField
+          label="Print height"
+          unit="mm"
+          id={PRINT_HEIGHT_ID}
+          value={bedHeightMm}
+          fallback={DEFAULT_SETTINGS.bedHeightMm}
+          {...RANGES.bedHeightMm}
+          onCommit={(v): void => {
+            onChange({ bedHeightMm: v });
+          }}
+        />
+      </div>
+      <p className="opt-hint">
+        {`No block is made bigger than this. ${String(BED_MARGIN_MM)} mm along each edge of the bed is kept free.`}
+      </p>
+      <ChoiceSetting
+        label="Paper for the template"
+        value={settings.paper}
+        fallback={DEFAULT_SETTINGS.paper}
+        options={[
+          { value: 'a4', label: 'A4' },
+          { value: 'letter', label: 'Letter' },
+        ]}
+        onChange={(paper): void => {
+          onChange({ paper });
+        }}
+      />
+    </Group>
   );
 }
 
@@ -340,6 +483,7 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
   const reachX = lampReach(scene.board.width);
   const reachY = lampReach(scene.board.height);
   const changed = changedCount(settings);
+  const bestHeight = suggestedHeight(settings);
   const problem = gnomonProblem(tip);
   const typedTip = checkNumber(tip);
   const calibrated = typedTip.ok ? lampHeightFromGnomon(typedTip.value) : null;
@@ -356,18 +500,10 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
 
   return (
     <>
-      <Group title="Board">
+      <PrinterGroup {...props} />
+
+      <Group title="Block details">
         <div className="opt-grid">
-          <NumberField
-            label="Long side"
-            unit="mm"
-            value={settings.boardLongMm}
-            fallback={DEFAULT_SETTINGS.boardLongMm}
-            {...RANGES.boardLongMm}
-            onCommit={(boardLongMm): void => {
-              onChange({ boardLongMm });
-            }}
-          />
           <NumberField
             label="Gap between blocks"
             unit="mm"
@@ -400,9 +536,15 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
         <div className="opt-grid" ref={lampRef}>
           <NumberField
             label="Height of the light"
-            unit="mm"
+            long
             value={settings.lampHeightMm}
-            fallback={DEFAULT_SETTINGS.lampHeightMm}
+            fallback={bestHeight}
+            own={{
+              changed: !settings.autoHeight,
+              onBack: (): void => {
+                onChange({ autoHeight: true });
+              },
+            }}
             {...RANGES.lampHeightMm}
             onCommit={(lampHeightMm): void => {
               onChange({ lampHeightMm });
@@ -458,6 +600,11 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
           </div>
         ))}
         <p className="opt-hint">
+          {settings.autoHeight
+            ? 'The height goes with the picture size until you type your own. Measure it from the surface to the middle of the glow.'
+            : `This is your own height. For this size, about ${lengthWords(bestHeight)} suits it.`}
+        </p>
+        <p className="opt-hint">
           The glow is the part inside the bulb that lights up. A smaller glow gives a sharper
           shadow.
         </p>
@@ -476,7 +623,7 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
         {!settings.autoLamp && (
           <>
             <p className="opt-hint">
-              Click the board in the view to place the lamp, or type where (0, 0 is the centre).
+              Click the picture in the view to place the lamp, or type where (0, 0 is the centre).
             </p>
             <div className="opt-grid">
               <NumberField
@@ -508,8 +655,11 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
           the lamp and measure from the lamp to the tip of the post's shadow.
         </p>
         <p className="opt-hint">
-          For a light more than about {String(GNOMON_BEST_MM)} mm up the post tells too little:
-          measure from the board to the middle of the glow, and type that in "Height of the light".
+          {`The post is for a light up to about ${String(GNOMON_BEST_MM)} mm from the surface. ${
+            settings.lampHeightMm > GNOMON_BEST_MM
+              ? `Yours is at ${lengthWords(settings.lampHeightMm)}, so measure with a ruler instead`
+              : 'If yours is higher, measure with a ruler instead'
+          }: from the surface to the middle of the glow. Type that in "Height of the light".`}
         </p>
         <div className="opt-row">
           <div className="k-field">

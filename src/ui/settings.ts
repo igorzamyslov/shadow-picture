@@ -5,24 +5,38 @@
  */
 
 import {
+  USUAL_CLUSTER_POSITION,
+  clusterRange,
+  mosaicClusterFor,
+  suggestLampHeight,
+} from '../core/sizes';
+import {
   DEFAULT_EMITTER_AXIAL_MM,
   DEFAULT_EMITTER_LATERAL_MM,
   DEFAULT_GLASS_DIAMETER_MM,
   DEFAULT_LAMP_HEIGHT_MM,
   defaultScene,
+  minLampHeight,
 } from '../core/scene';
-import { DEFAULT_CLUSTER_SIZE, DEFAULT_GAP_MM, DEFAULT_PIECES } from '../core/solve';
-import { type Scene } from '../core/types';
+import { DEFAULT_GAP_MM, DEFAULT_PIECES } from '../core/solve';
+import { type PieceLimit, type Scene } from '../core/types';
+import { BOARD_DEFAULT_MM } from './limits';
 
 /** Mirrors the core's `TileStyle`; kept local so the UI compiles without mosaic internals. */
 export type TileStyleSetting = 'shards' | 'masonry';
 
+export type PaperSetting = 'a4' | 'letter';
+
 export interface Settings {
   readonly pieces: number;
-  readonly clusterSize: number;
+  /** From the most compact (0) to the most spread (1) the picture's size allows. */
+  readonly clusterPosition: number;
   readonly seed: number;
   readonly boardLongMm: number;
+  /** While `autoHeight` is on this follows the size (`followSize`), so it is always the height in use. */
   readonly lampHeightMm: number;
+  /** The person has not said how high their light is. */
+  readonly autoHeight: boolean;
   readonly emitterLateralMm: number;
   readonly emitterAxialMm: number;
   readonly glassDiameterMm: number;
@@ -31,14 +45,21 @@ export interface Settings {
   readonly autoLamp: boolean;
   readonly lampX: number;
   readonly lampY: number;
+  /** The printer: what it can make, as its maker states it. */
+  readonly bedWidthMm: number;
+  readonly bedDepthMm: number;
+  readonly bedHeightMm: number;
+  /** What the template is printed on. */
+  readonly paper: PaperSetting;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   pieces: DEFAULT_PIECES,
-  clusterSize: DEFAULT_CLUSTER_SIZE,
+  clusterPosition: USUAL_CLUSTER_POSITION,
   seed: 1,
-  boardLongMm: 400,
+  boardLongMm: BOARD_DEFAULT_MM,
   lampHeightMm: DEFAULT_LAMP_HEIGHT_MM,
+  autoHeight: true,
   emitterLateralMm: DEFAULT_EMITTER_LATERAL_MM,
   emitterAxialMm: DEFAULT_EMITTER_AXIAL_MM,
   glassDiameterMm: DEFAULT_GLASS_DIAMETER_MM,
@@ -47,7 +68,81 @@ export const DEFAULT_SETTINGS: Settings = {
   autoLamp: true,
   lampX: 0,
   lampY: 0,
+  bedWidthMm: 220,
+  bedDepthMm: 220,
+  bedHeightMm: 250,
+  paper: 'a4',
 };
+
+/** Common printers by the side of their bed, mm, with the height usual for that class. */
+export const PRINTER_PRESETS = [
+  { side: 180, height: 180 },
+  { side: 220, height: 250 },
+  { side: 256, height: 256 },
+  { side: 300, height: 300 },
+  { side: 350, height: 350 },
+] as const;
+
+type Bed = Pick<Settings, 'bedWidthMm' | 'bedDepthMm' | 'bedHeightMm'>;
+
+/**
+ * Kept free along each edge of the bed. The kit sets blocks 4 mm in from the edge, which is also
+ * the room a skirt or a small brim takes, and few printers lay a clean first layer right at the
+ * edge: 5 mm covers the lot with a little over.
+ */
+export const BED_MARGIN_MM = 5;
+
+/** The largest block to ask for: the bed less its margin. Upwards there is nothing to keep clear of. */
+export function usableBed({ bedWidthMm, bedDepthMm, bedHeightMm }: Bed): PieceLimit {
+  return {
+    width: bedWidthMm - 2 * BED_MARGIN_MM,
+    depth: bedDepthMm - 2 * BED_MARGIN_MM,
+    height: bedHeightMm,
+  };
+}
+
+/**
+ * How high the light should be for this size, this printer and this bulb: the core's suggestion is
+ * for the usual bulb, and a larger one has to be higher to clear the blocks at all.
+ */
+export function suggestedHeight(
+  s: Pick<Settings, 'boardLongMm' | 'bedHeightMm' | 'glassDiameterMm' | 'emitterAxialMm'>,
+): number {
+  const glow = Math.min(s.emitterAxialMm, s.glassDiameterMm);
+  return Math.max(
+    suggestLampHeight(s.boardLongMm, s.bedHeightMm),
+    Math.ceil(minLampHeight(s.glassDiameterMm, glow)),
+  );
+}
+
+/** Settings whose light height goes with the size, unless it is the person's own. */
+export function followSize(s: Settings): Settings {
+  const lampHeightMm = s.autoHeight ? suggestedHeight(s) : s.lampHeightMm;
+  return lampHeightMm === s.lampHeightMm ? s : { ...s, lampHeightMm };
+}
+
+/** `s` with a change made: a height that is named is the person's from then on. */
+export function changeSettings(s: Settings, patch: Partial<Settings>): Settings {
+  const own = patch.lampHeightMm !== undefined && patch.autoHeight === undefined;
+  return followSize({ ...s, ...patch, ...(own ? { autoHeight: false } : {}) });
+}
+
+/** How far a person's own height may be from the suggestion, as a ratio, before the app speaks up. */
+const FAR_OFF = 1.6;
+
+/** The better height, when the person's own is far from it; null when there is nothing to say. */
+export function betterHeight(s: Settings): number | null {
+  if (s.autoHeight) return null;
+  const best = suggestedHeight(s);
+  const ratio = s.lampHeightMm / best;
+  return ratio > FAR_OFF || ratio < 1 / FAR_OFF ? best : null;
+}
+
+/** How large the silhouette is fitted, by the size alone (`mosaicClusterFor`). */
+export function silhouetteCluster(s: Omit<Settings, 'seed'>): number {
+  // The outline's distance from the lamp is not known before a solve: the core's own guess.
+  return mosaicClusterFor(clusterRange(sceneOf(s), 0.3 * s.boardLongMm, usableBed(s)).min);
+}
 
 /** Gnomon (spec amendment 8): a 25 mm post at 40 mm from the axis. */
 export const GNOMON_HEIGHT_MM = 25;
@@ -67,13 +162,16 @@ export function lampHeightFromGnomon(shadowTipMm: number): number | null {
 
 /**
  * The settings under "More options", in their order there: what "<n> changed" counts and what
- * "Reset all" puts back. The rail's own sliders and Shuffle are not among them.
+ * "Reset all" puts back. The rail's own size, sliders and Shuffle are not among them.
  */
 export const MORE_OPTIONS: readonly (keyof Settings)[] = [
-  'boardLongMm',
   'gapMm',
   'tileStyle',
-  'lampHeightMm',
+  'bedWidthMm',
+  'bedDepthMm',
+  'bedHeightMm',
+  'paper',
+  'autoHeight',
   'glassDiameterMm',
   'emitterLateralMm',
   'emitterAxialMm',
@@ -95,7 +193,7 @@ export function resetKeys(
 ): Settings {
   const out: Record<string, unknown> = { ...settings };
   for (const k of keys) out[k] = DEFAULT_SETTINGS[k];
-  return out as unknown as Settings;
+  return followSize(out as unknown as Settings);
 }
 
 /** The board and lamp the settings describe, for a picture of this aspect (width / height). */

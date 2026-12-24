@@ -54,7 +54,13 @@ describe('lampProblems', () => {
       for (const glassDiameterMm of [10, 12.5, 45, 80, 95, 150]) {
         for (const emitterLateralMm of [0, 8, 40]) {
           for (const emitterAxialMm of [0, 11, 40]) {
-            const l = { lampHeightMm, glassDiameterMm, emitterLateralMm, emitterAxialMm };
+            const l = {
+              autoHeight: false,
+              lampHeightMm,
+              glassDiameterMm,
+              emitterLateralMm,
+              emitterAxialMm,
+            };
             const problems = lampProblems(l);
             if (!solves(l)) expect(problems.length, JSON.stringify(l)).toBeGreaterThan(0);
             const fixed = problems.reduce<LampFields>((f, p) => ({ ...f, ...p.fix.patch }), l);

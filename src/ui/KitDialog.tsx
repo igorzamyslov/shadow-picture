@@ -7,11 +7,16 @@ import { type JSX, useEffect, useId, useRef } from 'react';
 import { type BlockTooBig, type KitProblem, type KitSummary } from '../export/index';
 import { Button, IconButton } from './kit/Button';
 import { Dialog } from './kit/Dialog';
-import { count } from './words';
+import { Notice } from './kit/Notice';
+import { type BigPrint } from './summary';
+import { PAPER_NAMES, count, weight } from './words';
 
 export interface KitDialogProps {
   /** Null while it is being counted. */
   readonly summary: KitSummary | null;
+  /** Said when it takes a lot of plastic. */
+  readonly big: BigPrint | null;
+  readonly onSmallestCluster: () => void;
   readonly saving: boolean;
   /** Why it could not be made, in the error's own words. */
   readonly error: string | null;
@@ -22,8 +27,6 @@ export interface KitDialogProps {
 /** How many problems are listed before the rest are only counted. */
 const PROBLEMS_SHOWN = 3;
 
-const PAPER_NAMES: Record<KitSummary['paper'], string> = { a4: 'A4', letter: 'Letter' };
-
 const size = (s: BlockTooBig['sizeMm']): string =>
   `${String(s.width)} × ${String(s.depth)} × ${String(s.height)} mm`;
 
@@ -33,6 +36,8 @@ function problemWords(problem: KitProblem): string {
 
 export function KitDialog({
   summary,
+  big,
+  onSmallestCluster,
   saving,
   error,
   onDownload,
@@ -47,7 +52,7 @@ export function KitDialog({
     ? [
         ['Blocks', String(summary.blocks)],
         ['Print plates', `${String(summary.plates)}, for a printer of ${size(summary.bedMm)}`],
-        ['Filament', `about ${summary.filamentGrams.toFixed(0)} g`],
+        ['Filament', `about ${weight(summary.filamentGrams)}`],
         [
           'Template to place them by',
           `${count(summary.templatePages, 'page')}, ${PAPER_NAMES[summary.paper]}`,
@@ -80,6 +85,19 @@ export function KitDialog({
             </div>
           ))}
         </dl>
+      )}
+      {summary && big && (
+        <Notice
+          tone="info"
+          title={big.title}
+          secondary={
+            big.smaller
+              ? { label: 'Use the smallest cluster', onClick: onSmallestCluster }
+              : undefined
+          }
+        >
+          {big.text}
+        </Notice>
       )}
       {problems.length > 0 && (
         <div className="k-notice" data-tone="warn">

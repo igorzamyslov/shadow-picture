@@ -11,7 +11,8 @@
 
 import { type JSX, type ReactNode, useId, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { checkNumber, formatNumber } from './fieldRules';
+import { type NumberCheck, checkLength, checkNumber, formatNumber } from './fieldRules';
+import { lengthWords } from './words';
 
 export interface SliderProps {
   readonly label: string;
@@ -111,9 +112,16 @@ export interface NumberFieldProps {
   readonly value: number;
   readonly min?: number;
   readonly max?: number;
+  /** "mm" also takes what is typed in cm or m. */
   readonly unit?: string;
+  /** A length that may be metres: it is shown with its own unit ("400 mm", "1.5 m"), not beside a fixed one. */
+  readonly long?: boolean;
+  /** So that something elsewhere can lead here. */
+  readonly id?: string;
   /** The default: while the value differs, the field has a dot and "Back to <default>". */
   readonly fallback?: number;
+  /** For a default that moves: whether the value is the person's own, and the way back to following it. */
+  readonly own?: { readonly changed: boolean; readonly onBack: () => void };
   readonly onCommit: (value: number) => void;
 }
 
@@ -131,24 +139,33 @@ export function NumberField({
   min,
   max,
   unit,
+  long = false,
+  id: givenId,
   fallback,
+  own,
   onCommit,
 }: NumberFieldProps): JSX.Element {
   const [stored, setDraft] = useState<Draft | null>(null);
-  const id = useId();
+  const madeId = useId();
+  const id = givenId ?? madeId;
+  const isLength = long || unit === 'mm';
+  const check = (text: string): NumberCheck =>
+    isLength ? checkLength(text, min, max) : checkNumber(text, min, max, unit);
+  const words = (v: number): string => (long ? lengthWords(v) : formatNumber(v));
   const draft = stored !== null && stored.base === value ? stored : null;
   const error = draft?.error ?? null;
   const commit = (): void => {
     if (draft === null) return;
-    const result = checkNumber(draft.text, min, max, unit);
+    const result = check(draft.text);
     if (!result.ok) {
       setDraft({ ...draft, error: result.message });
       return;
     }
     setDraft(null);
-    if (result.value !== value) onCommit(result.value);
+    // Typing the value a moving default has just now makes it the person's own.
+    if (result.value !== value || own?.changed === false) onCommit(result.value);
   };
-  const changed = fallback !== undefined && value !== fallback;
+  const changed = own?.changed ?? (fallback !== undefined && value !== fallback);
   return (
     <div className="k-field">
       <label className="k-field__label" htmlFor={id}>
@@ -164,13 +181,13 @@ export function NumberField({
           inputMode="decimal"
           enterKeyHint="done"
           autoComplete="off"
-          value={draft?.text ?? formatNumber(value)}
+          value={draft?.text ?? words(value)}
           aria-invalid={error !== null ? true : undefined}
           aria-describedby={error !== null ? `${id}-error` : undefined}
           onChange={(e): void => {
             const text = e.target.value;
             // An error stays until the text is mended, then goes at once.
-            const still = error !== null ? checkNumber(text, min, max, unit) : null;
+            const still = error !== null ? check(text) : null;
             setDraft({
               text,
               base: value,
@@ -195,11 +212,14 @@ export function NumberField({
       )}
       {fallback !== undefined && changed && error === null && (
         <BackTo
-          words={`${formatNumber(fallback)}${unit ? ` ${unit}` : ''}`}
+          words={
+            isLength ? lengthWords(fallback) : `${formatNumber(fallback)}${unit ? ` ${unit}` : ''}`
+          }
           name={label}
           onBack={(): void => {
             setDraft(null);
-            onCommit(fallback);
+            if (own) own.onBack();
+            else onCommit(fallback);
           }}
         />
       )}

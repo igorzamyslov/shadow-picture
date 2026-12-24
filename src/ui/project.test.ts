@@ -3,7 +3,7 @@ import { zip } from '../io/zip';
 import { maskToRaster } from './pictures';
 import { makePicture } from './picture';
 import { makeProject, parseProject, readProjectFile } from './project';
-import { DEFAULT_SETTINGS } from './settings';
+import { DEFAULT_SETTINGS, changeSettings } from './settings';
 import { readZipEntry } from './unzip';
 
 const PNG = 'data:image/png;base64,AAAA';
@@ -12,7 +12,8 @@ const picture = (() => {
   const made = makePicture('cat.png', { image, original: image, small: null, source: PNG });
   return { ...made, look: { threshold: 90, invert: true, keepMargins: true } };
 })();
-const project = makeProject({ ...DEFAULT_SETTINGS, seed: 9, boardLongMm: 520 }, picture, null);
+const settings = changeSettings(DEFAULT_SETTINGS, { seed: 9, boardLongMm: 6000, bedWidthMm: 256 });
+const project = makeProject(settings, picture, null);
 const written = JSON.stringify(project, null, 2);
 const bytesOf = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
 const kit = (name: string, text: string): Blob =>
@@ -25,7 +26,8 @@ const REPACKED =
 describe('a project file', () => {
   it('gives back the settings, the shuffle, the picture and how it is read', () => {
     const opened = parseProject(written);
-    expect(opened.settings).toEqual({ ...DEFAULT_SETTINGS, seed: 9, boardLongMm: 520 });
+    expect(opened.settings).toEqual(settings);
+    expect(opened.settings.boardLongMm).toBe(6000);
     expect(opened.picture).toEqual({ name: 'cat.png', source: PNG, look: picture.look });
     expect(opened.silhouette).toBeNull();
   });

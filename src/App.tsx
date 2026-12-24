@@ -23,9 +23,11 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { placeSilhouette } from './core/mosaic';
 import { type Mask, gridAtResolution, resampleMask } from './core/raster';
-import { DEFAULT_SOLVER_MM_PER_PX, type SolveOptions } from './core/solve';
+import { meshPitchFor, solverPitchFor } from './core/scale';
+import { DEFAULT_CLUSTER_SIZE, type SolveOptions } from './core/solve';
 import { type Assembly, type Vec2 } from './core/types';
 import { type BuildKitOptions, type KitSummary } from './export/index';
 import {
@@ -38,7 +40,7 @@ import {
   smallSize,
 } from './io/imageLoader';
 import { baseName, zip } from './io/zip';
-import { Controls } from './ui/Controls';
+import { Controls, PRINT_HEIGHT_ID } from './ui/Controls';
 import { EmptyState } from './ui/EmptyState';
 import { FlatLegend, FlatView } from './ui/FlatView';
 import { Header } from './ui/Header';
@@ -59,11 +61,28 @@ import { type Look, type Prepared, prepare, turned } from './ui/prepare';
 import { type StoredPicture, kitFrom, makeProject, readProjectFile } from './ui/project';
 import { Readout } from './ui/Readout';
 import { type NoteAction } from './ui/reasonNotes';
-import { DEFAULT_SETTINGS, type Settings, resetKeys, sceneOf } from './ui/settings';
+import {
+  DEFAULT_SETTINGS,
+  type Settings,
+  betterHeight,
+  changeSettings,
+  resetKeys,
+  sceneOf,
+  silhouetteCluster,
+  usableBed,
+} from './ui/settings';
 import { type OutlineChip, Stage, type StageView, ViewControls } from './ui/Stage';
 import { type StageNote, StageNotes } from './ui/StageNotes';
-import { type FailureFix, failureWords, noteKey, summarise } from './ui/summary';
+import {
+  type FailureFix,
+  bigPrint,
+  failureWords,
+  noteKey,
+  printRows,
+  summarise,
+} from './ui/summary';
 import { useTheme } from './ui/theme';
+import { lengthWords } from './ui/words';
 import { PHONE_QUERY, useMediaQuery } from './ui/useMediaQuery';
 import { useSolver } from './ui/useSolver';
 import { type Viewer3DProps } from './ui/Viewer3D';
@@ -92,16 +111,17 @@ const preloadViewer = (): void => {
 };
 
 const SOLVE_DEBOUNCE_MS = 250;
-/** Outline overlays are drawn from a ~1 mm mask: finer than the line, far fewer segments. */
+/** Outline overlays are drawn from a mask of 1 mm or coarser: finer than the line, far fewer segments. */
 const OUTLINE_MM_PER_PX = 1;
+/** The plates and pages are counted once the person rests: it takes up to a fifth of a second. */
+const COUNT_AFTER_MS = 400;
+/** Long enough for "Preparing…" to be on screen before the kit takes the main thread. */
+const PAINT_MS = 30;
 /**
  * A solve for the same picture shorter than this changes nothing on screen but the result: no
  * "working" flash. A new picture says it is being worked on at once: the old heading would be wrong.
  */
 const QUIET_SOLVE_MS = 700;
-
-/** Print meshes have at most this many samples along the board, and never finer than 1 mm. */
-const MESH_STEPS = 400;
 
 /** What is being made: everything Undo takes back and a kit's file holds. */
 interface Work {
@@ -117,12 +137,21 @@ const INPUTS_OF = new WeakMap<SolveOptions, Pick<Work, 'picture' | 'silhouette'>
 const samePicture = (a: Picture | null, b: Picture | null): boolean =>
   a?.tone === b?.tone && a?.look.invert === b?.look.invert;
 
-/** What the kit is built with, for the summary and the files alike. */
-function kitOptions(assembly: Assembly, { picture, silhouette, settings }: Work): BuildKitOptions {
-  const { width, height } = assembly.scene.board;
+type PrintSettings = Pick<Settings, 'bedWidthMm' | 'bedDepthMm' | 'bedHeightMm' | 'paper'>;
+
+/** What the kit is printed on, for the summary and the files alike. */
+function printOptions(assembly: Assembly, s: PrintSettings): BuildKitOptions {
   return {
-    // A large board needs no finer mesh than its own detail, and its files would be huge.
-    meshPitchMm: Math.max(1, Math.max(width, height) / MESH_STEPS),
+    // A large picture needs no finer mesh than its own detail, and its files would be huge.
+    meshPitchMm: meshPitchFor(assembly.scene),
+    bed: { widthMm: s.bedWidthMm, depthMm: s.bedDepthMm, heightMm: s.bedHeightMm },
+    paper: s.paper,
+  };
+}
+
+function kitOptions(assembly: Assembly, { picture, silhouette, settings }: Work): BuildKitOptions {
+  return {
+    ...printOptions(assembly, settings),
     ...(picture ? { project: makeProject(settings, picture, silhouette) } : {}),
   };
 }
@@ -237,6 +266,12 @@ export function App(): JSX.Element {
   /** The Download dialog, and the result it is about. */
   const [kitFor, setKitFor] = useState<Assembly | null>(null);
   const [kitSummary, setKitSummary] = useState<KitSummary | null>(null);
+  /** The plates and pages of the shown result, for the details, and the paper they were counted for. */
+  const [counted, setCounted] = useState<{
+    readonly for: Assembly;
+    readonly kit: KitSummary;
+  } | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -320,13 +355,14 @@ export function App(): JSX.Element {
 
   const { width: boardW, height: boardH } = scene.board;
   const solverGrid = useMemo(
-    () => gridAtResolution({ width: boardW, height: boardH }, DEFAULT_SOLVER_MM_PER_PX),
+    () => gridAtResolution(scene.board, solverPitchFor(scene.board)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a lamp that moved makes a new scene, not a new grid
     [boardW, boardH],
   );
-  const outlineGrid = useMemo(
-    () => gridAtResolution({ width: boardW, height: boardH }, OUTLINE_MM_PER_PX),
-    [boardW, boardH],
-  );
+  const outlineGrid = useMemo(() => {
+    const board = { width: boardW, height: boardH };
+    return gridAtResolution(board, Math.max(OUTLINE_MM_PER_PX, solverPitchFor(board)));
+  }, [boardW, boardH]);
 
   const target = useMemo(
     () => (pictureMask ? boardMask(pictureMask, solverGrid) : null),
@@ -349,7 +385,7 @@ export function App(): JSX.Element {
     const { board } = shownResult.assembly.scene;
     const grid = gridAtResolution(
       board,
-      shownResult.options.solverMmPerPx ?? DEFAULT_SOLVER_MM_PER_PX,
+      shownResult.options.solverMmPerPx ?? solverPitchFor(board),
     );
     return maskOutline(placeSilhouette(grid, image, placement), board);
   }, [shownResult]);
@@ -373,7 +409,9 @@ export function App(): JSX.Element {
     showSilhouette,
   ]);
 
-  const { pieces, clusterSize, gapMm, seed, autoLamp, tileStyle } = settings;
+  const { pieces, clusterPosition, gapMm, seed, autoLamp, tileStyle } = settings;
+  const { bedWidthMm, bedDepthMm, bedHeightMm, paper } = settings;
+  const mosaicClusterSize = silhouetteCluster(settings);
   // Lamp fields that do not go together cannot be solved: they wait for the person, with the fix.
   const [lampProblem] = useMemo(() => lampProblems(scene), [scene]);
   const lampOk = lampProblem === undefined;
@@ -382,9 +420,12 @@ export function App(): JSX.Element {
     const made: SolveOptions = {
       scene,
       target,
-      ...(silhouetteBoard ? { silhouette: silhouetteBoard, tileStyle } : {}),
+      ...(silhouetteBoard ? { silhouette: silhouetteBoard, tileStyle, mosaicClusterSize } : {}),
       pieces,
-      clusterSize,
+      // The place on the slider decides; the size stands in for it where there is none.
+      clusterSize: DEFAULT_CLUSTER_SIZE,
+      clusterPosition,
+      maxPieceMm: usableBed({ bedWidthMm, bedDepthMm, bedHeightMm }),
       gapMm,
       seed,
       autoLamp,
@@ -397,8 +438,12 @@ export function App(): JSX.Element {
     lampOk,
     silhouetteBoard,
     tileStyle,
+    mosaicClusterSize,
     pieces,
-    clusterSize,
+    clusterPosition,
+    bedWidthMm,
+    bedDepthMm,
+    bedHeightMm,
     gapMm,
     seed,
     autoLamp,
@@ -428,7 +473,7 @@ export function App(): JSX.Element {
                 lampY: Math.round(lastAssembly.scene.lamp.y),
               }
             : {};
-        const next: Settings = { ...was, ...p, ...lamp };
+        const next = changeSettings(was, { ...p, ...lamp });
         const same = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === was[k]);
         return same ? w : { ...w, settings: next };
       }, key);
@@ -655,7 +700,7 @@ export function App(): JSX.Element {
       autoLamp: shownOptions?.autoLamp ?? true,
       ownThreshold: (shownInputs?.picture?.look.threshold ?? 'auto') !== 'auto',
       pieces: shownOptions?.pieces ?? DEFAULT_SETTINGS.pieces,
-      clusterSize: shownOptions?.clusterSize ?? DEFAULT_SETTINGS.clusterSize,
+      clusterPosition: shownOptions?.clusterPosition ?? DEFAULT_SETTINGS.clusterPosition,
     }),
     [elapsedMs, shownOptions, shownInputs],
   );
@@ -683,6 +728,28 @@ export function App(): JSX.Element {
     return undefined;
   })();
 
+  // Counted in the background for the details, so that a big job shows before anyone asks for it.
+  const countable = current !== null && current.pieces.length > 0 ? current : null;
+  useEffect(() => {
+    if (!countable) return undefined;
+    let wanted = true;
+    const t = setTimeout(() => {
+      import('./export/index').then(
+        (kit) => {
+          if (!wanted) return;
+          const print = printOptions(countable, { bedWidthMm, bedDepthMm, bedHeightMm, paper });
+          setCounted({ for: countable, kit: kit.summariseKit(countable, print) });
+        },
+        // The Download dialog asks again, and says so if it fails.
+        () => undefined,
+      );
+    }, COUNT_AFTER_MS);
+    return (): void => {
+      wanted = false;
+      clearTimeout(t);
+    };
+  }, [countable, bedWidthMm, bedDepthMm, bedHeightMm, paper]);
+
   const openDownload = (): void => {
     if (!current) return;
     setKitFor(current);
@@ -706,6 +773,7 @@ export function App(): JSX.Element {
     setDownloaded(null);
     try {
       const kit = await import('./export/index');
+      await new Promise((resolve) => setTimeout(resolve, PAINT_MS));
       const base = `${baseName(picture.name)}-shadow-kit`;
       const archive = zip(
         kit
@@ -781,7 +849,17 @@ export function App(): JSX.Element {
     'default-cluster': {
       label: 'Use the usual size',
       onClick: (): void => {
-        patch({ clusterSize: DEFAULT_SETTINGS.clusterSize });
+        patch({ clusterPosition: DEFAULT_SETTINGS.clusterPosition });
+      },
+    },
+    'default-printer': {
+      label: 'Use the usual printer size',
+      onClick: (): void => {
+        patch({
+          bedWidthMm: DEFAULT_SETTINGS.bedWidthMm,
+          bedDepthMm: DEFAULT_SETTINGS.bedDepthMm,
+          bedHeightMm: DEFAULT_SETTINGS.bedHeightMm,
+        });
       },
     },
   };
@@ -843,8 +921,24 @@ export function App(): JSX.Element {
       case 'remove-silhouette':
         removeSilhouette();
         break;
+      case 'show-printer':
+        // On screen first, so that there is a field to go to.
+        flushSync(() => {
+          setSheetOpen(true);
+          setMoreOpen(true);
+        });
+        document.getElementById(PRINT_HEIGHT_ID)?.focus();
+        break;
     }
   };
+  const noteChoice = (action: NoteAction | undefined): NoticeChoice | undefined =>
+    action && {
+      label: action.label,
+      leads: action.kind === 'show-printer',
+      onClick: (): void => {
+        runNote(action);
+      },
+    };
 
   const hideNote = (key: string) => (): void => {
     setHiddenNotes((was) => new Set([...was, key]));
@@ -902,7 +996,6 @@ export function App(): JSX.Element {
   }
   if (summary && !failure && !lampProblem && !newPicture) {
     for (const n of summary.notes) {
-      const { action } = n;
       const key = noteKey(n);
       if (hiddenNotes.has(key)) continue;
       notes.push({
@@ -910,15 +1003,38 @@ export function App(): JSX.Element {
         tone: 'warn',
         title: n.title,
         text: n.text,
-        primary: action && {
-          label: action.label,
-          onClick: (): void => {
-            runNote(action);
-          },
-        },
+        primary: noteChoice(n.action),
+        secondary: noteChoice(n.other),
         onHide: hideNote(key),
       });
     }
+  }
+  // A height the person set is theirs, and a larger picture may have left it far behind. When the
+  // result already says what the height does wrong, that note has the better advice.
+  const better = betterHeight(settings);
+  const heightKey = `height ${String(settings.boardLongMm)} ${String(settings.lampHeightMm)}`;
+  const heightSaid =
+    lastAssembly?.reasons.some((r) => r.code === 'printer-too-low' || r.code === 'lamp-too-high') ??
+    false;
+  if (better !== null && picture && !lampProblem && !heightSaid && !hiddenNotes.has(heightKey)) {
+    const low = settings.lampHeightMm < better;
+    notes.push({
+      key: heightKey,
+      tone: 'info',
+      title: low ? 'Your light is low for this size.' : 'Your light is high for this size.',
+      text: `It is ${lengthWords(settings.lampHeightMm)} from the surface; about ${lengthWords(better)} suits a picture of ${lengthWords(settings.boardLongMm)}.${
+        low
+          ? ' A low light needs more blocks, farther from the bulb.'
+          : ' A high light needs taller blocks and more filament.'
+      }`,
+      secondary: {
+        label: `Use ${lengthWords(better)}`,
+        onClick: (): void => {
+          patch({ autoHeight: true });
+        },
+      },
+      onHide: hideNote(heightKey),
+    });
   }
   const silhouetteChip: OutlineChip[] =
     silhouette !== null
@@ -938,7 +1054,7 @@ export function App(): JSX.Element {
   const flat = view === 'flat';
   const placeWords = settings.autoLamp
     ? ''
-    : `${coarse ? 'Tap' : 'Click'} the board to place the lamp. `;
+    : `${coarse ? 'Tap' : 'Click'} the picture to place the lamp. `;
 
   const stage = picture ? (
     <Stage
@@ -1095,11 +1211,17 @@ export function App(): JSX.Element {
         change(() => reset);
         setResetWork(reset);
       }}
+      moreOpen={moreOpen}
+      onMoreOpen={setMoreOpen}
       justReset={resetWork === work}
       onUndoReset={undo}
       details={
         summary && shown ? (
-          <Readout summary={summary} stale={pending || failure !== null || !lampOk} />
+          <Readout
+            summary={summary}
+            print={counted !== null && counted.for === lastAssembly ? printRows(counted.kit) : []}
+            stale={pending || failure !== null || !lampOk}
+          />
         ) : null
       }
     />
@@ -1151,6 +1273,12 @@ export function App(): JSX.Element {
       {kitFor !== null && kitFor === current && (
         <KitDialog
           summary={kitSummary}
+          big={kitSummary && bigPrint(kitFor, kitSummary.plates, usableBed(settings))}
+          onSmallestCluster={(): void => {
+            setKitFor(null);
+            patch({ clusterPosition: 0 });
+            focusStatus();
+          }}
           saving={saving}
           error={downloadError}
           onDownload={(): void => {

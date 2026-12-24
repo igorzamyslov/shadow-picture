@@ -9,7 +9,7 @@
 
 import { RANGES, type Range } from './fieldRules';
 import { lampFits, lampOf } from './lampRules';
-import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { DEFAULT_SETTINGS, type Settings, changeSettings, followSize } from './settings';
 
 const PREFIX = 'shadow-picture:';
 export const SETTINGS_KEY = `${PREFIX}settings`;
@@ -46,9 +46,18 @@ export function readSettings(stored: object, skip: readonly (keyof Settings)[] =
     if (typeof fallback === 'number' && typeof v === 'number' && inRange(key, v)) out[key] = v;
     else if (typeof fallback === 'boolean' && typeof v === 'boolean') out[key] = v;
     else if (key === 'tileStyle' && (v === 'shards' || v === 'masonry')) out[key] = v;
+    else if (key === 'paper' && (v === 'a4' || v === 'letter')) out[key] = v;
   }
-  const settings = out as unknown as Settings;
-  return lampFits(settings) ? settings : { ...settings, ...lampOf(DEFAULT_SETTINGS) };
+  // The slider was the cluster size itself, 0.45 to 0.7, before its range followed the picture's.
+  const size: unknown = 'clusterSize' in stored ? stored.clusterSize : undefined;
+  if (!('clusterPosition' in stored) && typeof size === 'number' && size >= 0.45 && size <= 0.7)
+    out['clusterPosition'] = Math.round((size - 0.45) * 400) / 100;
+  // A height stored before the app followed the size was typed in, if it is not the default.
+  const height = out['lampHeightMm'];
+  if (!('autoHeight' in stored) && height !== DEFAULT_SETTINGS.lampHeightMm)
+    out['autoHeight'] = false;
+  const settings = followSize(out as unknown as Settings);
+  return lampFits(settings) ? settings : changeSettings(settings, lampOf(DEFAULT_SETTINGS));
 }
 
 export function loadSettings(): Settings {

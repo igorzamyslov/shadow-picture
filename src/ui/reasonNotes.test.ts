@@ -9,6 +9,12 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
   'lamp-off-picture': { code: 'lamp-off-picture' },
   'picture-too-small': { code: 'picture-too-small', scaleNeeded: 1.5 },
   'lamp-too-high': { code: 'lamp-too-high', heightMm: 200, minHeightMm: 25, maxHeightMm: 90 },
+  'printer-too-low': {
+    code: 'printer-too-low',
+    bedHeightMm: 120,
+    neededBedHeightMm: 260,
+    maxLampHeightMm: 80.6,
+  },
   'glow-too-large': { code: 'glow-too-large', penumbraMm: 12, minLampHeightMm: 60 },
   'detail-too-fine': { code: 'detail-too-fine', lostShare: 0.2, minWidthMm: 4 },
   'parts-over-budget': { code: 'parts-over-budget', droppedPieces: 4, keptPieces: 40 },
@@ -30,7 +36,9 @@ const CONTEXT: ReasonContext = {
   autoLamp: true,
   ownThreshold: false,
   pieces: 0.5,
-  clusterSize: 0.6,
+  clusterPosition: 0.4,
+  lampHeightMm: 150,
+  leastLampHeightMm: 28,
 };
 const note = (code: SolveReason['code'], more: Partial<ReasonContext> = {}) =>
   reasonNote(REASONS[code], { ...CONTEXT, ...more });
@@ -58,10 +66,32 @@ describe('reasonNote', () => {
     });
   });
 
+  it('lowers the light for a low printer, or leads to the printer’s size', () => {
+    const low = note('printer-too-low');
+    expect(low.text).toContain('the tallest blocks need 260 mm, and the printer is set to 120 mm');
+    expect(low.action).toEqual({
+      kind: 'settings',
+      label: 'Lower the light to 80 mm',
+      patch: { lampHeightMm: 80 },
+    });
+    expect(low.other?.kind).toBe('show-printer');
+    // A light that this bulb does not allow is no way out.
+    const big = note('printer-too-low', { leastLampHeightMm: 90 });
+    expect(big.action).toBeUndefined();
+    expect(big.other?.kind).toBe('show-printer');
+  });
+
+  it('says a large size in metres', () => {
+    expect(note('picture-too-small', { boardLongMm: 1100 }).action).toMatchObject({
+      label: 'Make the picture 1.7 m',
+      patch: { boardLongMm: 1700 },
+    });
+  });
+
   it('offers none that would change nothing or that no field allows', () => {
     expect(note('parts-over-budget', { pieces: 1 }).action).toBeUndefined();
-    expect(note('picture-too-small', { boardLongMm: 1100 }).action).toBeUndefined();
+    expect(note('picture-too-small', { boardLongMm: 9000 }).action).toBeUndefined();
     expect(note('lamp-off-picture').action).toBeUndefined();
-    expect(note('cluster-covers-picture', { clusterSize: 0 }).action).toBeUndefined();
+    expect(note('cluster-covers-picture', { clusterPosition: 0 }).action).toBeUndefined();
   });
 });
