@@ -42,9 +42,34 @@ export interface TrialEdit {
   readonly previous?: Ring;
 }
 
+/** Every pixel of piece `index` within the box of `ring`, with its world centre and the pixel's size. */
+function visitPiece(
+  hf: Heightfield,
+  ring: Ring | undefined,
+  index: number,
+  f: (i: number, x: number, y: number, px: number) => void,
+): void {
+  if (!ring) return;
+  const { width, height, board } = hf.grid;
+  const px = board.width / width;
+  const b = bounds(ring);
+  const x0 = Math.max(0, Math.floor((b.minX + board.width / 2) / px) - 1);
+  const x1 = Math.min(width - 1, Math.ceil((b.maxX + board.width / 2) / px) + 1);
+  const y0 = Math.max(0, Math.floor((board.height / 2 - b.maxY) / px) - 1);
+  const y1 = Math.min(height - 1, Math.ceil((board.height / 2 - b.minY) / px) + 1);
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0, i = y * width + x0; x <= x1; x++, i++) {
+      if (hf.ids[i] === index) f(i, -board.width / 2 + (x + 0.5) * px, board.height / 2 - (y + 0.5) * px, px);
+    }
+  }
+}
+
 export class ShadowLedger {
   readonly grid: GridSpec;
+  /** The pieces as the simulator sees them. */
   hf: Heightfield;
+  /** The pieces on `grid`, whose board under them is not scored; `hf` itself when that is on `grid`. */
+  view: Heightfield;
   field: Field;
   /**
    * Pixels simulated by trials so far: what they cost, in a unit that is the
@@ -70,6 +95,7 @@ export class ShadowLedger {
     pieces: readonly Piece[],
     mmPerPx: number,
     private readonly samples: number,
+    solidMmPerPx = mmPerPx,
   ) {
     this.grid = gridAtResolution(scene.board, mmPerPx);
     const { width, height } = this.grid;
@@ -91,7 +117,8 @@ export class ShadowLedger {
     const scored: number[] = [];
     for (let i = 0; i < width * height; i++) if (this.inTarget[i] === 1 && this.beyond[i] === 1) scored.push(i);
     this.scored = Int32Array.from(scored);
-    this.hf = rasterizeOnto(scene, profile, pieces, this.grid);
+    this.view = rasterizeOnto(scene, profile, pieces, this.grid);
+    this.hf = solidMmPerPx < mmPerPx ? rasterizeOnto(scene, profile, pieces, gridAtResolution(scene.board, solidMmPerPx)) : this.view;
     this.field = renderShadow(scene, this.hf, this.grid, { samples });
   }
 
@@ -123,7 +150,7 @@ export class ShadowLedger {
     const stack: number[] = [];
     const a2 = this.px * this.px;
     for (const s of this.scored) {
-      if (seen[s] === 1 || !this.isLit(s, this.hf.ids, this.field)) continue;
+      if (seen[s] === 1 || !this.isLit(s, this.view.ids, this.field)) continue;
       const pixels: number[] = [];
       seen[s] = 1;
       stack.push(s);
@@ -134,7 +161,7 @@ export class ShadowLedger {
         const y = (i - x) / width;
         const nb = [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, y > 0 ? i - width : -1, y < height - 1 ? i + width : -1];
         for (const j of nb) {
-          if (j < 0 || seen[j] === 1 || !this.isLit(j, this.hf.ids, this.field)) continue;
+          if (j < 0 || seen[j] === 1 || !this.isLit(j, this.view.ids, this.field)) continue;
           seen[j] = 1;
           stack.push(j);
         }
@@ -162,40 +189,32 @@ export class ShadowLedger {
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    const take = (i: number, h: number): void => {
-      const w = this.at(i);
+    const take = (x: number, y: number, h: number, px: number): void => {
       const m = h >= low - 1e-6 ? 1e3 : low / (low - h);
-      const pad = e * (m - 1) + this.px;
-      const fx = this.cx + (w.x - this.cx) * m;
-      const fy = this.cy + (w.y - this.cy) * m;
-      minX = Math.min(minX, w.x - this.px, fx - pad);
-      maxX = Math.max(maxX, w.x + this.px, fx + pad);
-      minY = Math.min(minY, w.y - this.px, fy - pad);
-      maxY = Math.max(maxY, w.y + this.px, fy + pad);
+      const pad = e * (m - 1) + px;
+      const fx = this.cx + (x - this.cx) * m;
+      const fy = this.cy + (y - this.cy) * m;
+      minX = Math.min(minX, x - px, fx - pad);
+      maxX = Math.max(maxX, x + px, fx + pad);
+      minY = Math.min(minY, y - px, fy - pad);
+      maxY = Math.max(maxY, y + px, fy + pad);
     };
-    // The trial heightfield: a copy with the edited pieces' pixels redone.
-    const hf: Heightfield = { ...this.hf, heights: Float32Array.from(this.hf.heights), ids: Int32Array.from(this.hf.ids) };
-    // Each edited piece's pixels lie in its footprint's box.
-    const visit = (ring: Ring | undefined, index: number, f: (i: number) => void): void => {
-      if (!ring) return;
-      const b = bounds(ring);
-      const x0 = Math.max(0, Math.floor((b.minX + this.grid.board.width / 2) / this.px) - 1);
-      const x1 = Math.min(width - 1, Math.ceil((b.maxX + this.grid.board.width / 2) / this.px) + 1);
-      const y0 = Math.max(0, Math.floor((this.grid.board.height / 2 - b.maxY) / this.px) - 1);
-      const y1 = Math.min(height - 1, Math.ceil((this.grid.board.height / 2 - b.minY) / this.px) + 1);
-      for (let y = y0; y <= y1; y++) {
-        for (let x = x0, i = y * width + x0; x <= x1; x++, i++) if (hf.ids[i] === index) f(i);
+    // The trial heightfields: copies with the edited pieces' pixels redone.
+    const redo = (old: Heightfield): Heightfield => {
+      const hf: Heightfield = { ...old, heights: Float32Array.from(old.heights), ids: Int32Array.from(old.ids) };
+      for (const ed of edits) {
+        visitPiece(hf, ed.previous, ed.index, (i, x, y, px) => {
+          take(x, y, hf.heights[i] ?? 0, px);
+          hf.ids[i] = -1;
+          hf.heights[i] = 0;
+        });
       }
+      for (const ed of edits) rasterizePiece(this.scene, this.profile, ed.piece, ed.index, hf);
+      for (const ed of edits) visitPiece(hf, ed.piece.footprint, ed.index, (i, x, y, px) => { take(x, y, hf.heights[i] ?? 0, px); });
+      return hf;
     };
-    for (const ed of edits) {
-      visit(ed.previous, ed.index, (i) => {
-        take(i, hf.heights[i] ?? 0);
-        hf.ids[i] = -1;
-        hf.heights[i] = 0;
-      });
-    }
-    for (const ed of edits) rasterizePiece(this.scene, this.profile, ed.piece, ed.index, hf);
-    for (const ed of edits) visit(ed.piece.footprint, ed.index, (i) => { take(i, hf.heights[i] ?? 0); });
+    const view = redo(this.view);
+    const hf = this.hf === this.view ? view : redo(this.hf);
     if (!Number.isFinite(minX)) {
       return { dLitMm2: 0, dSpillMm2: 0, commit: () => undefined };
     }
@@ -227,8 +246,8 @@ export class ShadowLedger {
     for (let y = change.y0; y <= change.y1; y++) {
       for (let x = change.x0; x <= change.x1; x++) {
         const i = y * width + x;
-        dLit += (this.isLit(i, hf.ids, field) ? 1 : 0) - (this.isLit(i, this.hf.ids, this.field) ? 1 : 0);
-        dSpill += (this.isSpill(i, hf.ids, field) ? 1 : 0) - (this.isSpill(i, this.hf.ids, this.field) ? 1 : 0);
+        dLit += (this.isLit(i, view.ids, field) ? 1 : 0) - (this.isLit(i, this.view.ids, this.field) ? 1 : 0);
+        dSpill += (this.isSpill(i, view.ids, field) ? 1 : 0) - (this.isSpill(i, this.view.ids, this.field) ? 1 : 0);
       }
     }
     const a2 = this.px * this.px;
@@ -241,6 +260,7 @@ export class ShadowLedger {
           for (let x = change.x0; x <= change.x1; x++) merged[y * width + x] = field.data[y * width + x] ?? 0;
         }
         this.field = { width, height, data: merged };
+        this.view = view;
         this.hf = hf;
       },
     };

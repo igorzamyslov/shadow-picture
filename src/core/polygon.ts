@@ -331,7 +331,17 @@ export function boundingCircle(ring: Ring): { center: Vec2; radius: number } {
  */
 export function convexHull(points: readonly Vec2[]): Ring {
   if (points.length < 3) return [...points];
-  const sorted = [...points].sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  return hullOfSorted([...points].sort(byXThenY));
+}
+
+/** The order {@link hullOfSorted} takes its points in. */
+export function byXThenY(a: Vec2, b: Vec2): number {
+  return a.x === b.x ? a.y - b.y : a.x - b.x;
+}
+
+/** Convex hull of points already sorted by {@link byXThenY}: for many hulls of parts of one set. */
+export function hullOfSorted(sorted: readonly Vec2[]): Ring {
+  if (sorted.length < 3) return [...sorted];
   const cross = (o: Vec2, a: Vec2, b: Vec2): number =>
     (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
   const half = (input: readonly Vec2[]): Vec2[] => {
@@ -351,7 +361,7 @@ export function convexHull(points: readonly Vec2[]): Ring {
   const lower = half(sorted);
   const upper = half([...sorted].reverse());
   const hull = [...lower, ...upper];
-  return hull.length >= 3 ? hull : [...points];
+  return hull.length >= 3 ? hull : [...sorted];
 }
 
 function orientation(a: Vec2, b: Vec2, c: Vec2): number {

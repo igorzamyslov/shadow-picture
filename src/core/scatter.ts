@@ -11,8 +11,9 @@
 
 import {
   CHIP_MAX_MM,
-  boardScale,
+  type ChipSize,
   chipLength,
+  chipSize,
   diameter,
   isNearRotationallySymmetric,
   makeChip,
@@ -50,17 +51,20 @@ import {
   worldToPixel,
 } from './raster';
 import { type Rng, gaussian, uniform } from './random';
-import { MAX_HEIGHT_TO_WIDTH, MIN_AREA_MM2, MIN_INRADIUS_MM, buildRuleViolations, gapViolations } from './rules';
+import { MAX_HEIGHT_TO_WIDTH, MIN_AREA_MM2, MIN_INRADIUS_MM, type RuleCheckOptions, buildRuleViolations, gapViolations } from './rules';
 import {
+  DEFAULT_LAMP_HEIGHT_MM,
   MIN_PIECE_HEIGHT_MM,
   SOCKET_KEEP_OUT_MM,
   glassClearHeight,
   keepOutRadius,
-  maxSolidHeight,
 } from './scene';
+import { REFERENCE_BOARD_MM, coarseScale } from './scale';
+import { compactness, maxPieceHeight } from './sizes';
 import {
   type DroppedFeature,
   type Piece,
+  type PieceLimit,
   type PieceRole,
   type PolarProfile,
   type Ring,
@@ -75,6 +79,8 @@ export interface ScatterOptions {
   /** Few (0) ↔ many (1) pieces. */
   readonly pieces: number;
   readonly gapMm: number;
+  /** The largest piece the printer takes; none may exceed it, more are used instead. */
+  readonly maxPieceMm?: PieceLimit;
   /** Repair the cover against its simulated soft shadow; omitted, no repair. */
   readonly repair?: RepairOptions;
 }
@@ -85,6 +91,8 @@ export interface RepairOptions {
   /** Simulation pitch and emitter samples; the metrics' own, so the final field can be reused. */
   readonly mmPerPx: number;
   readonly samples: number;
+  /** Pitch the pieces are rasterised at, when finer than `mmPerPx`. */
+  readonly solidMmPerPx?: number;
 }
 
 export interface ScatterResult {
@@ -103,13 +111,26 @@ export interface ScatterResult {
   readonly ruleDrops: number;
   readonly notes: string[];
   /** The repair pass's simulation of the final pieces, when it ran. */
-  readonly shadow?: { readonly hf: Heightfield; readonly field: Field; readonly mmPerPx: number; readonly samples: number };
+  readonly shadow?: {
+    readonly hf: Heightfield;
+    /** The pieces on the field's own grid; `hf` itself unless that is finer. */
+    readonly view: Heightfield;
+    readonly field: Field;
+    readonly mmPerPx: number;
+    readonly samples: number;
+  };
 }
 
 /** Few↔many maps onto the spec's 35–55 band, widened a little either side. */
 export function pieceBudget(pieces: number): number {
   const p = Math.min(1, Math.max(0, pieces));
   return Math.round(30 + 30 * p);
+}
+
+/** How many pieces a solve may place, and how many of them as strays. */
+interface Budget {
+  readonly total: number;
+  readonly strays: number;
 }
 
 /**
@@ -355,7 +376,14 @@ export class ScatterSolver {
   private readonly dth: number;
   private readonly cx: number;
   private readonly cy: number;
-  private readonly scale: number;
+  /** Picture-relative lengths are multiplied by this; 1 up to a 400 mm board. */
+  private readonly coarse: number;
+  /** How rim and inner chips are cut: to fill the cluster. */
+  private readonly chip: ChipSize;
+  /** How strays are cut: they stand out by the outline, so to the picture. */
+  private readonly strayChip: ChipSize;
+  private readonly maxWidth: number;
+  private readonly maxDepth: number;
   private readonly rho: number;
   private readonly gap: number;
   /** Chip size multiplier from the pieces dial: more pieces, smaller chips. */
@@ -373,6 +401,7 @@ export class ScatterSolver {
   failAt: Vec2 | null = null;
   /** The neighbour it came too near, if that was it; the spot is only worked out when asked for. */
   private failBy: Ring | null = null;
+  private readonly ruleOptions: RuleCheckOptions;
   readonly runStride: number;
   /** Per pixel: run index (−1 off target), cone height and radius. */
   private readonly pixRun: Int8Array;
@@ -397,15 +426,22 @@ export class ScatterSolver {
     private readonly rng: Rng,
   ) {
     this.lz = scene.lamp.heightMm;
-    this.hCap = maxSolidHeight(scene);
+    this.hCap = maxPieceHeight(scene, options.maxPieceMm);
     this.rGlass = keepOutRadius(scene);
     this.bins = profile.bins;
     this.dth = (2 * Math.PI) / this.bins;
     this.cx = profile.center.x;
     this.cy = profile.center.y;
-    this.scale = boardScale(scene);
     this.rho = options.clusterSize;
+    this.maxWidth = options.maxPieceMm?.width ?? Number.POSITIVE_INFINITY;
+    this.maxDepth = options.maxPieceMm?.depth ?? Number.POSITIVE_INFINITY;
+    this.coarse = coarseScale(scene.board);
+    const scale = Math.max(scene.board.width, scene.board.height) / REFERENCE_BOARD_MM;
+    const longest = Math.min(this.maxWidth, this.maxDepth);
+    this.chip = chipSize(scale * compactness(this.rho), longest);
+    this.strayChip = chipSize(scale, longest);
     this.gap = options.gapMm;
+    this.ruleOptions = options.maxPieceMm ? { maxPieceMm: options.maxPieceMm } : {};
     this.size = chipSizeFactor(options.pieces);
     let stride = 1;
     for (const r of profile.runs) stride = Math.max(stride, r.length);
@@ -460,6 +496,7 @@ export class ScatterSolver {
     const hw = this.scene.board.width / 2;
     const hh = this.scene.board.height / 2;
     if (box.minX < -hw || box.maxX > hw || box.minY < -hh || box.maxY > hh) return null;
+    if (box.maxX - box.minX > this.maxWidth || box.maxY - box.minY > this.maxDepth) return null;
     if (area(ring) < MIN_AREA_MM2) return null;
     const w = minWidth(ring);
     // Tallest this footprint may stand.
@@ -722,14 +759,26 @@ export class ScatterSolver {
   }
 
   /**
+   * The dial's budget for chips of the usual size, raised by as many as it
+   * takes to fill the same places where the printer keeps them smaller.
+   */
+  budgetFor(pieces: number): Budget {
+    const base = pieceBudget(pieces);
+    return {
+      total: Math.round((base * (this.chip.perChip + this.strayChip.perChip)) / 2),
+      strays: Math.floor(strayBudget(base) * this.strayChip.perChip),
+    };
+  }
+
+  /**
    * Most strays to place. Where the lamp stands in a light spot (the middle
    * of a ring) no ray starts in the picture, so "strays" draw all of it and
    * may use the whole budget.
    */
-  strayCap(budget: number): number {
+  strayCap(budget: Budget): number {
     let rim = 0;
     for (let b = 0; b < this.bins; b++) if (this.needsRim(b)) rim++;
-    return rim < this.bins / 2 ? budget : strayBudget(budget);
+    return rim < this.bins / 2 ? budget.total : budget.strays;
   }
 
   /** Take back every piece `keep` turns down; ids and the cover counts are redone. */
@@ -758,7 +807,7 @@ export class ScatterSolver {
   dropRuleBreakers(): number {
     const bad = new Set<number>();
     this.placed.forEach((p, i) => {
-      if (buildRuleViolations(this.scene, this.profile, p.piece).length > 0) bad.add(i);
+      if (buildRuleViolations(this.scene, this.profile, p.piece, this.ruleOptions).length > 0) bad.add(i);
     });
     for (const [a, b] of gapViolations(
       this.placed.map((p) => p.piece),
@@ -828,12 +877,13 @@ export class ScatterSolver {
     for (const i of order) this.grow(i, this.growCap(i), this.nearGap());
   }
 
-  /** How far a piece may grow: to the 45 mm cap on chip length, and a random limit so sizes stay mixed. */
+  /** How far a piece may grow: to the cap on chip length (45 mm at scale 1, or the bed), and a random limit so sizes stay mixed. */
   private growCap(idx: number): number {
     const ring = this.placed[idx]?.piece.footprint ?? [];
     const d = diameter(ring);
     if (d <= 0) return 1;
-    return Math.min(GROW_MAX * this.size, (CHIP_MAX_MM * this.scale) / d) * uniform(this.rng, 0.85, 1);
+    const cut = this.placed[idx]?.piece.role === 'stray' ? this.strayChip : this.chip;
+    return Math.min(GROW_MAX * this.size, Math.min(CHIP_MAX_MM * cut.scale, cut.longest) / d) * uniform(this.rng, 0.85, 1);
   }
 
   /** Near-touching, as in photo 1: 1–3 mm apart (never under the build gap). */
@@ -852,6 +902,7 @@ export class ScatterSolver {
    */
   private rimCandidates(theta: number, shrink: number, depth?: number, stick = false): Candidate[] {
     const out: Candidate[] = [];
+    const unit = this.unit(this.chip);
     for (let i = 0; i < RIM_CANDIDATES; i++) {
       const t = theta + gaussian(this.rng) * 1.5 * this.dth;
       const r1 = this.run(this.binOf(t), 0);
@@ -861,7 +912,7 @@ export class ScatterSolver {
       // socket: clamp the chip clear of it but short of the outline, as the
       // prototype did. Only then is the extra number drawn, so pictures that
       // pass the gate solve exactly as before.
-      const floor = SOCKET_KEEP_OUT_MM + 12;
+      const floor = SOCKET_KEEP_OUT_MM + 12 * unit;
       if (rc < floor) rc = Math.min(floor + uniform(this.rng, 0, 6), r1.b - 6);
       const centre = { x: this.cx + rc * Math.cos(t), y: this.cy + rc * Math.sin(t) };
       // Amendment 5: orientation uniform — tangential chips read as a ring of plates.
@@ -870,14 +921,41 @@ export class ScatterSolver {
             this.rng,
             centre,
             t + uniform(this.rng, -0.15, 0.15),
-            uniform(this.rng, 12, 24) * this.scale,
-            uniform(this.rng, 5, 7),
+            Math.min(uniform(this.rng, 12, 24) * this.chip.scale, this.chip.longest),
+            uniform(this.rng, 5, 7) * unit,
+            unit,
           )
-        : makeChip(this.rng, centre, uniform(this.rng, 0, Math.PI), chipLength(this.rng, this.scale, shrink * this.size));
+        : makeChip(
+            this.rng,
+            centre,
+            uniform(this.rng, 0, Math.PI),
+            chipLength(this.rng, this.chip, shrink * this.size),
+            undefined,
+            unit,
+          );
+      if (this.tooTall(ring)) continue;
       const c = this.evaluate(ring, 'rim', null, 0);
       if (c && !isNearRotationallySymmetric(ring)) out.push(c);
     }
     return out;
+  }
+
+  /** Scale of the lengths that shape a chip (jitter, clearances): 1 for chips up to the usual size. */
+  private unit(chip: ChipSize): number {
+    return Math.max(1, chip.scale);
+  }
+
+  /**
+   * Whether a cone-topped footprint plainly stands too tall, from its corners
+   * alone. Under a high lamp nearly every candidate does, and `evaluate` finds
+   * out only after the neighbours and most of the outline.
+   */
+  private tooTall(ring: Ring): boolean {
+    const limit = Math.min(this.hCap, MAX_HEIGHT_TO_WIDTH * minWidth(ring));
+    return ring.some((p) => {
+      const hit = runAt(this.profile, p.x, p.y);
+      return hit !== null && Math.min(this.lz * (1 - hit.r / hit.run.b), glassClearHeight(this.scene, hit.r)) > limit;
+    });
   }
 
   /** Amendment 5 score: new bins, minus a penalty on radially long chips. */
@@ -1016,24 +1094,25 @@ export class ScatterSolver {
    */
   private strayCandidates(bin: number, k: number, shrink: number, spread: number): Candidate[] {
     const out: Candidate[] = [];
+    const unit = this.unit(this.strayChip);
     for (let i = 0; i < STRAY_CANDIDATES; i++) {
       const t = (bin + 0.5 + spread * gaussian(this.rng)) * this.dth;
       const r = this.run(this.binOf(t), k);
       if (!r) continue;
-      const len = chipLength(this.rng, this.scale, shrink * this.size);
+      const len = chipLength(this.rng, this.strayChip, shrink * this.size);
       let ring: Ring;
       const kind = i % 4;
       if (kind === 3) {
         // Along the ray, its inner end on a_k: where the run's inner edge runs
         // nearly radially (it starts beside the main run) a chord-hugging chip
         // cannot fit, but a chip lying along the ray can.
-        const chip = makeChip(this.rng, { x: 0, y: 0 }, t + uniform(this.rng, -0.2, 0.2), len);
+        const chip = makeChip(this.rng, { x: 0, y: 0 }, t + uniform(this.rng, -0.2, 0.2), len, undefined, unit);
         let dMin = Number.POSITIVE_INFINITY;
         for (const v of chip) dMin = Math.min(dMin, v.x * Math.cos(t) + v.y * Math.sin(t));
         // Half of them slide out along the ray: a run that starts beside the
         // main one is a wedge, too narrow for any chip at a_k but not further out.
         const slide = this.rng() < 0.5 ? uniform(this.rng, 0, Math.max(0, r.b - r.a - len)) : 0;
-        const rc = r.a + uniform(this.rng, 0.2, 1) + slide - dMin;
+        const rc = r.a + uniform(this.rng, 0.2, 1) * this.coarse + slide - dMin;
         ring = chip.map((v) => ({ x: v.x + this.cx + rc * Math.cos(t), y: v.y + this.cy + rc * Math.sin(t) }));
       } else if (kind !== 2) {
         const half = len / 2 / Math.max(r.a, len);
@@ -1048,10 +1127,10 @@ export class ScatterSolver {
         // The chord's normal pointing away from the lamp.
         let n = { x: d.y, y: -d.x };
         if (n.x * (mid.x - this.cx) + n.y * (mid.y - this.cy) < 0) n = { x: -n.x, y: -n.y };
-        const chip = makeChip(this.rng, { x: 0, y: 0 }, Math.atan2(d.y, d.x), len);
+        const chip = makeChip(this.rng, { x: 0, y: 0 }, Math.atan2(d.y, d.x), len, undefined, unit);
         let dMin = Number.POSITIVE_INFINITY;
         for (const v of chip) dMin = Math.min(dMin, v.x * n.x + v.y * n.y);
-        const off = uniform(this.rng, 0.2, 1) - dMin;
+        const off = uniform(this.rng, 0.2, 1) * this.coarse - dMin;
         ring = chip.map((v) => ({ x: v.x + mid.x + n.x * off, y: v.y + mid.y + n.y * off }));
       } else {
         const rc = r.a + uniform(this.rng, 0.25, 0.6) * Math.min(len, r.b - r.a);
@@ -1060,6 +1139,8 @@ export class ScatterSolver {
           { x: this.cx + rc * Math.cos(t), y: this.cy + rc * Math.sin(t) },
           uniform(this.rng, 0, Math.PI),
           len,
+          undefined,
+          unit,
         );
       }
       const c = this.evaluate(ring, 'stray', null, k);
@@ -1094,7 +1175,8 @@ export class ScatterSolver {
     const ux = (this.cx - m.x) / rr;
     const uy = (this.cy - m.y) / rr;
     let best = c;
-    for (let d = SETTLE_STEP_MM; d <= SETTLE_MAX_MM; d += SETTLE_STEP_MM) {
+    const step = SETTLE_STEP_MM * this.coarse;
+    for (let d = step; d <= SETTLE_MAX_MM * this.coarse; d += step) {
       const t = this.evaluate(
         c.ring.map((q) => ({ x: q.x + ux * d, y: q.y + uy * d })),
         c.role,
@@ -1125,7 +1207,7 @@ export class ScatterSolver {
         const r = this.run(b, k);
         if (!r || (k === 0 && this.needsRim(b))) continue;
         present++;
-        has[b] = r.b - r.a >= MIN_STRAY_RUN_MM;
+        has[b] = r.b - r.a >= MIN_STRAY_RUN_MM * this.coarse;
         // Thinner runs than a chip can stand in are reported, not attempted.
         fails[b] = !has[b];
       }
@@ -1240,12 +1322,13 @@ export class ScatterSolver {
    * random spots left gaps as wide as the pieces and an empty ring round the
    * lamp. So the fill packs: each new chip goes into the largest hole left in
    * the zone between the socket and ρ·b₁ (a distance transform of the free
-   * space on a 1 mm raster), is tried at several sizes and turns and the
+   * space on a raster of 1 mm, or a 25th of a chip), is tried at several sizes and turns and the
    * largest that fits is kept, then slid to 1–3 mm from its nearest neighbour.
    * Tops are low planes tilted in random directions, always under the cone.
    */
   inner(budget: number): void {
-    const board = gridAtResolution(this.scene.board, FILL_PITCH_MM);
+    const unit = this.unit(this.chip);
+    const board = gridAtResolution(this.scene.board, FILL_PITCH_MM * unit);
     // The zone is a small part of the board: work in a window round it, so
     // the distance transform and the scans each pass are over that alone.
     let reach = 0;
@@ -1253,7 +1336,7 @@ export class ScatterSolver {
       const r1 = this.run(b, 0);
       if (r1 && this.needsRim(b)) reach = Math.max(reach, this.rho * r1.b);
     }
-    const fg = subGrid(board, this.cx - reach - 2, this.cy - reach - 2, this.cx + reach + 2, this.cy + reach + 2);
+    const fg = subGrid(board, this.cx - reach - 2 * unit, this.cy - reach - 2 * unit, this.cx + reach + 2 * unit, this.cy + reach + 2 * unit);
     const pitch = mmPerPixel(board);
     const free = createMask(fg.width, fg.height);
     for (let py = 0; py < fg.height; py++) {
@@ -1274,7 +1357,8 @@ export class ScatterSolver {
     const dt = field.data;
     // Distances only ever shrink, so a pixel too shallow to be a spot in the
     // smallest hole still worth filling stays out for good.
-    const least = 0.85 * ((MIN_INRADIUS_MM + this.gap) / pitch + 0.5);
+    const smallest = MIN_INRADIUS_MM * unit;
+    const least = 0.85 * ((smallest + this.gap) / pitch + 0.5);
     let live: number[] = [];
     for (let i = 0; i < dt.length; i++) if ((dt[i] ?? 0) >= least) live.push(i);
     for (let guard = 0; guard < 6 * budget + 60 && this.placed.length < budget; guard++) {
@@ -1284,9 +1368,10 @@ export class ScatterSolver {
         if (v > max) max = v;
         return v >= least;
       });
-      // The hole must hold a chip of inradius ≥ 2 mm plus the gap all round.
+      // The hole must hold a chip of inradius ≥ 2 mm (more where chips are
+      // large: crumbs between them are only work) plus the gap all round.
       const hole = (max - 0.5) * pitch;
-      if (hole < MIN_INRADIUS_MM + this.gap) break;
+      if (hole < smallest + this.gap) break;
       // Any spot nearly as deep as the deepest, so the fill is not a lattice.
       const spots = live.filter((i) => (dt[i] ?? 0) >= 0.85 * max);
       const spot = spots[Math.floor(this.rng() * spots.length)] ?? 0;
@@ -1296,10 +1381,10 @@ export class ScatterSolver {
       for (let k = 0; k < INNER_TRIES; k++) {
         // Big first; the hole's width caps the chip's, its length is free so a
         // long chip can lie along an elongated hole.
-        const len = chipLength(this.rng, this.scale, this.size * 0.92 ** Math.floor(k / 3));
-        const width = Math.min(len / (1.5 + 1.5 * this.rng() ** 2), 2 * (radius - this.gap) - uniform(this.rng, 0, 1.5));
-        if (width < 2 * MIN_INRADIUS_MM + 0.5) continue;
-        const ring = makeChip(this.rng, centre, uniform(this.rng, 0, Math.PI), Math.max(len, width * 1.5), width);
+        const len = chipLength(this.rng, this.chip, this.size * 0.92 ** Math.floor(k / 3));
+        const width = Math.min(len / (1.5 + 1.5 * this.rng() ** 2), 2 * (radius - this.gap) - uniform(this.rng, 0, 1.5) * unit);
+        if (width < (2 * MIN_INRADIUS_MM + 0.5) * unit) continue;
+        const ring = makeChip(this.rng, centre, uniform(this.rng, 0, Math.PI), Math.max(len, width * 1.5), width, unit);
         if (isNearRotationallySymmetric(ring)) continue;
         if (this.isCore(ring) && core >= coreCap) continue;
         const c = this.evaluate(ring, 'inner', this.innerPlane(ring), 0);
@@ -1323,14 +1408,19 @@ export class ScatterSolver {
     }
   }
 
-  /** A low top tilted 4–18° in a random direction, 4–12 mm high at the centroid. */
+  /** A low top tilted 4–18° in a random direction, 4–12 mm high at the centroid (at the usual chip size). */
   private innerPlane(ring: Ring): TopPlane {
     const c = centroid(ring);
-    const h0 = uniform(this.rng, 4, 12);
+    // Relief grows with the chips, as far as the lamp's height leaves room for
+    // it; a tilt must not outrun it, or the low side of a wide chip is a sheet.
+    const unit = this.unit(this.chip);
+    const rise = Math.max(1, Math.min(unit, this.lz / DEFAULT_LAMP_HEIGHT_MM));
+    const h0 = uniform(this.rng, 4, 12) * rise;
     const tilt = (uniform(this.rng, 4, 18) * Math.PI) / 180;
     const dir = uniform(this.rng, 0, 2 * Math.PI);
-    const gx = Math.tan(tilt) * Math.cos(dir);
-    const gy = Math.tan(tilt) * Math.sin(dir);
+    const slope = (Math.tan(tilt) * rise) / unit;
+    const gx = slope * Math.cos(dir);
+    const gy = slope * Math.sin(dir);
     return { z0: h0 - gx * c.x - gy * c.y, gx, gy };
   }
 
@@ -1418,9 +1508,10 @@ export class ScatterSolver {
       this.placed.map((p) => p.piece),
       opts.mmPerPx,
       opts.samples,
+      opts.solidMmPerPx,
     );
     const pitch = ledger.grid.board.width / ledger.grid.width;
-    const minArea = Math.max(REPAIR_MIN_MM2, 4 * pitch * pitch);
+    const minArea = Math.max(REPAIR_MIN_MM2 * this.coarse ** 2, 4 * pitch * pitch);
     const tried = new Uint8Array(ledger.grid.width * ledger.grid.height);
     let adds = 0;
     let budget = REPAIR_TRIAL_BUDGET;
@@ -1525,13 +1616,13 @@ export class ScatterSolver {
       if (give.length === 0) {
         let dNear = Number.POSITIVE_INFINITY;
         for (const q of moved) dNear = Math.min(dNear, Math.hypot(q.x - at.x, q.y - at.y));
-        const reach = Math.max(FIT_GIVE_RADIUS_MM, dNear + 2);
+        const reach = Math.max(FIT_GIVE_RADIUS_MM * this.coarse, dNear + 2 * this.coarse);
         give = moved.filter((q) => Math.hypot(q.x - at.x, q.y - at.y) <= reach);
       }
       for (const q of give) {
         const len = Math.hypot(c.x - q.x, c.y - q.y);
         if (len < 1e-9) continue;
-        const t = Math.min(1, FIT_GIVE_STEP_MM / len);
+        const t = Math.min(1, (FIT_GIVE_STEP_MM * this.coarse) / len);
         q.x += (c.x - q.x) * t;
         q.y += (c.y - q.y) * t;
       }
@@ -1590,7 +1681,7 @@ export class ScatterSolver {
     const seen = new Set<number>();
     const half = pitch / 2;
     for (const p of own) {
-      const start = k === 0 ? Math.max(SOCKET_KEEP_OUT_MM + 1, 0.6 * p.r) : p.a + 0.2;
+      const start = k === 0 ? Math.max(SOCKET_KEEP_OUT_MM + 1, 0.6 * compactness(this.rho) * p.r) : p.a + 0.2 * this.coarse;
       for (let t = p.r; t >= start; t -= half) {
         const x = this.cx + t * p.ux;
         const y = this.cy + t * p.uy;
@@ -1647,14 +1738,15 @@ export class ScatterSolver {
     };
     const minServed = Math.max(3, 0.05 * own.length);
     const fb = bounds(front);
+    const reach = REPAIR_REACH_MM * this.coarse;
     const cand = this.placed
       .map((pl, i) => ({ pl, i }))
-      .filter(({ pl }) => pl.piece.plane === null && pl.run === k && boundsOverlap(pl.box, fb, REPAIR_REACH_MM));
+      .filter(({ pl }) => pl.piece.plane === null && pl.run === k && boundsOverlap(pl.box, fb, reach));
     // Each patch pixel's nearest candidate piece.
     const owner = own.map((p) => {
       const q = { x: this.cx + p.r * p.ux, y: this.cy + p.r * p.uy };
       let best = -1;
-      let bd = REPAIR_REACH_MM;
+      let bd = reach;
       for (const { pl, i } of cand) {
         const d = ringPointDistance(pl.piece.footprint, q);
         if (d < bd) {
@@ -1679,13 +1771,14 @@ export class ScatterSolver {
       ];
       const mine = owner.filter((o) => o.best === i);
       const pull: Vec2[] = [];
+      const inset = REPAIR_EDGE_MM * this.coarse;
       for (const p of own) {
         const seg = clipRayConvex(ring, { x: this.cx, y: this.cy }, { x: p.ux, y: p.uy });
         if (!seg || seg.t0 <= p.r - half) continue;
         // March out from a_k to where the run really starts on this ray.
-        for (let t = p.a + 0.1; t < seg.t0; t += 0.25) {
+        for (let t = p.a + 0.1 * this.coarse; t < seg.t0; t += 0.25 * this.coarse) {
           const q = { x: this.cx + t * p.ux, y: this.cy + t * p.uy };
-          const q2 = { x: this.cx + (t + REPAIR_EDGE_MM) * p.ux, y: this.cy + (t + REPAIR_EDGE_MM) * p.uy };
+          const q2 = { x: this.cx + (t + inset) * p.ux, y: this.cy + (t + inset) * p.uy };
           if (this.inRunPixel(q, k)) {
             pull.push(q2);
             break;
@@ -1741,6 +1834,7 @@ export class ScatterSolver {
     if (!mayAdd) return;
     // 3. A new chip on the rays, as wide as the patch's angular span.
     const role: PieceRole = k === 0 ? 'rim' : 'stray';
+    const cut = k === 0 ? this.chip : this.strayChip;
     const free = usable(-1);
     if (free.length === 0) return;
     const cands: { c: Candidate; n: number }[] = [];
@@ -1767,8 +1861,10 @@ export class ScatterSolver {
       if (!at) continue;
       const th = Math.atan2(at.y - this.cy, at.x - this.cx);
       const angle = j % 2 === 0 ? th + Math.PI / 2 + uniform(this.rng, -0.3, 0.3) : uniform(this.rng, 0, Math.PI);
-      const len = Math.min(CHIP_MAX_MM * this.scale, Math.max(10 * this.scale, span + 4)) * uniform(this.rng, 0.8, 1.15);
-      const ring = makeChip(this.rng, at, angle, len);
+      const len =
+        Math.min(Math.min(CHIP_MAX_MM * cut.scale, cut.longest), Math.max(10 * cut.scale, span + 4 * this.coarse)) *
+        uniform(this.rng, 0.8, 1.15);
+      const ring = makeChip(this.rng, at, angle, len, undefined, this.unit(cut));
       const c = this.evaluate(ring, role, null, k);
       if (c && !isNearRotationallySymmetric(ring)) cands.push({ c, n: served(c.ring) });
     }
@@ -1786,7 +1882,7 @@ export class ScatterSolver {
       const c = closestPair(ring, p.piece.footprint);
       if (!nearest || c.d < nearest.d) nearest = c;
     }
-    if (!nearest || nearest.d <= 3 || nearest.d > 60) return ring;
+    if (!nearest || nearest.d <= 3 || nearest.d > 60 * this.unit(this.chip)) return ring;
     const want = uniform(this.rng, Math.max(this.gap, 1), 3);
     const move = nearest.d - want;
     const ux = (nearest.to.x - nearest.from.x) / nearest.d;
@@ -1808,12 +1904,13 @@ export function solveScatter(
   rng: Rng,
 ): ScatterResult {
   const s = new ScatterSolver(scene, grid, target, profile, options, rng);
-  const budget = pieceBudget(options.pieces);
+  const allowed = s.budgetFor(options.pieces);
+  const budget = allowed.total;
   // Strays first: a later run is a thin band the stray chips must hug, and
   // where it starts next to the main run (the bird's wing) the rim chips of
   // that run, placed first, took the only room there was. The rim cover is
   // the more flexible of the two — it can stagger in depth round a stray.
-  s.bestStrays(s.strayCap(budget));
+  s.bestStrays(s.strayCap(allowed));
   const before = s.placed.length;
   s.rimCover();
   const rim = s.placed.length - before;
@@ -1829,7 +1926,7 @@ export function solveScatter(
   // the 1–3 mm near-touching gaps of photo 1.
   s.growAll();
   // A picture that already spent the budget gets no chips on top of it.
-  const maxAdds = s.gaveUpStrays() ? budget - s.placed.length : REPAIR_MAX_ADDS;
+  const maxAdds = s.gaveUpStrays() ? budget - s.placed.length : Math.round((REPAIR_MAX_ADDS * budget) / pieceBudget(options.pieces));
   const ledger = options.repair ? s.repair(options.repair, maxAdds) : null;
   const ruleDrops = s.dropRuleBreakers();
   if (ruleDrops > 0) s.notes.push(`${String(ruleDrops)} chips broke a build rule and were left out`);
@@ -1857,7 +1954,7 @@ export function solveScatter(
     notes: s.notes,
     // The ledger's shadow is of the pieces before the check.
     ...(ledger && options.repair && ruleDrops === 0
-      ? { shadow: { hf: ledger.hf, field: ledger.field, mmPerPx: options.repair.mmPerPx, samples: options.repair.samples } }
+      ? { shadow: { hf: ledger.hf, view: ledger.view, field: ledger.field, mmPerPx: options.repair.mmPerPx, samples: options.repair.samples } }
       : {}),
   };
 }

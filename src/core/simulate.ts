@@ -39,7 +39,7 @@ export interface PixelWindow {
 
 /** How far a window's edge pixels can differ from a full render, in output pixels. */
 export function windowGuardPx(outGrid: GridSpec): number {
-  return Math.ceil(ADAPTIVE_MARGIN_MM / (outGrid.board.width / outGrid.width)) + 1;
+  return adaptiveMarginPx(outGrid.board.width / outGrid.width) + 1;
 }
 
 export const DEFAULT_SHADOW_SAMPLES = 32;
@@ -175,7 +175,7 @@ export function renderShadow(
     const s = samples[order[si] ?? 0];
     if (!s) continue;
     if (adaptive && si === subset) {
-      band = penumbraBand(first, outGrid.width, wx0, wy0, wx1, wy1, subset, Math.ceil(ADAPTIVE_MARGIN_MM / opx));
+      band = penumbraBand(first, outGrid.width, wx0, wy0, wx1, wy1, subset, adaptiveMarginPx(opx));
       // Board under a footprint is never seen: the subset's average will do
       // there, and in a dense cluster it is a large part of the band.
       const under = outGrid.width === W && outGrid.height === grid.height ? ids : null;
@@ -611,6 +611,10 @@ const ADAPTIVE_SUBSET = 8;
  * picture), and a margin costs little.
  */
 const ADAPTIVE_MARGIN_MM = 1.5;
+/** The margin in output pixels: never less than a whole one, which on a large board is far wider. */
+function adaptiveMarginPx(mmPerPx: number): number {
+  return Math.ceil(ADAPTIVE_MARGIN_MM / mmPerPx);
+}
 
 /**
  * Sample indices in farthest-point order (in emitter-normalised space): the
@@ -765,7 +769,8 @@ export function analyticPointShadow(
     for (const piece of pieces) {
       for (const [t0, t1] of rayIntervals(piece.footprint, ox, oy, ux, uy)) {
         rIn[b] = Math.min(rIn[b] ?? Number.POSITIVE_INFINITY, t0);
-        const n = Math.max(1, Math.ceil((t1 - t0) / 0.25));
+        // Four a millimetre, or 200 across a wide block.
+        const n = Math.max(1, Math.min(200, Math.ceil((t1 - t0) / 0.25)));
         for (let k = 0; k <= n; k++) {
           const t = t0 + ((t1 - t0) * k) / n;
           const h = pieceTopHeight(scene, profile, piece, ox + t * ux, oy + t * uy);

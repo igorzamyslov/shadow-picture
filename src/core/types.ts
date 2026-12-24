@@ -199,6 +199,17 @@ export type SolveReason =
       readonly maxHeightMm: number;
     }
   /**
+   * Blocks tall enough for this lamp do not fit the printer, so the cluster
+   * was spread wider than asked for or part of the outline is out of reach.
+   * Either number alone, a lamp no higher or a printer no lower, answers it.
+   */
+  | {
+      readonly code: 'printer-too-low';
+      readonly bedHeightMm: number;
+      readonly neededBedHeightMm: number;
+      readonly maxLampHeightMm: number;
+    }
+  /**
    * The glow is large against the lamp height, so the shadow's edge is
    * `penumbraMm` wide. Any one of the limits alone brings it back to a usable
    * width; one that cannot is absent.
@@ -232,6 +243,18 @@ export type SolveReason =
   | { readonly code: 'cluster-covers-picture'; readonly visibleShare: number }
   /** Most of the picture stays lit (or most of the shadow misses it). */
   | { readonly code: 'poor-match'; readonly litShare: number; readonly iou: number };
+
+/**
+ * The largest block a printer can make, mm: the bed as the caller wants it
+ * used (less any brim or margin) and the height. Blocks are printed as they
+ * stand on the board, never turned, so `width` limits their extent along the
+ * board's x and `depth` along its y.
+ */
+export interface PieceLimit {
+  readonly width: number;
+  readonly depth: number;
+  readonly height: number;
+}
 
 /** The simulated shadow the metrics were scored on. */
 export interface AssemblyShadow {

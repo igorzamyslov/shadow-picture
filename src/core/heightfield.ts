@@ -27,14 +27,12 @@ export interface Heightfield {
   readonly reachMm?: number;
 }
 
-/** Default raster pitch; the spec asks for ≤ 0.5 mm. */
-export const HEIGHTFIELD_MM_PER_PX = 0.5;
 
 export function rasterizeAssembly(
   scene: Scene,
   profile: PolarProfile,
   pieces: readonly Piece[],
-  mmPerPx = HEIGHTFIELD_MM_PER_PX,
+  mmPerPx: number,
 ): Heightfield {
   const grid = gridAtResolution(scene.board, mmPerPx);
   return rasterizeOnto(scene, profile, pieces, grid);

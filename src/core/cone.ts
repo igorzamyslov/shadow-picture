@@ -8,7 +8,7 @@
  * outline curves, and why no piece capped by it can spill past the outline.
  */
 
-import { pointInRing } from './polygon';
+import { bounds, pointInRing } from './polygon';
 import { binOfDirection, runAt } from './profile';
 import { glassClearHeight, keepOutRadius } from './scene';
 import { type Piece, type PolarProfile, type Ring, type Scene, type TopPlane, type Vec2 } from './types';
@@ -89,6 +89,16 @@ export function footprintSamples(piece: Piece, step = 0.5): { x: number; y: numb
     }
   }
   return out;
+}
+
+/**
+ * How much coarser than usual a footprint may be sampled: 1 up to 100 mm
+ * across, then in proportion, so checking a bed-sized block costs no more
+ * than checking a large one on a 400 mm board.
+ */
+export function sampleScale(ring: Ring): number {
+  const b = bounds(ring);
+  return Math.max(1, Math.max(b.maxX - b.minX, b.maxY - b.minY) / 100);
 }
 
 /** Golden-section argmax of a unimodal `f` on `[lo, hi]`. */
@@ -277,7 +287,7 @@ export function pieceMaxHeight(scene: Scene, profile: PolarProfile, piece: Piece
   // A coarse cross-check only: the exact boundary and interior searches
   // below find the peak, and a 0.5 mm lattice here was a third of the time
   // the mosaic's rule re-check took.
-  for (const p of footprintSamples(piece, 1)) {
+  for (const p of footprintSamples(piece, sampleScale(piece.footprint))) {
     h = Math.max(h, pieceTopHeight(scene, profile, piece, p.x, p.y));
   }
   const ring = piece.footprint;

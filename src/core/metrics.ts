@@ -28,6 +28,8 @@ export interface MetricsInput {
   /** Heightfield and shadow field on the same grid. */
   readonly hf: Heightfield;
   readonly field: Field;
+  /** The pieces on a finer grid, when there is one, to measure their volume and height on. */
+  readonly solids?: Heightfield;
   readonly clusterSize: number;
   /** Per-(bin, run) cover counts from the solver, if it kept them. */
   readonly coverage?: { readonly runStride: number; readonly counts: Int32Array };
@@ -155,20 +157,22 @@ export function computeMetrics(input: MetricsInput): ScoredMetrics {
   const hSum = new Float64Array(pieces.length);
   let tallest = 0;
   let volume = 0;
-  for (let i = 0; i < hf.heights.length; i++) {
-    const id = hf.ids[i] ?? -1;
+  const solids = input.solids ?? hf;
+  const spx2 = (solids.grid.board.width / solids.grid.width) ** 2;
+  for (let i = 0; i < solids.heights.length; i++) {
+    const id = solids.ids[i] ?? -1;
     if (id < 0) continue;
-    const h = hf.heights[i] ?? 0;
+    const h = solids.heights[i] ?? 0;
     pixCount[id] = (pixCount[id] ?? 0) + 1;
     hSum[id] = (hSum[id] ?? 0) + h;
     tallest = Math.max(tallest, h);
-    volume += h * px2;
+    volume += h * spx2;
   }
   let filament = 0;
   pieces.forEach((p, id) => {
     const n = pixCount[id] ?? 0;
     if (n === 0) return;
-    const a = n * px2;
+    const a = n * spx2;
     const hMean = (hSum[id] ?? 0) / n;
     const solid = a * hMean;
     const shell = Math.min(solid, perimeter(p.footprint) * hMean * SHELL_MM + 2 * a * SKIN_MM);
@@ -273,7 +277,7 @@ export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Fie
       look(profile.center.x + r * ux, profile.center.y + r * uy);
     let rOut = 0;
     for (let r = 0; r < run.b; r += step) if (at(r).foot) rOut = r;
-    let r = rOut + 1;
+    let r = rOut + Math.max(1, px);
     let s = at(r);
     let R: number;
     if (!s.inb || (!s.dark && !s.foot)) R = rOut;
