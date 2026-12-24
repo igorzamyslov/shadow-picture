@@ -111,18 +111,6 @@ export function perimeter(ring: Ring): number {
   return total;
 }
 
-export function translate(ring: Ring, dx: number, dy: number): Ring {
-  return ring.map((p) => ({ x: p.x + dx, y: p.y + dy }));
-}
-
-/** Uniformly scale a ring about `origin`. This is exactly what casting a shadow does. */
-export function scaleAbout(ring: Ring, origin: Vec2, factor: number): Ring {
-  return ring.map((p) => ({
-    x: origin.x + factor * (p.x - origin.x),
-    y: origin.y + factor * (p.y - origin.y),
-  }));
-}
-
 /** Even-odd crossing test. Points exactly on an edge may return either result. */
 export function pointInRing(ring: Ring, p: Vec2): boolean {
   const n = ring.length;
@@ -250,58 +238,6 @@ export function smooth(ring: Ring, rounds: number): Ring {
   return out;
 }
 
-/**
- * Drop vertices closer together than `minSpacing`, keeping the ring closed.
- *
- * Chaikin doubles the vertex count each round, so this runs afterwards to keep
- * meshes and STL exports a sane size.
- */
-export function decimate(ring: Ring, minSpacing: number): Ring {
-  const n = ring.length;
-  if (n < 4 || minSpacing <= 0) return ring;
-  const out: Vec2[] = [];
-  const firstPoint = ring[0];
-  if (!firstPoint) return ring;
-  let anchor = firstPoint;
-  out.push(anchor);
-  for (let i = 1; i < n; i++) {
-    const p = ring[i];
-    if (!p) continue;
-    if (Math.hypot(p.x - anchor.x, p.y - anchor.y) >= minSpacing) {
-      out.push(p);
-      anchor = p;
-    }
-  }
-  // The closing edge may now be too short; drop the last vertex if so.
-  const last = out[out.length - 1];
-  if (out.length > 3 && last && Math.hypot(last.x - firstPoint.x, last.y - firstPoint.y) < minSpacing) {
-    out.pop();
-  }
-  return out.length >= 3 ? out : ring;
-}
-
-/**
- * Largest inscribed-circle radius, approximated by sampling the ring's own
- * vertices and centroid. Used as a cheap "is this tile thick enough to print"
- * test, so it errs on the low side rather than the high side.
- */
-export function approximateMinFeature(ring: Ring): number {
-  const n = ring.length;
-  if (n < 3) return 0;
-  const c = centroid(ring);
-  let minDist = Number.POSITIVE_INFINITY;
-  let prev = ring[n - 1];
-  if (!prev) return 0;
-  for (let i = 0; i < n; i++) {
-    const cur = ring[i];
-    if (!cur) continue;
-    const d = distanceToSegment(c, prev, cur);
-    if (d < minDist) minDist = d;
-    prev = cur;
-  }
-  return Number.isFinite(minDist) ? minDist * 2 : 0;
-}
-
 /** Do the axis-aligned bounding boxes of two rings overlap? A cheap pre-filter. */
 export function boundsOverlap(a: Bounds, b: Bounds, margin = 0): boolean {
   return (
@@ -313,7 +249,7 @@ export function boundsOverlap(a: Bounds, b: Bounds, margin = 0): boolean {
 }
 
 /** Centre and enclosing radius — the cheapest useful proximity filter. */
-export function boundingCircle(ring: Ring): { center: Vec2; radius: number } {
+function boundingCircle(ring: Ring): { center: Vec2; radius: number } {
   const c = centroid(ring);
   let radius = 0;
   for (const p of ring) {
@@ -331,7 +267,17 @@ export function boundingCircle(ring: Ring): { center: Vec2; radius: number } {
  */
 export function convexHull(points: readonly Vec2[]): Ring {
   if (points.length < 3) return [...points];
-  const sorted = [...points].sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  return hullOfSorted([...points].sort(byXThenY));
+}
+
+/** The order {@link hullOfSorted} takes its points in. */
+export function byXThenY(a: Vec2, b: Vec2): number {
+  return a.x === b.x ? a.y - b.y : a.x - b.x;
+}
+
+/** Convex hull of points already sorted by {@link byXThenY}: for many hulls of parts of one set. */
+export function hullOfSorted(sorted: readonly Vec2[]): Ring {
+  if (sorted.length < 3) return [...sorted];
   const cross = (o: Vec2, a: Vec2, b: Vec2): number =>
     (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
   const half = (input: readonly Vec2[]): Vec2[] => {
@@ -351,7 +297,7 @@ export function convexHull(points: readonly Vec2[]): Ring {
   const lower = half(sorted);
   const upper = half([...sorted].reverse());
   const hull = [...lower, ...upper];
-  return hull.length >= 3 ? hull : [...points];
+  return hull.length >= 3 ? hull : [...sorted];
 }
 
 function orientation(a: Vec2, b: Vec2, c: Vec2): number {
@@ -359,7 +305,7 @@ function orientation(a: Vec2, b: Vec2, c: Vec2): number {
 }
 
 /** Proper segment intersection. Collinear touching does not count. */
-export function segmentsIntersect(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2): boolean {
+function segmentsIntersect(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2): boolean {
   // Orientations within rounding of zero are collinear; without the tolerance
   // two collinear edges (two mosaic tiles inset from the same cut) flip signs
   // on float noise and read as crossing.
@@ -381,7 +327,7 @@ export function segmentsIntersect(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2): boole
  * every case except two rings that touch only at a vertex, which is not a
  * collision worth flagging.
  */
-export function ringsOverlap(a: Ring, b: Ring): boolean {
+function ringsOverlap(a: Ring, b: Ring): boolean {
   if (a.length < 3 || b.length < 3) return false;
   const ca = boundingCircle(a);
   const cb = boundingCircle(b);
@@ -647,7 +593,7 @@ export function insetConvex(ring: Ring, d: number): Ring {
 }
 
 /** Signed distance to the ring's boundary: positive inside, negative outside. */
-export function signedDistance(ring: Ring, p: Vec2): number {
+function signedDistance(ring: Ring, p: Vec2): number {
   let d = Number.POSITIVE_INFINITY;
   const n = ring.length;
   for (let i = 0; i < n; i++) {
@@ -728,4 +674,40 @@ export function isSimple(ring: Ring): boolean {
     }
   }
   return true;
+}
+
+/** Distance from a point to a ring's boundary (0 inside). */
+export function ringPointDistance(ring: Ring, p: Vec2): number {
+  if (pointInRing(ring, p)) return 0;
+  let d = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (a && b) d = Math.min(d, distanceToSegment(p, a, b));
+  }
+  return d;
+}
+
+/** Closest pair of points between two disjoint rings (vertex–edge search). */
+export function closestPair(a: Ring, b: Ring): { d: number; from: Vec2; to: Vec2 } {
+  let best = { d: Number.POSITIVE_INFINITY, from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
+  const pass = (p: Ring, q: Ring, flip: boolean): void => {
+    for (const v of p) {
+      for (let j = 0; j < q.length; j++) {
+        const q1 = q[j];
+        const q2 = q[(j + 1) % q.length];
+        if (!q1 || !q2) continue;
+        const dx = q2.x - q1.x;
+        const dy = q2.y - q1.y;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, ((v.x - q1.x) * dx + (v.y - q1.y) * dy) / len2)) : 0;
+        const w = { x: q1.x + t * dx, y: q1.y + t * dy };
+        const d = Math.sqrt((w.x - v.x) ** 2 + (w.y - v.y) ** 2);
+        if (d < best.d) best = flip ? { d, from: w, to: v } : { d, from: v, to: w };
+      }
+    }
+  };
+  pass(a, b, false);
+  pass(b, a, true);
+  return best;
 }

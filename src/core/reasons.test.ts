@@ -22,6 +22,9 @@ function reason<C extends SolveReason['code']>(a: Assembly, code: C): Extract<So
   return r;
 }
 
+/** Blocks this low must stand right at the outline under a 400 mm lamp. */
+const LOW_PRINTER = { width: 220, depth: 220, height: 60 };
+
 function disc(radius: number): Mask {
   const m = createMask(grid.width, grid.height);
   const ring = Array.from({ length: 180 }, (_, i) => ({
@@ -131,7 +134,7 @@ describe('verdicts: pictures that cannot work', () => {
     const cases: Assembly[] = [
       run(disc(12.5)),
       run(disc(30), { autoLamp: false }),
-      run(fixtureMask('head', grid), { clusterSize: 0.93 }),
+      run(fixtureMask('head', grid), { maxPieceMm: LOW_PRINTER }, withLamp({ heightMm: 400 })),
       run(fixtureMask('bird', grid), {}, withLamp({ heightMm: 300 })),
     ];
     for (const a of cases) if (a.status !== 'ok') expect(a.reasons.length).toBeGreaterThan(0);
@@ -142,8 +145,10 @@ describe('verdicts: pictures that cannot work', () => {
 describe('verdicts: a result too hidden to score', () => {
   it('a cluster that covers the picture is not 0 % lit, it is not scorable', () => {
     // The zone left out of the scores is ρ·b₁·1.05: at the largest ρ nothing
-    // is left, and "0 % lit, 100 % match" was reported for it.
-    const a = run(fixtureMask('head', grid), { clusterSize: 0.94 });
+    // is left, and "0 % lit, 100 % match" was reported for it. Only a printer
+    // far too low for the lamp still drives ρ there.
+    const a = run(fixtureMask('head', grid), { maxPieceMm: LOW_PRINTER }, withLamp({ heightMm: 400 }));
+    expect(a.clusterSize).toBeGreaterThan(0.93);
     expect(a.status).toBe('not-scorable');
     expect(reason(a, 'cluster-covers-picture').visibleShare).toBeLessThan(0.05);
   });

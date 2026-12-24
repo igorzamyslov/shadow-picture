@@ -39,7 +39,7 @@ export interface PixelWindow {
 
 /** How far a window's edge pixels can differ from a full render, in output pixels. */
 export function windowGuardPx(outGrid: GridSpec): number {
-  return Math.ceil(ADAPTIVE_MARGIN_MM / (outGrid.board.width / outGrid.width)) + 1;
+  return adaptiveMarginPx(outGrid.board.width / outGrid.width) + 1;
 }
 
 export const DEFAULT_SHADOW_SAMPLES = 32;
@@ -67,14 +67,56 @@ export function renderShadow(
   options: ShadowOptions = {},
 ): Field {
   const out = createField(outGrid.width, outGrid.height);
+  const solids = collectSolids(scene, hf, outGrid, options.window);
+  if (!solids) return out;
+  const samples = emitterSamples(scene, options.samples ?? DEFAULT_SHADOW_SAMPLES);
+  const weight = 1 / samples.length;
+  const win = options.window ?? { x0: 0, y0: 0, x1: outGrid.width - 1, y1: outGrid.height - 1 };
+  const { step } = solids;
+
+  // Adaptive sampling. Most of the board is lit, or dark, from the whole
+  // emitter; only the penumbra band needs every sample. So a spread-out
+  // subset (farthest-point picks, which take the emitter's extremes) is
+  // evaluated everywhere first; pixels on which it agrees, and that are more
+  // than a margin from any pixel on which it does not, are settled by it, and
+  // the remaining samples visit only the band.
+  const order = spreadOrder(samples, scene);
+  const adaptive = samples.length >= 2 * ADAPTIVE_SUBSET;
+  const subset = adaptive ? ADAPTIVE_SUBSET : samples.length;
+  /** How many of the subset each pixel is dark from. */
+  const first = new Uint8Array(adaptive ? out.data.length : 0);
+  let band: Int32Array | null = null;
+  const rays = new RayTable();
+  for (let si = 0; si < order.length; si++) {
+    const s = samples[order[si] ?? 0];
+    if (!s) continue;
+    if (adaptive && si === subset) band = settleBySubset(out, outGrid, hf, first, subset, win, weight);
+    const rSolid = solids.reach + Math.hypot(s.x - scene.lamp.x, s.y - scene.lamp.y) + step;
+    // Rays no further apart than a pixel at the cluster's edge, so every
+    // solid pixel's square is crossed by at least one.
+    rays.lay(Math.max(720, Math.ceil((2 * Math.PI * rSolid) / step)), Math.ceil(rSolid / step) + 2);
+    splat(solids, rays, s);
+    const farthest = rays.accumulate();
+    if (farthest > 0) {
+      if (band) darkenBand(out.data, weight, band, outGrid, rays, s, step, farthest);
+      else if (adaptive) darkenWindow(first, 1, win, outGrid, rays, s, step, farthest);
+      else darkenWindow(out.data, weight, win, outGrid, rays, s, step, farthest);
+    }
+    rays.clear();
+  }
+  return out;
+}
+
+/** The solid pixels that can shadow the window (or board), nearest the lamp first; null when there are none. */
+function collectSolids(scene: Scene, hf: Heightfield, outGrid: GridSpec, win: PixelWindow | undefined): SplatSolids | null {
   const { grid, heights, ids } = hf;
   const W = grid.width;
   const step = grid.board.width / grid.width;
   const left = -grid.board.width / 2;
   const top = grid.board.height / 2;
-  // The solid pixels, once: centre and height. With a window, only those
-  // that can stand between the emitter and it, found in the box they lie in.
-  const relevant = solidFilter(scene, outGrid, options.window);
+  // With a window, only those that can stand between the emitter and it,
+  // found in the box they lie in.
+  const relevant = solidFilter(scene, outGrid, win);
   const sx0 = relevant ? Math.max(0, Math.floor((relevant.box.minX - left) / step)) : 0;
   const sx1 = relevant ? Math.min(W - 1, Math.ceil((relevant.box.maxX - left) / step)) : W - 1;
   const sy0 = relevant ? Math.max(0, Math.floor((top - relevant.box.maxY) / step)) : 0;
@@ -87,214 +129,144 @@ export function renderShadow(
       found.push(k);
     }
   }
-  const nSolid = found.length;
-  if (nSolid === 0) return out;
-  const qx = new Float64Array(nSolid);
-  const qy = new Float64Array(nSolid);
-  const qh = new Float64Array(nSolid);
+  const n = found.length;
+  if (n === 0) return null;
+  const xOf = (k: number): number => left + ((k % W) + 0.5) * step;
+  const yOf = (k: number): number => top - (Math.floor(k / W) + 0.5) * step;
+  // Nearest the lamp first, so on each ray a deposit that the nearer solid
+  // already outreaches can be skipped (see `splat`).
+  const away = Float64Array.from(found, (k) => (xOf(k) - scene.lamp.x) ** 2 + (yOf(k) - scene.lamp.y) ** 2);
+  const qk = Int32Array.from(orderBy(away), (i) => found[i] ?? 0);
+  const qx = new Float64Array(n);
+  const qy = new Float64Array(n);
+  const qh = new Float64Array(n);
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
   let maxY = -Infinity;
-  for (let n = 0; n < nSolid; ) {
-    const k = found[n] ?? 0;
-    const h = heights[k] ?? 0;
-    const x = left + ((k % W) + 0.5) * step;
-    const y = top - (Math.floor(k / W) + 0.5) * step;
-    qx[n] = x;
-    qy[n] = y;
-    qh[n] = h;
-    n++;
+  for (let i = 0; i < n; i++) {
+    const k = qk[i] ?? 0;
+    const x = xOf(k);
+    const y = yOf(k);
+    qx[i] = x;
+    qy[i] = y;
+    qh[i] = heights[k] ?? 0;
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
-  minX -= step;
-  maxX += step;
-  minY -= step;
-  maxY += step;
-  // How far from the lamp axis a solid may stand; the ray table is sized from
-  // it. A heightfield made by hand carries no such radius: then the solids'
-  // own extent serves (a window of it would see only part of them).
-  let solidReach = hf.reachMm ?? 0;
+  // A heightfield made by hand carries no reach: then the solids' own extent
+  // serves (a window of it would see only part of them).
+  let reach = hf.reachMm ?? 0;
   if (hf.reachMm === undefined) {
-    for (const x of [minX, maxX]) for (const y of [minY, maxY]) solidReach = Math.max(solidReach, Math.hypot(x - scene.lamp.x, y - scene.lamp.y));
+    for (const x of [minX - step, maxX + step]) {
+      for (const y of [minY - step, maxY + step]) reach = Math.max(reach, Math.hypot(x - scene.lamp.x, y - scene.lamp.y));
+    }
   }
-  const samples = emitterSamples(scene, options.samples ?? DEFAULT_SHADOW_SAMPLES);
-  const weight = 1 / samples.length;
+  const inside = insidePixels(ids, qk, W, grid.height);
+  return { qx, qy, qh, qk, inside, centreReach: new Float32Array(W * grid.height), heights, width: W, step, left, top, reach };
+}
+
+/**
+ * After the subset: write its verdict to `out` for every pixel it settles, the
+ * running sum for the others, and return those others.
+ */
+function settleBySubset(
+  out: Field,
+  outGrid: GridSpec,
+  hf: Heightfield,
+  first: Uint8Array,
+  subset: number,
+  win: PixelWindow,
+  weight: number,
+): Int32Array {
+  let band = penumbraBand(first, outGrid.width, win.x0, win.y0, win.x1, win.y1, subset, adaptiveMarginPx(outGrid.board.width / outGrid.width));
+  // Settled pixels take the subset's verdict, all or nothing.
+  for (let y = win.y0; y <= win.y1; y++) {
+    for (let k = y * outGrid.width + win.x0, e = y * outGrid.width + win.x1; k <= e; k++) {
+      out.data[k] = (first[k] ?? 0) === subset ? 1 : 0;
+    }
+  }
+  // Board under a footprint is never seen: the subset's average will do
+  // there, and in a dense cluster it is a large part of the band.
+  if (outGrid.width === hf.grid.width && outGrid.height === hf.grid.height) {
+    const { ids } = hf;
+    for (const k of band) if ((ids[k] ?? -1) >= 0) out.data[k] = (first[k] ?? 0) / subset;
+    band = band.filter((k) => (ids[k] ?? -1) < 0);
+  }
+  for (const k of band) out.data[k] = (first[k] ?? 0) * weight;
+  return band;
+}
+
+/** Add `weight` to the pixels of `band` that are dark from emitter point `s`. */
+function darkenBand(
+  data: Float32Array,
+  weight: number,
+  band: Int32Array,
+  outGrid: GridSpec,
+  rays: RayTable,
+  s: Vec3,
+  step: number,
+  farthest: number,
+): void {
   const opx = outGrid.board.width / outGrid.width;
   const oLeft = -outGrid.board.width / 2 + opx / 2;
   const oTop = outGrid.board.height / 2 - opx / 2;
-  const TWO_PI = 2 * Math.PI;
-  let cosT: Float64Array = new Float64Array(0);
-  let sinT: Float64Array = new Float64Array(0);
-  let table = new Float32Array(0);
-  const centreReach = new Float32Array(W * grid.height);
-  const qk = Int32Array.from(found);
-  const inside = insidePixels(ids, qk, W, grid.height);
-  {
-    // Solid pixels nearest the lamp first, so on each ray a deposit that
-    // the nearer solid already outreaches can be skipped (see below).
-    const lr = new Float64Array(nSolid);
-    for (let n = 0; n < nSolid; n++) lr[n] = ((qx[n] ?? 0) - scene.lamp.x) ** 2 + ((qy[n] ?? 0) - scene.lamp.y) ** 2;
-    const perm = orderBy(lr);
-    for (const q of [qx, qy, qh]) {
-      const by = q.slice();
-      for (let n = 0; n < nSolid; n++) q[n] = by[perm[n] ?? 0] ?? 0;
-    }
-    const byK = qk.slice();
-    for (let n = 0; n < nSolid; n++) qk[n] = byK[perm[n] ?? 0] ?? 0;
+  const { nT } = rays;
+  const tScale = nT / (2 * Math.PI);
+  const g2 = farthest * farthest;
+  for (const k of band) {
+    const px = k % outGrid.width;
+    const dy = oTop - Math.floor(k / outGrid.width) * opx - s.y;
+    const dx = oLeft + px * opx - s.x;
+    const r2 = dx * dx + dy * dy;
+    if (r2 > g2) continue;
+    const r = Math.sqrt(r2);
+    const i = Math.ceil(r / step) - 1;
+    if (i < 0) continue;
+    const t = Math.round(fastAngle(dy, dx) * tScale) % nT;
+    if (rays.reachOn(t, i) >= r) data[k] = (data[k] ?? 0) + weight;
   }
-  let rayBest = new Float32Array(0);
-  let rayBestJ = new Int32Array(0);
-  // Per ray, the table radii that received a deposit this sample, and the
-  // reach beyond the last of them: most rays of the table cross no solid, so
-  // the running maximum, the reads and the clearing all skip them.
-  let rayLo = new Int32Array(0);
-  let rayHi = new Int32Array(0);
-  let rayEnd = new Float32Array(0);
+}
 
-  // Adaptive sampling. Most of the board is lit, or dark, from the whole
-  // emitter; only the penumbra band needs every sample. So a spread-out
-  // subset (farthest-point picks, which take the emitter's extremes) is
-  // evaluated everywhere first; pixels on which it agrees, and that are more
-  // than a margin from any pixel on which it does not, are settled by it, and
-  // the remaining samples visit only the band.
-  const order = spreadOrder(samples, scene);
-  const adaptive = samples.length >= 2 * ADAPTIVE_SUBSET;
-  const subset = adaptive ? ADAPTIVE_SUBSET : samples.length;
-  const nOut = outGrid.width * outGrid.height;
-  const wx0 = options.window?.x0 ?? 0;
-  const wy0 = options.window?.y0 ?? 0;
-  const wx1 = options.window?.x1 ?? outGrid.width - 1;
-  const wy1 = options.window?.y1 ?? outGrid.height - 1;
-  const first = new Uint8Array(adaptive ? nOut : 0);
-  let band: Int32Array | null = null;
-  for (let si = 0; si < order.length; si++) {
-    const s = samples[order[si] ?? 0];
-    if (!s) continue;
-    if (adaptive && si === subset) {
-      band = penumbraBand(first, outGrid.width, wx0, wy0, wx1, wy1, subset, Math.ceil(ADAPTIVE_MARGIN_MM / opx));
-      // Board under a footprint is never seen: the subset's average will do
-      // there, and in a dense cluster it is a large part of the band.
-      const under = outGrid.width === W && outGrid.height === grid.height ? ids : null;
-      // Settled pixels take the subset's verdict, all or nothing.
-      for (let y = wy0; y <= wy1; y++) {
-        for (let k = y * outGrid.width + wx0, e = y * outGrid.width + wx1; k <= e; k++) {
-          out.data[k] = (first[k] ?? 0) === subset ? 1 : 0;
-        }
-      }
-      if (under) {
-        for (const k of band) if ((under[k] ?? -1) >= 0) out.data[k] = (first[k] ?? 0) / subset;
-        band = band.filter((k) => (under[k] ?? -1) < 0);
-      }
-      for (const k of band) out.data[k] = (first[k] ?? 0) * weight;
+/** Add `weight` to every pixel of the window that is dark from emitter point `s`. */
+function darkenWindow(
+  data: Float32Array | Uint8Array,
+  weight: number,
+  win: PixelWindow,
+  outGrid: GridSpec,
+  rays: RayTable,
+  s: Vec3,
+  step: number,
+  farthest: number,
+): void {
+  const opx = outGrid.board.width / outGrid.width;
+  const oLeft = -outGrid.board.width / 2 + opx / 2;
+  const oTop = outGrid.board.height / 2 - opx / 2;
+  const { nT } = rays;
+  const tScale = nT / (2 * Math.PI);
+  const g2 = farthest * farthest;
+  const limit = Math.min(farthest, 1e9);
+  const py0 = Math.max(win.y0, Math.floor((oTop - (s.y + limit)) / opx));
+  const py1 = Math.min(win.y1, Math.ceil((oTop - (s.y - limit)) / opx));
+  const px0 = Math.max(win.x0, Math.floor((s.x - limit - oLeft) / opx));
+  const px1 = Math.min(win.x1, Math.ceil((s.x + limit - oLeft) / opx));
+  for (let py = py0; py <= py1; py++) {
+    const dy = oTop - py * opx - s.y;
+    const dy2 = dy * dy;
+    const row = py * outGrid.width;
+    for (let px = px0; px <= px1; px++) {
+      const dx = oLeft + px * opx - s.x;
+      const r2 = dx * dx + dy2;
+      if (r2 > g2) continue;
+      const r = Math.sqrt(r2);
+      const i = Math.ceil(r / step) - 1;
+      if (i < 0) continue;
+      const t = Math.round(fastAngle(dy, dx) * tScale) % nT;
+      if (rays.reachOn(t, i) >= r) data[row + px] = (data[row + px] ?? 0) + weight;
     }
-    const rSolid = solidReach + Math.hypot(s.x - scene.lamp.x, s.y - scene.lamp.y) + step;
-    const nR = Math.ceil(rSolid / step) + 2;
-    // Rays no further apart than a pixel at the cluster's edge, so every
-    // solid pixel's square is crossed by at least one.
-    const nT = Math.max(720, Math.ceil((TWO_PI * rSolid) / step));
-    const tScale = nT / TWO_PI;
-    // The table is left all zero by the previous sample (see the end of the loop).
-    if (table.length < nT * nR) table = new Float32Array(nT * nR);
-    ({ cos: cosT, sin: sinT } = rayAngles(nT));
-    if (rayBest.length < nT) {
-      rayBest = new Float32Array(nT);
-      rayBestJ = new Int32Array(nT);
-      rayLo = new Int32Array(nT);
-      rayHi = new Int32Array(nT);
-      rayEnd = new Float32Array(nT);
-    } else {
-      rayBest.fill(0, 0, nT);
-      rayBestJ.fill(0, 0, nT);
-    }
-    rayLo.fill(nR, 0, nT);
-    rayHi.fill(-1, 0, nT);
-    splat(
-      { qx, qy, qh, qk, inside, centreReach, heights, width: W, step, left, top },
-      { table, nR, nT, cosT, sinT, best: rayBest, bestJ: rayBestJ, lo: rayLo, hi: rayHi },
-      s,
-    );
-    // Running maximum along every ray.
-    let globalReach = 0;
-    for (let t = 0; t < nT; t++) {
-      const hi = rayHi[t] ?? -1;
-      if (hi < 0) {
-        rayEnd[t] = 0;
-        continue;
-      }
-      const row = t * nR;
-      let m = 0;
-      for (let i = rayLo[t] ?? 0; i <= hi; i++) {
-        const v = table[row + i] ?? 0;
-        if (v > m) m = v;
-        table[row + i] = m;
-      }
-      rayEnd[t] = m;
-      if (m > globalReach) globalReach = m;
-    }
-    /** Reach of everything on ray `t` nearer than table radius `i`. */
-    const reachOn = (t: number, i: number): number => {
-      if (i > (rayHi[t] ?? -1)) return rayEnd[t] ?? 0;
-      if (i < (rayLo[t] ?? 0)) return 0;
-      return table[t * nR + i] ?? 0;
-    };
-    // Leave the table all zero for the next sample, whose layout may differ.
-    const clear = (): void => {
-      for (let t = 0; t < nT; t++) {
-        const hi = rayHi[t] ?? -1;
-        if (hi >= 0) table.fill(0, t * nR + (rayLo[t] ?? 0), t * nR + hi + 1);
-      }
-    };
-    if (globalReach <= 0) {
-      clear();
-      continue;
-    }
-    const g2 = globalReach * globalReach;
-    if (band) {
-      for (const k of band) {
-        const px = k % outGrid.width;
-        const dy = oTop - Math.floor(k / outGrid.width) * opx - s.y;
-        const dx = oLeft + px * opx - s.x;
-        const r2 = dx * dx + dy * dy;
-        if (r2 > g2) continue;
-        const r = Math.sqrt(r2);
-        const i = Math.ceil(r / step) - 1;
-        if (i < 0) continue;
-        const t = Math.round(fastAngle(dy, dx) * tScale) % nT;
-        if (reachOn(t, i) >= r) out.data[k] = (out.data[k] ?? 0) + weight;
-      }
-      clear();
-      continue;
-    }
-    const limit = Math.min(globalReach, 1e9);
-    const win = options.window;
-    const py0 = Math.max(win?.y0 ?? 0, Math.floor((oTop - (s.y + limit)) / opx));
-    const py1 = Math.min(win?.y1 ?? outGrid.height - 1, Math.ceil((oTop - (s.y - limit)) / opx));
-    const px0 = Math.max(win?.x0 ?? 0, Math.floor((s.x - limit - oLeft) / opx));
-    const px1 = Math.min(win?.x1 ?? outGrid.width - 1, Math.ceil((s.x + limit - oLeft) / opx));
-    for (let py = py0; py <= py1; py++) {
-      const dy = oTop - py * opx - s.y;
-      const dy2 = dy * dy;
-      const rowOut = py * outGrid.width;
-      for (let px = px0; px <= px1; px++) {
-        const dx = oLeft + px * opx - s.x;
-        const r2 = dx * dx + dy2;
-        if (r2 > g2) continue;
-        const r = Math.sqrt(r2);
-        const i = Math.ceil(r / step) - 1;
-        if (i < 0) continue;
-        const t = Math.round(fastAngle(dy, dx) * tScale) % nT;
-        if (reachOn(t, i) < r) continue;
-        if (adaptive) first[rowOut + px] = (first[rowOut + px] ?? 0) + 1;
-        else out.data[rowOut + px] = (out.data[rowOut + px] ?? 0) + weight;
-      }
-    }
-    clear();
   }
-  return out;
 }
 
 /**
@@ -399,19 +371,91 @@ interface SplatSolids {
   readonly step: number;
   readonly left: number;
   readonly top: number;
+  /** How far from the lamp axis a solid may stand; the ray table is sized from it. */
+  readonly reach: number;
 }
 
-/** The polar table about one emitter sample; see `renderShadow`. */
-interface SplatTable {
-  readonly table: Float32Array;
-  readonly nR: number;
-  readonly nT: number;
-  readonly cosT: Float64Array;
-  readonly sinT: Float64Array;
-  readonly best: Float32Array;
-  readonly bestJ: Int32Array;
-  readonly lo: Int32Array;
-  readonly hi: Int32Array;
+/**
+ * The polar table about one emitter sample: for ray t and radius i, how far
+ * the solids up to that radius throw their shadow. One table serves every
+ * sample; it is all zero between them.
+ */
+class RayTable {
+  table = new Float32Array(0);
+  /** Rays and radii of the present sample. */
+  nT = 0;
+  nR = 0;
+  cosT: Float64Array = new Float64Array(0);
+  sinT: Float64Array = new Float64Array(0);
+  /** Per ray, the farthest deposit yet and the radius it was made at. */
+  best = new Float32Array(0);
+  bestJ = new Int32Array(0);
+  /**
+   * Per ray, the first and last radii that received a deposit, and the reach
+   * beyond the last: most rays cross no solid, so the running maximum, the
+   * reads and the clearing all skip them.
+   */
+  lo = new Int32Array(0);
+  hi = new Int32Array(0);
+  private end = new Float32Array(0);
+
+  /** Set out `nT` rays of `nR` radii for the next sample. */
+  lay(nT: number, nR: number): void {
+    this.nT = nT;
+    this.nR = nR;
+    if (this.table.length < nT * nR) this.table = new Float32Array(nT * nR);
+    ({ cos: this.cosT, sin: this.sinT } = rayAngles(nT));
+    if (this.best.length < nT) {
+      this.best = new Float32Array(nT);
+      this.bestJ = new Int32Array(nT);
+      this.lo = new Int32Array(nT);
+      this.hi = new Int32Array(nT);
+      this.end = new Float32Array(nT);
+    } else {
+      this.best.fill(0, 0, nT);
+      this.bestJ.fill(0, 0, nT);
+    }
+    this.lo.fill(nR, 0, nT);
+    this.hi.fill(-1, 0, nT);
+  }
+
+  /** Turn the deposits into running maxima along every ray; returns the farthest reach of all. */
+  accumulate(): number {
+    const { table, nR } = this;
+    let farthest = 0;
+    for (let t = 0; t < this.nT; t++) {
+      const hi = this.hi[t] ?? -1;
+      if (hi < 0) {
+        this.end[t] = 0;
+        continue;
+      }
+      const row = t * nR;
+      let m = 0;
+      for (let i = this.lo[t] ?? 0; i <= hi; i++) {
+        const v = table[row + i] ?? 0;
+        if (v > m) m = v;
+        table[row + i] = m;
+      }
+      this.end[t] = m;
+      if (m > farthest) farthest = m;
+    }
+    return farthest;
+  }
+
+  /** Reach of everything on ray `t` nearer than radius `i`. */
+  reachOn(t: number, i: number): number {
+    if (i > (this.hi[t] ?? -1)) return this.end[t] ?? 0;
+    if (i < (this.lo[t] ?? 0)) return 0;
+    return this.table[t * this.nR + i] ?? 0;
+  }
+
+  /** All zero again: the next sample's layout may differ. */
+  clear(): void {
+    for (let t = 0; t < this.nT; t++) {
+      const hi = this.hi[t] ?? -1;
+      if (hi >= 0) this.table.fill(0, t * this.nR + (this.lo[t] ?? 0), t * this.nR + hi + 1);
+    }
+  }
 }
 
 /**
@@ -454,7 +498,7 @@ function insidePixels(ids: Int32Array, solid: Int32Array, w: number, h: number):
  * A function of its own, on plain locals: this loop is most of a render, and
  * read through a closure its arrays cost a good part of the time again.
  */
-function splat(q: SplatSolids, t: SplatTable, s: Vec3): void {
+function splat(q: SplatSolids, t: RayTable, s: Vec3): void {
   const { qx, qy, qh, qk, inside, centreReach, heights, width: w, step, left, top } = q;
   const { table, nR, nT, cosT, sinT, best, bestJ, lo, hi } = t;
   const n = qx.length;
@@ -611,6 +655,10 @@ const ADAPTIVE_SUBSET = 8;
  * picture), and a margin costs little.
  */
 const ADAPTIVE_MARGIN_MM = 1.5;
+/** The margin in output pixels: never less than a whole one, which on a large board is far wider. */
+function adaptiveMarginPx(mmPerPx: number): number {
+  return Math.ceil(ADAPTIVE_MARGIN_MM / mmPerPx);
+}
 
 /**
  * Sample indices in farthest-point order (in emitter-normalised space): the
@@ -765,7 +813,8 @@ export function analyticPointShadow(
     for (const piece of pieces) {
       for (const [t0, t1] of rayIntervals(piece.footprint, ox, oy, ux, uy)) {
         rIn[b] = Math.min(rIn[b] ?? Number.POSITIVE_INFINITY, t0);
-        const n = Math.max(1, Math.ceil((t1 - t0) / 0.25));
+        // Four a millimetre, or 200 across a wide block.
+        const n = Math.max(1, Math.min(200, Math.ceil((t1 - t0) / 0.25)));
         for (let k = 0; k <= n; k++) {
           const t = t0 + ((t1 - t0) * k) / n;
           const h = pieceTopHeight(scene, profile, piece, ox + t * ux, oy + t * uy);
@@ -783,24 +832,8 @@ export function analyticPointShadow(
   return { bins, runStride: stride, rIn, R, reach };
 }
 
-export interface DisplayOptions {
-  /** Light floor so the umbra is not black, as a room would give. */
-  readonly ambient?: number;
-}
-
-/** Grey preview of a shadow field with an ambient floor. */
-export function shadowToRgba(field: Field, options: DisplayOptions = {}): RasterImage {
-  const ambient = options.ambient ?? 0.12;
-  const data = new Uint8ClampedArray(field.width * field.height * 4);
-  for (let i = 0; i < field.width * field.height; i++) {
-    const v = Math.round(255 * (ambient + (1 - ambient) * (1 - (field.data[i] ?? 0))));
-    data[i * 4] = v;
-    data[i * 4 + 1] = v;
-    data[i * 4 + 2] = v;
-    data[i * 4 + 3] = 255;
-  }
-  return { width: field.width, height: field.height, data };
-}
+/** Light floor so the umbra is not black, as a room would give. */
+const AMBIENT = 0.12;
 
 const ROLE_COLOURS: Record<PieceRole, readonly [number, number, number]> = {
   rim: [0, 90, 255],
@@ -850,7 +883,7 @@ function circle(cx: number, cy: number, r: number): { x: number; y: number }[] {
   return out;
 }
 
-export interface LitBoardOptions extends DisplayOptions {
+export interface LitBoardOptions {
   /** Target to outline in red; must share the field's grid. */
   readonly outline?: Mask;
   /** Draw footprint outlines coloured by role. */
@@ -870,7 +903,6 @@ export function renderLitBoard(
   options: LitBoardOptions = {},
 ): RasterImage {
   const { grid } = hf;
-  const ambient = options.ambient ?? 0.12;
   const img: RasterImage = {
     width: grid.width,
     height: grid.height,
@@ -896,7 +928,7 @@ export function renderLitBoard(
       }
       const r2 = (wx - scene.lamp.x) ** 2 + (wy - scene.lamp.y) ** 2;
       const fall = Math.min(1, 3 * (lz * lz / (lz * lz + r2)) ** 0.6);
-      const b = ambient + (1 - ambient) * (1 - (field.data[i] ?? 0)) * fall;
+      const b = AMBIENT + (1 - AMBIENT) * (1 - (field.data[i] ?? 0)) * fall;
       img.data[k] = 255 * b;
       img.data[k + 1] = 205 * b;
       img.data[k + 2] = 140 * b;

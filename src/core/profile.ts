@@ -18,13 +18,14 @@ import {
   mmPerPixel,
   resampleMask,
 } from './raster';
+import { coarseScale, lampPitchFor } from './scale';
 import { keepOutRadius } from './scene';
 import { type PolarProfile, type Run, type Scene, type Vec2 } from './types';
 
 export type { PolarProfile, Run } from './types';
 
 export const PROFILE_BINS = 720;
-/** Runs shorter than this along a ray are sampling noise, not picture. */
+/** Runs shorter than this along a ray (at a 400 mm board) are sampling noise, not picture. */
 const MIN_RUN_MM = 1;
 
 export interface ProfileOptions {
@@ -142,10 +143,10 @@ function marchRay(
   return runs;
 }
 
-function mergeRuns(runs: readonly Run[], gap: number): Run[] {
+function mergeRuns(runs: readonly Run[], gap: number, shortest: number): Run[] {
   const out: Run[] = [];
   for (const r of runs) {
-    if (r.b - r.a < MIN_RUN_MM) continue;
+    if (r.b - r.a < shortest) continue;
     const last = out[out.length - 1];
     if (last && r.a - last.b <= gap) out[out.length - 1] = { a: last.a, b: r.b };
     else out.push(r);
@@ -165,15 +166,17 @@ export function buildProfile(
   options: ProfileOptions = {},
 ): PolarProfile {
   const bins = options.bins ?? PROFILE_BINS;
-  const filtered = prefilterTarget(grid, target, options.filterRadiusMm ?? 1.5);
-  const step = options.rStepMm ?? Math.min(0.25, mmPerPixel(grid) / 2);
-  const gap = options.mergeGapMm ?? 10;
+  const filtered = prefilterTarget(grid, target, options.filterRadiusMm ?? 1.5 * coarseScale(grid.board));
+  const coarse = coarseScale(grid.board);
+  const step = options.rStepMm ?? Math.min(0.25 * coarse, mmPerPixel(grid) / 2);
+  const gap = options.mergeGapMm ?? 10 * coarse;
+  const shortest = MIN_RUN_MM * coarse;
   const clear = filtered === target ? options.clear : undefined;
   const runs: Run[][] = [];
   for (let i = 0; i < bins; i++) {
-    runs.push(mergeRuns(marchRay(grid, filtered, axis.x, axis.y, binAngle(bins, i), step, undefined, clear), gap));
+    runs.push(mergeRuns(marchRay(grid, filtered, axis.x, axis.y, binAngle(bins, i), step, undefined, clear), gap, shortest));
   }
-  lowerLaterRuns(grid, filtered, axis, runs, step, gap, clear);
+  lowerLaterRuns(grid, filtered, axis, runs, step, gap, shortest, clear);
   return { bins, center: axis, runs };
 }
 
@@ -191,14 +194,14 @@ export function buildProfile(
  * the picture itself (pieces stand only on it) is the limit. Only inner
  * edges of later runs move: the outline every cone casts to, b, does not.
  */
-function lowerLaterRuns(grid: GridSpec, target: Mask, axis: Vec2, runs: Run[][], step: number, gap: number, clear?: Float32Array): void {
+function lowerLaterRuns(grid: GridSpec, target: Mask, axis: Vec2, runs: Run[][], step: number, gap: number, shortest: number, clear?: Float32Array): void {
   const bins = runs.length;
   const edges = new Map<number, Run[]>();
   const edge = (i: number): Run[] => {
     const k = ((i % bins) + bins) % bins;
     let e = edges.get(k);
     if (!e) {
-      e = mergeRuns(marchRay(grid, target, axis.x, axis.y, (k * 2 * Math.PI) / bins, step, undefined, clear), gap);
+      e = mergeRuns(marchRay(grid, target, axis.x, axis.y, (k * 2 * Math.PI) / bins, step, undefined, clear), gap, shortest);
       edges.set(k, e);
     }
     return e;
@@ -309,7 +312,7 @@ interface LampScore {
 
 const LAMP_BINS = 180;
 
-function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, rLimit: number, clear: Float32Array): LampScore | null {
+function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, step: number, rLimit: number, clear: Float32Array): LampScore | null {
   const dth = (2 * Math.PI) / LAMP_BINS;
   let total = 0;
   let first = 0;
@@ -317,7 +320,7 @@ function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, rLimit: num
   let sum = 0;
   let sumSq = 0;
   for (let i = 0; i < LAMP_BINS; i++) {
-    const runs = marchRay(grid, mask, x, y, binAngle(LAMP_BINS, i), 1, rLimit, clear);
+    const runs = marchRay(grid, mask, x, y, binAngle(LAMP_BINS, i), step, rLimit, clear);
     const r0 = runs[0];
     if (!r0 || r0.a > 0) return null;
     for (const r of runs) total += ((r.b * r.b - r.a * r.a) / 2) * dth;
@@ -339,6 +342,20 @@ function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, rLimit: num
 }
 
 /**
+ * How far from the board's edge the solver puts a lamp when it can, mm. The
+ * dark of a picture that runs off the board is as deep there as anywhere, and
+ * a lamp on the very edge has no room for blocks on one side.
+ */
+export function lampEdgeMargin(scene: Scene): number {
+  return 1.5 * keepOutRadius(scene);
+}
+
+/** Distance from a pixel's centre to the board's nearest edge, mm. */
+export function boardEdgeDistance(grid: GridSpec, ix: number, iy: number): number {
+  return mmPerPixel(grid) * (Math.min(ix, iy, grid.width - 1 - ix, grid.height - 1 - iy) + 0.5);
+}
+
+/**
  * Spec §4: among target points at least the keep-out radius from the edge,
  * take the one from which the target is most star-shaped, with fewest later
  * runs and the roundest first run. A coarse lattice then a local refinement;
@@ -346,14 +363,24 @@ function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, rLimit: num
  * qualifies — the caller must report that, not guess.
  */
 export function chooseLamp(grid: GridSpec, target: Mask, scene: Scene): LampChoice | null {
-  const coarse = gridAtResolution(grid.board, 2);
+  const coarse = gridAtResolution(grid.board, lampPitchFor(grid.board));
+  const unit = coarseScale(grid.board);
   const mask = resampleMask(target, coarse.width, coarse.height);
   const px = mmPerPixel(coarse);
   const dt = distanceTransform(mask);
   const clear = colourDistance(mask);
-  const need = keepOutRadius(scene) / px;
+  // On a big board a pixel is as wide as the glass, so up to one more of them
+  // makes sure of the room.
+  const need = keepOutRadius(scene) / px + Math.min(1, unit - 1);
+  const margin = lampEdgeMargin(scene);
+  let edge = margin;
   const ok = (ix: number, iy: number): boolean =>
-    ix >= 0 && iy >= 0 && ix < coarse.width && iy < coarse.height && (dt.data[iy * coarse.width + ix] ?? 0) >= need;
+    ix >= 0 &&
+    iy >= 0 &&
+    ix < coarse.width &&
+    iy < coarse.height &&
+    (dt.data[iy * coarse.width + ix] ?? 0) >= need &&
+    boardEdgeDistance(coarse, ix, iy) >= edge;
 
   // Rays need only reach the far side of the target, not the board.
   let minX = Number.POSITIVE_INFINITY;
@@ -372,7 +399,7 @@ export function chooseLamp(grid: GridSpec, target: Mask, scene: Scene): LampChoi
   const worldX = (ix: number): number => (ix + 0.5) * px - coarse.board.width / 2;
   const worldY = (iy: number): number => coarse.board.height / 2 - (iy + 0.5) * px;
   const reachOf = (ix: number, iy: number): number =>
-    px * Math.hypot(Math.max(ix - minX, maxX - ix), Math.max(iy - minY, maxY - iy)) + 2;
+    px * Math.hypot(Math.max(ix - minX, maxX - ix), Math.max(iy - minY, maxY - iy)) + 2 * unit;
 
   interface Best {
     readonly ix: number;
@@ -387,7 +414,7 @@ export function chooseLamp(grid: GridSpec, target: Mask, scene: Scene): LampChoi
   const consider = (ix: number, iy: number): void => {
     if (!ok(ix, iy)) return;
     state.candidates++;
-    const s = scoreLamp(coarse, mask, worldX(ix), worldY(iy), reachOf(ix, iy), clear);
+    const s = scoreLamp(coarse, mask, worldX(ix), worldY(iy), unit, reachOf(ix, iy), clear);
     if (!s) {
       state.rejected++;
       return;
@@ -395,12 +422,15 @@ export function chooseLamp(grid: GridSpec, target: Mask, scene: Scene): LampChoi
     if (!state.best || s.score > state.best.s.score) state.best = { ix, iy, s };
   };
 
-  const lattice = Math.max(1, Math.round(10 / px));
+  const lattice = Math.max(1, Math.round((10 * unit) / px));
   for (let iy = lattice >> 1; iy < coarse.height; iy += lattice) {
     for (let ix = lattice >> 1; ix < coarse.width; ix += lattice) consider(ix, iy);
   }
   // A thin target may have qualifying pixels the lattice stepped over.
-  if (state.candidates === 0) {
+  // One dark only along the board's edge has no better place than there.
+  for (const e of [margin, 0]) {
+    if (state.candidates > 0) break;
+    edge = e;
     for (let iy = 0; iy < coarse.height; iy++) {
       for (let ix = 0; ix < coarse.width; ix++) consider(ix, iy);
     }

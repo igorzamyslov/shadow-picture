@@ -1,27 +1,34 @@
 import { describe, it, expect } from 'vitest';
 import {
+  type GridSpec,
   type Mask,
   type RasterImage,
   binarize,
-  countTrue,
   createMask,
   dilate,
-  discBlur,
   distanceTransform,
   erode,
   gridForBoard,
-  labelToMask,
-  maskGet,
-  maskToField,
   mmPerPixel,
-  nearestSeedLabels,
   pixelToWorld,
+  rasterizeRing,
   resampleMask,
-  ringToMask,
   shrinkDistance,
   worldToPixel,
 } from './raster';
 import { type Ring } from './types';
+
+/** Dark pixels of a mask. */
+function countTrue(mask: Mask): number {
+  return mask.data.reduce((n, v) => n + v, 0);
+}
+
+/** A mask of `ring` alone. */
+function ringToMask(grid: GridSpec, ring: Ring): Mask {
+  const mask = createMask(grid.width, grid.height);
+  rasterizeRing(grid, ring, mask);
+  return mask;
+}
 
 function solidImage(w: number, h: number, value: number, alpha = 255): RasterImage {
   const data = new Uint8ClampedArray(w * h * 4);
@@ -107,9 +114,9 @@ describe('rasterizeRing', () => {
     const mask = ringToMask(spec, u);
     // Inside the notch must stay empty.
     const p = worldToPixel(spec, { x: 0, y: 20 });
-    expect(maskGet(mask, Math.floor(p.x), Math.floor(p.y))).toBe(false);
+    expect(mask.data[Math.floor(p.y) * mask.width + Math.floor(p.x)]).toBe(0);
     const q = worldToPixel(spec, { x: 0, y: -30 });
-    expect(maskGet(mask, Math.floor(q.x), Math.floor(q.y))).toBe(true);
+    expect(mask.data[Math.floor(q.y) * mask.width + Math.floor(q.x)]).toBe(1);
   });
 
   it('clips to the grid instead of throwing', () => {
@@ -184,78 +191,6 @@ describe('morphology', () => {
     const d = disc(10);
     expect(erode(d, 0)).toBe(d);
     expect(dilate(d, 0)).toBe(d);
-  });
-});
-
-describe('discBlur', () => {
-  it('preserves a constant field, including at the borders', () => {
-    const f = maskToField((() => { const m = createMask(40, 40); m.data.fill(1); return m; })());
-    const out = discBlur(f, 7);
-    for (const v of out.data) expect(v).toBeCloseTo(1, 5);
-  });
-
-  it('conserves total mass for an interior blob', () => {
-    const m = createMask(80, 80);
-    for (let y = 30; y < 50; y++) for (let x = 30; x < 50; x++) m.data[y * 80 + x] = 1;
-    const f = maskToField(m);
-    const before = f.data.reduce((a, b) => a + b, 0);
-    const after = discBlur(f, 6).data.reduce((a, b) => a + b, 0);
-    expect(after).toBeCloseTo(before, 2);
-  });
-
-  it('spreads an edge over roughly twice the radius', () => {
-    const m = createMask(80, 80);
-    for (let y = 0; y < 80; y++) for (let x = 0; x < 40; x++) m.data[y * 80 + x] = 1;
-    const out = discBlur(maskToField(m), 8);
-    const row = 40 * 80;
-    // Fully inside and fully outside stay saturated.
-    expect(out.data[row + 20] ?? 0).toBeCloseTo(1, 5);
-    expect(out.data[row + 60] ?? 0).toBeCloseTo(0, 5);
-    // The edge itself sits at half.
-    expect(out.data[row + 39] ?? 0).toBeCloseTo(0.5, 1);
-    // The ramp is confined to ±radius.
-    expect(out.data[row + 31] ?? 0).toBeGreaterThan(0.95);
-    expect(out.data[row + 48] ?? 0).toBeLessThan(0.05);
-  });
-
-  it('is a copy, not the same buffer, at sub-pixel radius', () => {
-    const f = maskToField(createMask(10, 10));
-    const out = discBlur(f, 0.1);
-    expect(out.data).not.toBe(f.data);
-    expect(out.data.length).toBe(f.data.length);
-  });
-});
-
-describe('nearestSeedLabels', () => {
-  const spec = gridForBoard({ width: 100, height: 100 }, 50);
-
-  it('partitions a mask between seeds and leaves outside unlabelled', () => {
-    const mask = createMask(spec.width, spec.height);
-    mask.data.fill(1);
-    const labels = nearestSeedLabels(spec, mask, [{ x: -25, y: 0 }, { x: 25, y: 0 }]);
-    const left = labelToMask(labels, 0, spec.width, spec.height);
-    const right = labelToMask(labels, 1, spec.width, spec.height);
-    expect(countTrue(left) + countTrue(right)).toBe(spec.width * spec.height);
-    expect(countTrue(left)).toBeCloseTo(countTrue(right), -1);
-    // The left seed owns the left half.
-    expect(maskGet(left, 5, 25)).toBe(true);
-    expect(maskGet(right, 5, 25)).toBe(false);
-  });
-
-  it('labels nothing when there are no seeds', () => {
-    const mask = createMask(spec.width, spec.height);
-    mask.data.fill(1);
-    const labels = nearestSeedLabels(spec, mask, []);
-    expect(labels.every((v) => v === -1)).toBe(true);
-  });
-
-  it('never labels pixels outside the mask', () => {
-    const mask = createMask(spec.width, spec.height);
-    mask.data[10 * spec.width + 10] = 1;
-    const labels = nearestSeedLabels(spec, mask, [{ x: 0, y: 0 }]);
-    let labelled = 0;
-    for (const v of labels) if (v >= 0) labelled++;
-    expect(labelled).toBe(1);
   });
 });
 

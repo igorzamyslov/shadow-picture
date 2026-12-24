@@ -5,14 +5,16 @@
  * piece independently so tests and exporters do not have to trust the solver.
  */
 
-import { coneHeight, footprintSamples, pieceMaxHeight, pieceTopHeight } from './cone';
+import { footprintSamples, pieceMaxHeight, pieceTopHeight, planeHeight, sampleScale } from './cone';
 import {
   area,
   bounds,
   boundsOverlap,
+  byXThenY,
   convexHull,
   convexInradius,
   distanceToSegment,
+  hullOfSorted,
   inradius,
   isConvex,
   minWidth,
@@ -22,15 +24,15 @@ import { runAt } from './profile';
 import {
   MIN_PIECE_HEIGHT_MM,
   SOCKET_KEEP_OUT_MM,
+  glassClearHeight,
   keepOutRadius,
   maxSolidHeight,
 } from './scene';
-import { type Piece, type PolarProfile, type Ring, type Scene } from './types';
+import { type Piece, type PieceLimit, type PolarProfile, type Ring, type Scene } from './types';
 
 export const MIN_INRADIUS_MM = 2;
 export const MIN_AREA_MM2 = 25;
 export const MAX_HEIGHT_TO_WIDTH = 3;
-export const MIN_GAP_MM = 1;
 /** Numerical slack for exact checks. */
 const EPS = 1e-6;
 /**
@@ -42,6 +44,8 @@ const HEIGHT_SLACK_MM = 0.05;
 export interface RuleCheckOptions {
   /** Mosaic B-overhang tiles may stand where the cone is below `h_min`. */
   readonly allowOverhang?: boolean;
+  /** The printer's limits, when the piece must fit one. */
+  readonly maxPieceMm?: PieceLimit;
 }
 
 /**
@@ -76,12 +80,13 @@ export function localWidthExcess(
 ): { excess: number; heightMm: number; widthMm: number } {
   const ring = piece.footprint;
   // The 0.5 mm samples and their hulls are the expensive part: built only
-  // for a point that might fail.
+  // for a point that might fail, and sorted once for all its hulls.
   let pts: { x: number; y: number }[] | null = null;
   let few: { x: number; y: number }[] | null = null;
+  const coarse = sampleScale(ring);
   const whole = minWidth(convexHull(ring));
   let worst = { excess: Number.NEGATIVE_INFINITY, heightMm: 0, widthMm: whole };
-  for (const p of footprintSamples(piece, 1)) {
+  for (const p of footprintSamples(piece, coarse)) {
     const h = pieceTopHeight(scene, profile, piece, p.x, p.y);
     // Width is never negative, so a point no taller than the worst excess cannot beat it.
     if (h <= worst.excess) continue;
@@ -98,12 +103,12 @@ export function localWidthExcess(
       const lower = 2 * Math.min(h, depthInRing(ring, p));
       if (h - MAX_HEIGHT_TO_WIDTH * lower <= Math.min(0, worst.excess)) continue;
       const within = (all: readonly { x: number; y: number }[]): number =>
-        minWidth(convexHull(all.filter((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 <= r2)));
+        minWidth(hullOfSorted(all.filter((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 <= r2)));
       // So does any part of the samples: a sparse hull is a lower bound too,
       // and a cheap one, that settles most of the rest.
-      few ??= footprintSamples(piece, 2);
+      few ??= footprintSamples(piece, 2 * coarse).sort(byXThenY);
       if (h - MAX_HEIGHT_TO_WIDTH * within(few) <= Math.min(0, worst.excess)) continue;
-      pts ??= footprintSamples(piece, 0.5);
+      pts ??= footprintSamples(piece, 0.5 * coarse).sort(byXThenY);
       w = within(pts);
     }
     const excess = h - MAX_HEIGHT_TO_WIDTH * w;
@@ -148,14 +153,17 @@ export function buildRuleViolations(
   let tooNearAxis = false;
   let inGlass = false;
   let outside = false;
-  for (const p of footprintSamples(piece)) {
-    const h = pieceTopHeight(scene, profile, piece, p.x, p.y);
-    hMax = Math.max(hMax, h);
+  for (const p of footprintSamples(piece, 0.5 * sampleScale(ring))) {
+    // `pieceTopHeight`, with the profile looked up once for all the checks.
+    const hit = runAt(profile, p.x, p.y);
+    const cone = hit ? lz * (1 - hit.r / hit.run.b) : 0;
     const r = Math.hypot(p.x - scene.lamp.x, p.y - scene.lamp.y);
+    const h = Math.max(piece.minHeightMm, Math.min(cone, planeHeight(piece.plane, p.x, p.y), glassClearHeight(scene, r)));
+    hMax = Math.max(hMax, h);
     if (r < SOCKET_KEEP_OUT_MM - EPS) tooNearAxis = true;
     if (Math.hypot(r, lz - h) < rg - 1e-3) inGlass = true;
-    if (!runAt(profile, p.x, p.y)) outside = true;
-    else if (coneHeight(scene, profile, p.x, p.y) < piece.minHeightMm - 1e-3) belowMin = true;
+    if (!hit) outside = true;
+    else if (cone < piece.minHeightMm - 1e-3) belowMin = true;
   }
   // The exact peak: the lattice above can miss the cone–glass ridge.
   hMax = Math.max(hMax, pieceMaxHeight(scene, profile, piece));
@@ -171,6 +179,15 @@ export function buildRuleViolations(
     }
   }
   if (hMax > maxSolidHeight(scene) + HEIGHT_SLACK_MM) out.push(`height ${hMax.toFixed(1)} > Lz − 8`);
+  const limit = options.maxPieceMm;
+  if (limit) {
+    const b = bounds(ring);
+    const w = b.maxX - b.minX;
+    const d = b.maxY - b.minY;
+    if (w > limit.width + EPS || d > limit.depth + EPS || hMax > limit.height + EPS) {
+      out.push(`${w.toFixed(1)} × ${d.toFixed(1)} × ${hMax.toFixed(1)} mm is more than the printer takes`);
+    }
+  }
   if (tooNearAxis) out.push('inside the lamp socket keep-out');
   if (inGlass) out.push('closer than 6 mm to the glass');
   if (!options.allowOverhang) {

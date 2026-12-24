@@ -8,7 +8,8 @@
 
 import { type ScoredMetrics } from './metrics';
 import { type SilhouetteFit } from './mosaic';
-import { SOCKET_KEEP_OUT_MM, minLampHeight } from './scene';
+import { LAMP_HEADROOM_MM, SOCKET_KEEP_OUT_MM, minLampHeight } from './scene';
+import { RIM_INNER, TALLEST_SHARE } from './sizes';
 import { type PolarProfile, type Scene, type SolveReason, type SolveStatus } from './types';
 
 /** With less of the picture than this in view, its scores measure a sliver. */
@@ -43,6 +44,9 @@ export interface JudgeInput {
   readonly infeasibleBins: number;
   /** ρ the pieces were placed at. */
   readonly clusterSize: number;
+  /** ρ as asked for; larger ones are used where the printer cannot make blocks tall enough. */
+  readonly clusterAsked: number;
+  readonly bedHeightMm?: number;
   /** The whole board is dark. */
   readonly allDark: boolean;
   /** Width of the shadow's edge and the median outline radius it was taken at. */
@@ -64,7 +68,7 @@ export interface Verdict {
 }
 
 /** The lamp heights this picture works at, whole mm; null if there are none. */
-export function lampHeightRange(scene: Scene, outlineMm: number): { min: number; max: number } | null {
+function lampHeightRange(scene: Scene, outlineMm: number): { min: number; max: number } | null {
   const min = Math.ceil(minLampHeight(scene.lamp.glassDiameterMm, scene.lamp.emitterAxialMm));
   const max = Math.floor(MAX_LAMP_PER_RADIUS * outlineMm);
   return max >= min ? { min, max } : null;
@@ -92,6 +96,27 @@ function glowReason(i: JudgeInput): SolveReason | null {
   };
 }
 
+/** The printer, if blocks as tall as this lamp asks for do not fit it. */
+function printerReason(i: JudgeInput, outOfReach: boolean): SolveReason | null {
+  const bed = i.bedHeightMm;
+  const { heightMm: lz } = i.scene.lamp;
+  // Under the lamp's own headroom a taller printer would change nothing.
+  if (bed === undefined || bed >= lz - LAMP_HEADROOM_MM) return null;
+  // The share of the lamp's height the tallest rim blocks take at the ρ asked
+  // for; more where the outline is steep, seen in blocks cut off at the bed.
+  const cutOff = i.infeasibleBins > 0 && i.metrics.tallestMm >= bed - 0.1;
+  const usual = 1 - RIM_INNER * i.clusterAsked;
+  const share = cutOff ? Math.max(usual, TALLEST_SHARE) : usual;
+  const needed = share * lz;
+  if (needed <= bed || !(cutOff || outOfReach || i.clusterSize > i.clusterAsked)) return null;
+  return {
+    code: 'printer-too-low',
+    bedHeightMm: bed,
+    neededBedHeightMm: Math.ceil(needed),
+    maxLampHeightMm: Math.floor(bed / share),
+  };
+}
+
 export function judge(i: JudgeInput): Verdict {
   const { metrics: m, profile, scene } = i;
   const reasons: SolveReason[] = [];
@@ -111,6 +136,8 @@ export function judge(i: JudgeInput): Verdict {
   // Too small or too high a lamp are said only when it shows: directions out
   // of reach, or a poor result. (The bird is a little small, and solves well.)
   const outOfReach = i.infeasibleBins > REACH_SHARE * profile.bins;
+  const printer = printerReason(i, outOfReach);
+  if (printer) reasons.push(printer);
   const range = lampHeightRange(scene, i.outlineMm);
   // A picture far too small makes any lamp look too high.
   if (range && scene.lamp.heightMm > range.max && outOfReach && (i.scaleNeeded ?? 1) < FAR_TOO_SMALL) {

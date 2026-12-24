@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeChip } from './chips';
+import { Cluster } from './cluster';
 import { coneHeight, pieceMaxHeight } from './cone';
 import { type FixtureName, fixtureMask, fixtureRings } from './fixtures';
 import { area, centroid, minWidth } from './polygon';
@@ -7,7 +8,7 @@ import { binOfDirection, buildProfile, percentile, runAt } from './profile';
 import { createMask, forEachPixelInRing, gridAtResolution, pixelToWorld, rasterizeRing } from './raster';
 import { mulberry32, uniform } from './random';
 import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, gapViolations } from './rules';
-import { ScatterSolver, pieceBudget } from './scatter';
+import { pieceBudget } from './scatter';
 import { SOCKET_KEEP_OUT_MM, defaultScene, maxSolidHeight } from './scene';
 import { defaultSolveOptions, solve } from './solve';
 import { type Assembly, type Piece } from './types';
@@ -193,8 +194,8 @@ describe('scatter: photo 1 clutter', () => {
 describe('scatter: build rules at the edge', () => {
   const disc = fixtureMask('disc', grid);
   const profile = buildProfile(grid, disc, scene.lamp);
-  const solver = (): ScatterSolver =>
-    new ScatterSolver(scene, grid, disc, profile, { clusterSize: 0.55, pieces: 0.5, gapMm: 1 }, mulberry32(1));
+  const solver = (): Cluster =>
+    new Cluster(scene, grid, disc, profile, { clusterSize: 0.55, pieces: 0.5, gapMm: 1 }, mulberry32(1));
 
   it('never accepts a chip whose exact peak is over the limit, on the cone–glass ridge either', () => {
     // Slim chips right by the lamp: their peak is where the falling cone

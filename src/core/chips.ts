@@ -8,24 +8,46 @@
 
 import { convexHull, minWidth, toCounterClockwise } from './polygon';
 import { type Rng, gaussian, uniform } from './random';
-import { type Ring, type Scene, type Vec2 } from './types';
+import { type Ring, type Vec2 } from './types';
 
-/** Sizes are specified at a 400 mm board and scale with it. */
-export const REFERENCE_BOARD_MM = 400;
-export const CHIP_MEDIAN_MM = 25;
-export const CHIP_MIN_MM = 12;
+/** Sizes are specified at a 400 mm board and scale with the cluster. */
+const CHIP_MEDIAN_MM = 25;
+const CHIP_MIN_MM = 12;
 export const CHIP_MAX_MM = 45;
 /** Narrowest chip before jitter: keeps inradius ≥ 2 mm with margin. */
 const CHIP_MIN_WIDTH_MM = 6;
 
-export function boardScale(scene: Scene): number {
-  return Math.max(scene.board.width, scene.board.height) / REFERENCE_BOARD_MM;
+/**
+ * How large chips are cut: in proportion to the cluster they fill until the
+ * printer stops them, from where on there are more of them instead.
+ */
+export interface ChipSize {
+  /** Multiplies the sizes above. */
+  readonly scale: number;
+  /** No chip is longer than this, mm, however it lies; `Infinity` without a printer. */
+  readonly longest: number;
+  /** How many of these fill the place of one chip no printer limits; 1 when none does. */
+  readonly perChip: number;
 }
 
-/** Lognormal chip length, median 25 mm (12–45) at a 400 mm board, times `shrink`. */
-export function chipLength(rng: Rng, scale: number, shrink = 1): number {
+/** A capped chip is at least this share of the printer's limit. */
+const CAPPED_FROM = 0.6;
+/** Median length of capped chips, as a share of the limit. */
+const CAPPED_MEDIAN = 0.75;
+
+/** The chips to cut where `scale` × the reference sizes would fill the space, on a bed `longest` mm across. */
+export function chipSize(scale: number, longest = Number.POSITIVE_INFINITY): ChipSize {
+  const capped = Math.min(scale, (CAPPED_MEDIAN * longest) / CHIP_MEDIAN_MM);
+  return { scale: capped, longest, perChip: (scale / capped) ** 2 };
+}
+
+/** Lognormal chip length, median 25 mm (12–45) at scale 1, times `shrink`. */
+export function chipLength(rng: Rng, size: ChipSize, shrink = 1): number {
   const raw = CHIP_MEDIAN_MM * Math.exp(0.3 * gaussian(rng));
-  return Math.min(CHIP_MAX_MM, Math.max(CHIP_MIN_MM, raw)) * scale * shrink;
+  const length = Math.min(CHIP_MAX_MM, Math.max(CHIP_MIN_MM, raw)) * size.scale * shrink;
+  // Chips cut off at the bed's size would come out all alike, a grid of
+  // bed-sized blocks; the ones too long are drawn anew, spread below it.
+  return length > CAPPED_FROM * size.longest ? size.longest * uniform(rng, CAPPED_FROM, 1) : length;
 }
 
 function cutCorner(pts: Vec2[], i: number, c: number): Vec2[] {
@@ -43,7 +65,8 @@ function cutCorner(pts: Vec2[], i: number, c: number): Vec2[] {
  * A convex chip of 4–6 straight sides, long axis at `angle`, centred on
  * `center`. Built as a trapezoid (the parallel pair), optionally with one or
  * two corners sawn off, then jittered ±1.5 mm — the parallel edges are jittered
- * as whole edges so they stay parallel.
+ * as whole edges so they stay parallel. `coarse` scales the jitter with the
+ * chips: at ±1.5 mm a 200 mm block reads as machined.
  */
 export function makeChip(
   rng: Rng,
@@ -51,6 +74,7 @@ export function makeChip(
   angle: number,
   length: number,
   width?: number,
+  coarse = 1,
 ): Ring {
   // Aspect 1.5–3 as specified, but weighted towards the stubby end: photos 1
   // and 7 are chunky blocks, and a uniform draw gave too many slivers (median
@@ -59,13 +83,13 @@ export function makeChip(
   const w = width ?? Math.max(length / aspect, CHIP_MIN_WIDTH_MM);
   const top = length * uniform(rng, 0.65, 1);
   const off = uniform(rng, -(length - top) / 2, (length - top) / 2);
-  const jb = uniform(rng, -0.75, 0.75);
-  const jt = uniform(rng, -0.75, 0.75);
+  const jb = uniform(rng, -0.75, 0.75) * coarse;
+  const jt = uniform(rng, -0.75, 0.75) * coarse;
   let pts: Vec2[] = [
-    { x: -length / 2 + uniform(rng, -1.5, 1.5), y: -w / 2 + jb },
-    { x: length / 2 + uniform(rng, -1.5, 1.5), y: -w / 2 + jb },
-    { x: off + top / 2 + uniform(rng, -1.5, 1.5), y: w / 2 + jt },
-    { x: off - top / 2 + uniform(rng, -1.5, 1.5), y: w / 2 + jt },
+    { x: -length / 2 + uniform(rng, -1.5, 1.5) * coarse, y: -w / 2 + jb },
+    { x: length / 2 + uniform(rng, -1.5, 1.5) * coarse, y: -w / 2 + jb },
+    { x: off + top / 2 + uniform(rng, -1.5, 1.5) * coarse, y: w / 2 + jt },
+    { x: off - top / 2 + uniform(rng, -1.5, 1.5) * coarse, y: w / 2 + jt },
   ];
   if (rng() < 0.35) {
     const corner = Math.floor(rng() * 4);

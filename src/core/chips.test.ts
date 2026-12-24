@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chipLength, diameter, isNearRotationallySymmetric, makeChip } from './chips';
+import { chipLength, chipSize, diameter, isNearRotationallySymmetric, makeChip } from './chips';
 import { convexInradius, isConvex, minWidth, signedArea } from './polygon';
 import { mulberry32 } from './random';
 import { type Ring } from './types';
@@ -22,7 +22,7 @@ describe('chips', () => {
   it('are convex, CCW, 4–6 sided, elongated, with a parallel pair', () => {
     const rng = mulberry32(3);
     for (let i = 0; i < 300; i++) {
-      const c = makeChip(rng, { x: 10, y: -5 }, rng() * Math.PI, chipLength(rng, 1));
+      const c = makeChip(rng, { x: 10, y: -5 }, rng() * Math.PI, chipLength(rng, chipSize(1)));
       expect(isConvex(c)).toBe(true);
       expect(signedArea(c)).toBeGreaterThan(0);
       expect(c.length).toBeGreaterThanOrEqual(4);
@@ -35,12 +35,12 @@ describe('chips', () => {
 
   it('draw lognormal sizes within 12–45 mm at a 400 mm board, scaled with it', () => {
     const rng = mulberry32(9);
-    const sizes = Array.from({ length: 2000 }, () => chipLength(rng, 1)).sort((a, b) => a - b);
+    const sizes = Array.from({ length: 2000 }, () => chipLength(rng, chipSize(1))).sort((a, b) => a - b);
     expect(sizes[0]).toBeGreaterThanOrEqual(12);
     expect(sizes[sizes.length - 1]).toBeLessThanOrEqual(45);
     expect(sizes[1000]).toBeGreaterThan(22);
     expect(sizes[1000]).toBeLessThan(28);
-    expect(chipLength(mulberry32(1), 0.5)).toBeCloseTo(chipLength(mulberry32(1), 1) / 2, 9);
+    expect(chipLength(mulberry32(1), chipSize(0.5))).toBeCloseTo(chipLength(mulberry32(1), chipSize(1)) / 2, 9);
   });
 
   it('are deterministic per seed', () => {

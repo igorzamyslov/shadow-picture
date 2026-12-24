@@ -66,27 +66,12 @@ export function binarize(image: RasterImage, threshold: number): Mask {
   return { width, height, data: out };
 }
 
-export function aspectRatio(size: { width: number; height: number }): number {
-  return size.width / size.height;
-}
-
 export function createMask(width: number, height: number): Mask {
   return { width, height, data: new Uint8Array(width * height) };
 }
 
 export function createField(width: number, height: number): Field {
   return { width, height, data: new Float32Array(width * height) };
-}
-
-export function maskGet(mask: Mask, x: number, y: number): boolean {
-  if (x < 0 || y < 0 || x >= mask.width || y >= mask.height) return false;
-  return (mask.data[y * mask.width + x] ?? 0) === 1;
-}
-
-export function countTrue(mask: Mask): number {
-  let n = 0;
-  for (const v of mask.data) if (v === 1) n++;
-  return n;
 }
 
 /** Nearest-neighbour resample onto a new pixel size. */
@@ -245,13 +230,6 @@ export function forEachPixelInRing(
 /** A grid over the board at (very nearly) `mmPerPx` millimetres per pixel. */
 export function gridAtResolution(board: BoardExtents, mmPerPx: number): GridSpec {
   return gridForBoard(board, Math.max(board.width, board.height) / mmPerPx);
-}
-
-/** Rasterise a ring into a fresh mask of the grid's size. */
-export function ringToMask(spec: GridSpec, ring: Ring): Mask {
-  const mask = createMask(spec.width, spec.height);
-  rasterizeRing(spec, ring, mask);
-  return mask;
 }
 
 /** Bounding box of the pixels equal to `value`, grown by `pad` and clipped; null if none. */
@@ -468,121 +446,5 @@ export function dilate(mask: Mask, radiusPx: number): Mask {
     const row = (y - box.y0) * ww - box.x0;
     for (let x = box.x0; x <= box.x1; x++) out.data[y * mask.width + x] = (sq[row + x] ?? 0) <= r2 ? 1 : 0;
   }
-  return out;
-}
-
-/**
- * Convolve a field with a uniform disc of `radiusPx`, normalised to preserve a
- * constant signal. This is the exact soft-shadow operator for a flat occluder
- * under a uniform disc source (CONCEPT.md §2).
- *
- * Implemented with per-row prefix sums: each disc row is a box sum evaluated in
- * O(1), so the whole convolution is O(width · height · radius).
- */
-export function discBlur(field: Field, radiusPx: number): Field {
-  const { width, height } = field;
-  if (radiusPx < 0.5) return { width, height, data: Float32Array.from(field.data) };
-  const r = Math.min(radiusPx, Math.max(width, height));
-  const rInt = Math.ceil(r);
-
-  // Row prefix sums, with one extra column so `P[x1] - P[x0]` needs no bounds
-  // special-casing at the right edge.
-  const stride = width + 1;
-  const prefix = new Float64Array(stride * height);
-  for (let y = 0; y < height; y++) {
-    const src = y * width;
-    const dst = y * stride;
-    let run = 0;
-    for (let x = 0; x < width; x++) {
-      run += field.data[src + x] ?? 0;
-      prefix[dst + x + 1] = run;
-    }
-  }
-
-  // Half-width of the disc at each row offset, and the total area we divide by.
-  const halfWidths = new Int32Array(2 * rInt + 1);
-  let discArea = 0;
-  for (let dy = -rInt; dy <= rInt; dy++) {
-    const inner = r * r - dy * dy;
-    const hw = inner > 0 ? Math.floor(Math.sqrt(inner)) : -1;
-    halfWidths[dy + rInt] = hw;
-    if (hw >= 0) discArea += 2 * hw + 1;
-  }
-  if (discArea <= 0) return { width, height, data: Float32Array.from(field.data) };
-
-  const out = createField(width, height);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      let sum = 0;
-      for (let dy = -rInt; dy <= rInt; dy++) {
-        const hw = halfWidths[dy + rInt] ?? -1;
-        if (hw < 0) continue;
-        // Clamp the sampled row to the edge so the board's border does not act
-        // as an artificial light source.
-        const sy = Math.min(height - 1, Math.max(0, y + dy));
-        const base = sy * stride;
-        const x0 = Math.max(0, x - hw);
-        const x1 = Math.min(width, x + hw + 1);
-        sum += (prefix[base + x1] ?? 0) - (prefix[base + x0] ?? 0);
-        // Rows clipped by the left/right edge lose samples; replace them with
-        // the nearest in-bounds value so constant fields stay constant.
-        const missingLeft = x - hw < 0 ? hw - x : 0;
-        const missingRight = x + hw + 1 > width ? x + hw + 1 - width : 0;
-        if (missingLeft > 0) sum += missingLeft * (field.data[sy * width] ?? 0);
-        if (missingRight > 0) sum += missingRight * (field.data[sy * width + width - 1] ?? 0);
-      }
-      out.data[y * width + x] = sum / discArea;
-    }
-  }
-  return out;
-}
-
-/** Convert a mask to a 0/1 field. */
-export function maskToField(mask: Mask): Field {
-  const out = createField(mask.width, mask.height);
-  for (let i = 0; i < out.data.length; i++) out.data[i] = mask.data[i] === 1 ? 1 : 0;
-  return out;
-}
-
-/**
- * Label each `1` pixel with the index of the nearest seed, or `-1` outside the
- * mask. This is a discrete Voronoi partition restricted to the mask, which
- * handles holes and disconnected regions for free.
- */
-export function nearestSeedLabels(
-  spec: GridSpec,
-  mask: Mask,
-  seeds: readonly Vec2[],
-): Int32Array {
-  const out = new Int32Array(mask.width * mask.height).fill(-1);
-  if (seeds.length === 0) return out;
-  const seedPx = seeds.map((s) => worldToPixel(spec, s));
-  for (let y = 0; y < mask.height; y++) {
-    for (let x = 0; x < mask.width; x++) {
-      const idx = y * mask.width + x;
-      if (mask.data[idx] !== 1) continue;
-      let best = -1;
-      let bestDist = Number.POSITIVE_INFINITY;
-      for (let s = 0; s < seedPx.length; s++) {
-        const sp = seedPx[s];
-        if (!sp) continue;
-        const dx = x + 0.5 - sp.x;
-        const dy = y + 0.5 - sp.y;
-        const d = dx * dx + dy * dy;
-        if (d < bestDist) {
-          bestDist = d;
-          best = s;
-        }
-      }
-      out[idx] = best;
-    }
-  }
-  return out;
-}
-
-/** Extract the pixels carrying `label` as a standalone mask. */
-export function labelToMask(labels: Int32Array, label: number, width: number, height: number): Mask {
-  const out = createMask(width, height);
-  for (let i = 0; i < out.data.length; i++) out.data[i] = labels[i] === label ? 1 : 0;
   return out;
 }
