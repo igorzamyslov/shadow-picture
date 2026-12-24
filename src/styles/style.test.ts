@@ -11,7 +11,9 @@ import { describe, expect, it } from 'vitest';
 
 // Read from disk: Vitest does not load CSS, not even `?raw`, without a CSS setting in the config.
 const here = join(process.cwd(), 'src', 'styles');
-const read = (name: string): string => readFileSync(join(here, name), 'utf8');
+/** With one kind of quote, so that no check depends on how the file is formatted. */
+const readCss = (path: string): string => readFileSync(path, 'utf8').replaceAll("'", '"');
+const read = (name: string): string => readCss(join(here, name));
 const app = read('app.css');
 const base = read('base.css');
 const kit = read('kit.css');
@@ -21,7 +23,7 @@ const tokens = read('tokens.css');
 const sheets: Record<string, string> = Object.fromEntries(
   readdirSync(join(here, '..'), { recursive: true, encoding: 'utf8' })
     .filter((f) => f.endsWith('.css'))
-    .map((f) => [f, readFileSync(join(here, '..', f), 'utf8')]),
+    .map((f) => [f, readCss(join(here, '..', f))]),
 );
 
 const strip = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, '');
