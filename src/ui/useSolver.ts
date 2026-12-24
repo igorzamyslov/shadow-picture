@@ -9,6 +9,10 @@
  * newest waits behind all of them. While a solve is in flight — or after it
  * fails — the previous result stays on screen: a blank view between frames
  * reads as a bug, and a failed mosaic should not erase a good scatter.
+ *
+ * A failure belongs to its request, as a result does, and a new request clears it: the failure of
+ * one picture is never shown as the state of the next. A worker that failed (its script did not
+ * load, or it crashed) is dead for good, so the next request starts a fresh one.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -28,10 +32,19 @@ export interface SolveOutcome {
   readonly options: SolveOptions;
 }
 
+export interface SolveFailure {
+  readonly message: string;
+  /** The request that failed (same object identity). */
+  readonly options: SolveOptions;
+}
+
+/** The failure of a worker that never answered: its script did not load. `failureWords` reads it. */
+export const WORKER_DID_NOT_LOAD = 'the worker did not load';
+
 export interface SolverState {
   readonly result: SolveOutcome | null;
   readonly busy: boolean;
-  readonly error: string | null;
+  readonly failure: SolveFailure | null;
   readonly request: (options: SolveOptions) => void;
 }
 
@@ -44,30 +57,48 @@ export function useSolver(): SolverState {
   const inFlightRef = useRef(false);
   const [result, setResult] = useState<SolveOutcome | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<SolveFailure | null>(null);
 
   const spawn = useCallback((): Worker => {
-    const worker = new Worker(new URL('../worker/solve.worker.ts', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('../worker/solve.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    let answered = false;
     worker.onmessage = (event: MessageEvent<WorkerMessage>): void => {
+      answered = true;
       const message = event.data;
       if (message.id !== latestIdRef.current) return;
       inFlightRef.current = false;
       setBusy(false);
-      if (message.kind === 'error') {
-        setError(message.message);
-        return;
-      }
       const options = latestOptionsRef.current;
       if (!options) return;
-      setError(null);
-      setResult({ assembly: message.assembly, litBoard: message.litBoard, elapsedMs: message.elapsedMs, options });
+      if (message.kind === 'error') {
+        setFailure({ message: message.message, options });
+        return;
+      }
+      setFailure(null);
+      setResult({
+        assembly: message.assembly,
+        litBoard: message.litBoard,
+        elapsedMs: message.elapsedMs,
+        options,
+      });
     };
     worker.onerror = (event): void => {
       // Only the live worker reports; a terminated one is already detached.
       if (workerRef.current !== worker) return;
+      worker.terminate();
+      workerRef.current = null;
+      // Nothing asked yet: the first request starts a fresh worker, and speaks for itself.
+      if (!inFlightRef.current) return;
       inFlightRef.current = false;
       setBusy(false);
-      setError(event.message || 'The work stopped unexpectedly.');
+      const options = latestOptionsRef.current;
+      if (options) {
+        // A script that did not load gives a bare event, without a message.
+        const message = answered || event.message ? event.message : WORKER_DID_NOT_LOAD;
+        setFailure({ message, options });
+      }
     };
     workerRef.current = worker;
     return worker;
@@ -84,10 +115,9 @@ export function useSolver(): SolverState {
   const request = useCallback(
     (options: SolveOptions): void => {
       let worker = workerRef.current;
-      if (!worker) return;
-      if (inFlightRef.current) {
+      if (!worker || inFlightRef.current) {
         // The running solve is already superseded: drop it rather than wait.
-        worker.terminate();
+        worker?.terminate();
         worker = spawn();
       }
       const id = nextIdRef.current++;
@@ -95,10 +125,11 @@ export function useSolver(): SolverState {
       latestOptionsRef.current = options;
       inFlightRef.current = true;
       setBusy(true);
+      setFailure(null);
       worker.postMessage({ kind: 'solve', id, options } satisfies SolveRequest);
     },
     [spawn],
   );
 
-  return { result, busy, error, request };
+  return { result, busy, failure, request };
 }

@@ -1,13 +1,59 @@
 import { type Mask, type RasterImage } from '../core/raster';
 
+/** The longer side of a picture as it is worked with. A drawing (SVG) is drawn at exactly this. */
 const MAX_RASTER_SIZE = 512;
 /** Below this alpha a pixel counts as see-through. */
 const CLEAR_ALPHA = 16;
 /** A picture whose see-through share is above this has a transparent background. */
 const TRANSPARENT_SHARE = 0.02;
+/** Tones this close to the middle one (of 255) are the same colour, give or take smoothing. */
+const SAME_TONE = 32;
+/** More than this share in other tones is a second colour, however small (a glyph on a tile). */
+const OTHER_TONE_SHARE = 0.01;
+/** Lighter than this on white is not a dark shape. */
+const LIGHT_TONE = 128;
+/** Under this many pixels on its longer side a picture shows its steps in the shadow. */
+export const SMALL_PICTURE_PX = 64;
+
+export interface PixelSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A picture file, read. */
+export interface LoadedPicture {
+  /** What the shadow is made from: opaque, transparency already read as shape or as white. */
+  readonly image: RasterImage;
+  /** The same pixels as the file has them, transparency and all, for "As given". */
+  readonly original: RasterImage;
+  /** The file's own size when it is too small to draw a smooth outline from, else null. */
+  readonly small: PixelSize | null;
+}
+
+/** Read a picture file into pixels. Rejects with a sentence for the person. */
+export async function readPictureFile(file: File): Promise<LoadedPicture> {
+  const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+  let source: Blob & { readonly name?: string } = file;
+  if (svg) {
+    const sized = sizeSvg(await file.text(), MAX_RASTER_SIZE);
+    if (sized !== null) source = new Blob([sized], { type: 'image/svg+xml' });
+  }
+  const img = await loadImageFromFile(source, file.name);
+  const original = rasterise(img);
+  return {
+    image: flattenAlpha(original),
+    original,
+    small: svg ? null : smallSize({ width: img.naturalWidth, height: img.naturalHeight }),
+  };
+}
+
+/** `size` when it is too small for a smooth outline. */
+export function smallSize(size: PixelSize): PixelSize | null {
+  return Math.max(size.width, size.height) < SMALL_PICTURE_PX ? size : null;
+}
 
 /** Load an `HTMLImageElement` from a file. */
-export async function loadImageFromFile(file: Blob & { readonly name?: string }): Promise<HTMLImageElement> {
+export async function loadImageFromFile(file: Blob, name = ''): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   try {
     return await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -16,7 +62,7 @@ export async function loadImageFromFile(file: Blob & { readonly name?: string })
         resolve(img);
       };
       img.onerror = (): void => {
-        reject(new Error(`${file.name ?? 'That file'} isn't a picture this browser can open.`));
+        reject(new Error(`${name || 'That file'} isn't a picture this browser can open.`));
       };
       img.src = url;
     });
@@ -26,14 +72,87 @@ export async function loadImageFromFile(file: Blob & { readonly name?: string })
   }
 }
 
+/** CSS pixels per unit of an SVG length. */
+const PX_PER_UNIT: Readonly<Record<string, number>> = {
+  '': 1,
+  px: 1,
+  pt: 96 / 72,
+  pc: 16,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+};
+
+/** An SVG length in pixels; null for a share of the page ("100%"), nothing, or no size at all. */
+function svgLength(value: string | null): number | null {
+  const [, digits = '', unit = ''] = /^\s*\+?([\d.]+)\s*([a-z]*)\s*$/i.exec(value ?? '') ?? [];
+  const px = Number(digits) * (PX_PER_UNIT[unit.toLowerCase()] ?? NaN);
+  return Number.isFinite(px) && px > 0 ? px : null;
+}
+
+export interface SvgSize extends PixelSize {
+  /** Set when the drawing has no usable viewBox: without one, a new size would crop, not scale. */
+  readonly viewBox?: string;
+}
+
 /**
- * Rasterise an `HTMLImageElement` into RGBA pixel data, downscaled so the
- * longest side ≤ `maxSize`.
- *
- * A picture with a transparent background (a PNG cut-out) is read by its
- * alpha: whatever is opaque is the shape, whatever its colour, so a white
- * logo on a transparent ground works as well as a black one. The result is
- * always opaque grey, so the threshold acts on it like on any photo.
+ * The size to draw an SVG at: its own shape (width and height, else the viewBox), the longer side
+ * `longPx`. Browsers disagree on a drawing with only a viewBox, and draw one of size 0 as nothing.
+ */
+export function svgSize(
+  widthAttr: string | null,
+  heightAttr: string | null,
+  viewBoxAttr: string | null,
+  longPx: number,
+): SvgSize {
+  const box = (viewBoxAttr ?? '')
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  const [, , boxW = 0, boxH = 0] = box;
+  const hasBox = box.length === 4 && box.every(Number.isFinite) && boxW > 0 && boxH > 0;
+  const w = svgLength(widthAttr);
+  const h = svgLength(heightAttr);
+  let shape: PixelSize;
+  if (w !== null && h !== null) shape = { width: w, height: h };
+  else if (hasBox) shape = { width: boxW, height: boxH };
+  // What a browser gives a drawing that does not say.
+  else shape = { width: w ?? 300, height: h ?? 150 };
+  const scale = longPx / Math.max(shape.width, shape.height);
+  return {
+    width: Math.max(1, Math.round(shape.width * scale)),
+    height: Math.max(1, Math.round(shape.height * scale)),
+    ...(hasBox ? {} : { viewBox: `0 0 ${String(shape.width)} ${String(shape.height)}` }),
+  };
+}
+
+/** `source` with an explicit size (`svgSize`), or null when it cannot be read as an SVG. */
+function sizeSvg(source: string, longPx: number): string | null {
+  const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (root.localName !== 'svg' || doc.querySelector('parsererror')) return null;
+  const size = svgSize(
+    root.getAttribute('width'),
+    root.getAttribute('height'),
+    root.getAttribute('viewBox'),
+    longPx,
+  );
+  const width = String(size.width);
+  const height = String(size.height);
+  root.setAttribute('width', width);
+  root.setAttribute('height', height);
+  // A size in the style wins over the attributes.
+  root.setAttribute(
+    'style',
+    `${root.getAttribute('style') ?? ''};width:${width}px;height:${height}px`,
+  );
+  if (size.viewBox !== undefined) root.setAttribute('viewBox', size.viewBox);
+  return new XMLSerializer().serializeToString(doc);
+}
+
+/**
+ * The pixels of an `HTMLImageElement`, transparency kept, downscaled so the longer side ≤
+ * `maxSize`.
  */
 export function rasterise(img: HTMLImageElement, maxSize = MAX_RASTER_SIZE): RasterImage {
   const naturalW = img.naturalWidth;
@@ -51,27 +170,82 @@ export function rasterise(img: HTMLImageElement, maxSize = MAX_RASTER_SIZE): Ras
   if (!ctx) throw new Error('This browser cannot read pictures.');
   ctx.drawImage(img, 0, 0, width, height);
   const { data } = ctx.getImageData(0, 0, width, height);
-  return flattenAlpha({ width, height, data });
+  return { width, height, data };
 }
 
-/** See `rasterise`: alpha becomes the shape when the background is transparent; otherwise composite on white. */
+/** The see-through pixels' share and the strongest alpha in the picture. */
+function alphaOf({ data }: RasterImage): { readonly clearShare: number; readonly max: number } {
+  let clear = 0;
+  let max = 0;
+  for (let k = 3; k < data.length; k += 4) {
+    const a = data[k] ?? 255;
+    if (a < CLEAR_ALPHA) clear++;
+    if (a > max) max = a;
+  }
+  return { clearShare: clear / Math.max(1, data.length / 4), max };
+}
+
+/**
+ * Whether a picture's shape is its alpha: whatever is not see-through, whatever its colour. True
+ * of a cut-out in one tone (a white logo works as well as a black one). Not true when the opaque
+ * part has a drawing of its own, such as a black sign on a white tile with clear corners. A cut-out
+ * with nothing dark in it is its alpha too: on white it would vanish.
+ */
+export function alphaIsShape(image: RasterImage): boolean {
+  const { data } = image;
+  const { clearShare, max } = alphaOf(image);
+  if (clearShare <= TRANSPARENT_SHARE || max === 0) return false;
+  const tones = new Uint32Array(256);
+  let solid = 0;
+  for (let k = 0; k < data.length; k += 4) {
+    // The smoothed rim of a shape says little of its colour.
+    if ((data[k + 3] ?? 255) < max / 2) continue;
+    const tone =
+      0.2126 * (data[k] ?? 0) + 0.7152 * (data[k + 1] ?? 0) + 0.0722 * (data[k + 2] ?? 0);
+    const i = Math.round(tone);
+    tones[i] = (tones[i] ?? 0) + 1;
+    solid++;
+  }
+  const toneAt = (share: number): number => {
+    let seen = 0;
+    for (let t = 0; t < 256; t++) {
+      seen += tones[t] ?? 0;
+      if (seen > share * solid) return t;
+    }
+    return 255;
+  };
+  if (toneAt(OTHER_TONE_SHARE) >= LIGHT_TONE) return true;
+  const middle = toneAt(0.5);
+  let other = 0;
+  for (let t = 0; t < 256; t++) if (Math.abs(t - middle) > SAME_TONE) other += tones[t] ?? 0;
+  return other / solid <= OTHER_TONE_SHARE;
+}
+
+/**
+ * An opaque picture for the threshold: alpha becomes the shape where `alphaIsShape`, otherwise the
+ * picture is laid on white. Alpha counts against the picture's strongest, so a logo saved at 40 %
+ * opacity is as dark as one saved at full.
+ */
 export function flattenAlpha(image: RasterImage): RasterImage {
   const { width, height, data } = image;
-  const count = width * height;
-  let clear = 0;
-  for (let i = 0; i < count; i++) if ((data[i * 4 + 3] ?? 255) < CLEAR_ALPHA) clear++;
-  const cutOut = clear / count > TRANSPARENT_SHARE;
-  const out = new Uint8ClampedArray(count * 4);
-  for (let i = 0; i < count; i++) {
-    const k = i * 4;
-    const a = (data[k + 3] ?? 255) / 255;
+  const shape = alphaIsShape(image);
+  const { max } = alphaOf(image);
+  const out = new Uint8ClampedArray(data.length);
+  for (let k = 0; k < data.length; k += 4) {
+    const a = max === 0 ? 0 : (data[k + 3] ?? 255) / max;
     for (let c = 0; c < 3; c++) {
       const v = data[k + c] ?? 255;
-      out[k + c] = cutOut ? 255 * (1 - a) : v * a + 255 * (1 - a);
+      out[k + c] = shape ? 255 * (1 - a) : v * a + 255 * (1 - a);
     }
     out[k + 3] = 255;
   }
   return { width, height, data: out };
+}
+
+/** Whether any of the picture lets the ground behind it through. */
+export function isSeeThrough({ data }: RasterImage): boolean {
+  for (let k = 3; k < data.length; k += 4) if ((data[k] ?? 255) < 255) return true;
+  return false;
 }
 
 /** The picture with light and dark swapped. */

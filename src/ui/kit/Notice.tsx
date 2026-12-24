@@ -1,6 +1,7 @@
 /**
  * A banner: a bold lead, its words and up to two pills (the insert generator's Notice). A note can
- * be hidden with its ×; an error cannot unless it blocks nothing.
+ * be hidden with its ×; an error cannot unless it blocks nothing. An error is an alert: it is read
+ * out the moment it appears.
  */
 
 import { type JSX, type ReactNode } from 'react';
@@ -30,7 +31,12 @@ export function Notice({
   onClose,
 }: NoticeProps): JSX.Element {
   return (
-    <div className="k-notice" data-tone={tone} data-closable={onClose ? 'true' : undefined}>
+    <div
+      className="k-notice"
+      role={tone === 'error' ? 'alert' : undefined}
+      data-tone={tone}
+      data-closable={onClose ? 'true' : undefined}
+    >
       <p className="k-notice__text">
         <strong>{title}</strong> {children}
       </p>

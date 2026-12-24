@@ -10,6 +10,7 @@
  */
 
 import { type JSX, type ReactNode, useId, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { checkNumber, formatNumber } from './fieldRules';
 
 export interface SliderProps {
@@ -192,8 +193,6 @@ export function NumberField({
           onBack={(): void => {
             setDraft(null);
             onCommit(fallback);
-            // The button goes with the difference: keep the keyboard in the field.
-            document.getElementById(id)?.focus();
           }}
         />
       )}
@@ -211,7 +210,10 @@ export function ChangedDot(): JSX.Element {
   );
 }
 
-/** "Back to <default>": the way back for one changed setting. */
+/**
+ * "Back to <default>": the way back for one changed setting. The button goes with the difference,
+ * so the keyboard moves to the field it was for: the box, the slider, or the choice now pressed.
+ */
 export function BackTo({
   words,
   name,
@@ -226,7 +228,11 @@ export function BackTo({
       type="button"
       className="link k-back"
       aria-label={`Back to ${words} for ${name}`}
-      onClick={onBack}
+      onClick={(event): void => {
+        const field = event.currentTarget.closest('.k-field');
+        flushSync(onBack);
+        field?.querySelector<HTMLElement>('input, [aria-pressed="true"]')?.focus();
+      }}
     >
       {`Back to ${words}`}
     </button>

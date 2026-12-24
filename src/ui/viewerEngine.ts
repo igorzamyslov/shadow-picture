@@ -171,6 +171,9 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   world.background = colors.room.clone();
   const camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 1, 10000);
   const controls = new OrbitControls(camera, renderer.domElement);
+  // OrbitControls takes every touch (`touch-action: none`), and the frame fills a phone's screen, so
+  // the page could not be scrolled past it. A finger moving up or down scrolls; sideways turns.
+  renderer.domElement.style.touchAction = 'pan-y';
   controls.enableDamping = true;
   controls.dampingFactor = 0.12;
   /** The person turned or zoomed: a resize keeps their camera instead of fitting the board again. */

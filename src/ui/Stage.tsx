@@ -1,8 +1,9 @@
 /**
  * The stage, the insert generator's order: the status heading (the page's one h1) with the Lamp
- * switch at its right end, the notes that need attention, the 3D frame, then the caption row under
- * the frame with the outline chips and Reset view at its right end. A loading message takes its
- * own pill over the frame.
+ * switch at its right end, an error that stops the next step, the 3D frame, the caption row under the
+ * frame with the outline chips and Reset view at its right end, then the notes. A loading message
+ * takes its own pill over the frame. On a short screen the frame gives way first, then the stage
+ * scrolls, so no control is ever cut off.
  */
 
 import { type JSX, type ReactNode } from 'react';
@@ -27,6 +28,9 @@ export interface StageProps {
   readonly action?: ReactNode;
   readonly lampOn: boolean;
   readonly onLamp: (on: boolean) => void;
+  /** An error in the way of the next step, over the frame. */
+  readonly banner?: ReactNode;
+  /** Under the caption. */
   readonly notes: ReactNode;
   readonly viewer: ReactNode;
   /** A one-line message over the frame (working, no result yet). */
@@ -36,6 +40,8 @@ export interface StageProps {
   readonly onResetView: () => void;
   /** Read out politely when it changes: the status in words. */
   readonly announce: string;
+  /** Read out at once when it appears: a failure and what to do about it. */
+  readonly alert: string;
 }
 
 export function Stage(props: StageProps): JSX.Element {
@@ -67,8 +73,11 @@ export function Stage(props: StageProps): JSX.Element {
         <p className="visually-hidden" aria-live="polite">
           {props.announce}
         </p>
+        <p className="visually-hidden" role="alert">
+          {props.alert}
+        </p>
       </div>
-      {props.notes}
+      {props.banner}
       <div className="frame" data-lamp={props.lampOn ? 'on' : 'off'}>
         {props.viewer}
         {props.pill !== null && (
@@ -93,7 +102,11 @@ export function Stage(props: StageProps): JSX.Element {
               aria-pressed={o.pressed}
               onClick={o.onToggle}
             >
-              <span className="k-chip__swatch" style={{ ['--swatch' as string]: `var(${o.swatch})` }} aria-hidden="true" />
+              <span
+                className="k-chip__swatch"
+                style={{ ['--swatch' as string]: `var(${o.swatch})` }}
+                aria-hidden="true"
+              />
               {o.label}
             </button>
           ))}
@@ -102,6 +115,7 @@ export function Stage(props: StageProps): JSX.Element {
           </Button>
         </span>
       </div>
+      {props.notes}
     </div>
   );
 }

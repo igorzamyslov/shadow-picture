@@ -10,7 +10,17 @@
  * the 3D view). A first visit, with no picture yet, shows its own stage.
  */
 
-import { type JSX, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  type ComponentType,
+  type JSX,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { placeSilhouette } from './core/mosaic';
 import { type Mask, type RasterImage, binarize, gridAtResolution } from './core/raster';
 import { defaultScene } from './core/scene';
@@ -20,31 +30,59 @@ import {
   downloadBlob,
   dragHasFiles,
   invertRaster,
-  loadImageFromFile,
+  isSeeThrough,
+  type LoadedPicture,
   looksInverted,
   maskToDataUrl,
   pictureFrom,
+  type PixelSize,
   rasterToDataUrl,
-  rasterise,
+  readPictureFile,
 } from './io/imageLoader';
 import { baseName, zip } from './io/zip';
 import { Controls } from './ui/Controls';
 import { EmptyState } from './ui/EmptyState';
+import { clampTo, lampReach } from './ui/fieldRules';
 import { Header } from './ui/Header';
 import { NOT_A_PICTURE, type PictureView } from './ui/ImageDrop';
 import { Button } from './ui/kit/Button';
-import { Notice } from './ui/kit/Notice';
-import { STATUS_TITLE_ID, type StatusTone } from './ui/kit/StatusHeading';
+import { Notice, type NoticeChoice } from './ui/kit/Notice';
+import { focusStatus } from './ui/kit/statusFocus';
+import { type StatusTone } from './ui/kit/StatusHeading';
+import { lampFits, lampProblems } from './ui/lampRules';
 import { loadSettings, saveSettings } from './ui/persist';
 import { boardMask, fitMask, headExample, heartExample, maskOutline } from './ui/pictures';
 import { Readout } from './ui/Readout';
 import { type Settings, resetKeys } from './ui/settings';
 import { Stage, type OutlineChip } from './ui/Stage';
-import { type NoteAction, failureWords, summarise } from './ui/summary';
+import { type StageNote, StageNotes } from './ui/StageNotes';
+import { type FailureFix, type NoteAction, failureWords, noteKey, summarise } from './ui/summary';
 import { useTheme } from './ui/theme';
 import { useSolver } from './ui/useSolver';
-import { Viewer3D } from './ui/Viewer3D';
+import { type Viewer3DProps } from './ui/Viewer3D';
+import { ViewerBoundary } from './ui/ViewerBoundary';
 import { type ViewerOutlines } from './ui/viewerEngine';
+
+/**
+ * three.js is two thirds of the app and nothing shows it before there is a picture, so it comes on
+ * its own: fetched as soon as a picture is chosen, while the blocks are worked out.
+ */
+let viewerChunk: Promise<{ readonly default: ComponentType<Viewer3DProps> }> | null = null;
+function loadViewer(): NonNullable<typeof viewerChunk> {
+  viewerChunk ??= import('./ui/Viewer3D').then(
+    (m) => ({ default: m.Viewer3D }),
+    (e: unknown) => {
+      // A fetch ahead that failed is tried again when the view is drawn.
+      viewerChunk = null;
+      throw e;
+    },
+  );
+  return viewerChunk;
+}
+const Viewer3D = lazy(loadViewer);
+const preloadViewer = (): void => {
+  loadViewer().catch(() => undefined);
+};
 
 const SOLVE_DEBOUNCE_MS = 250;
 /** Outline overlays are drawn from a ~1 mm mask: finer than the line, far fewer segments. */
@@ -60,9 +98,7 @@ const INPUTS_OF = new WeakMap<SolveOptions, readonly [Picture | null, Picture | 
 
 /** The slice of `src/export` this file relies on, stated so the contract is explicit. */
 interface KitModule {
-  readonly buildKit: (
-    assembly: Assembly,
-  ) => readonly {
+  readonly buildKit: (assembly: Assembly) => readonly {
     readonly name: string;
     readonly content: string | ArrayBuffer;
     readonly mime: string;
@@ -71,23 +107,39 @@ interface KitModule {
 
 interface Picture {
   readonly name: string;
-  /** As given, transparency flattened. */
+  /** As the shadow is made from it: opaque, transparency read as shape or as white. */
   readonly image: RasterImage;
+  /** As given. */
   readonly originalUrl: string;
+  readonly seeThrough: boolean;
+  /** The file's size when it is too small for a smooth outline. */
+  readonly small: PixelSize | null;
   /** Light shape on dark: swap light and dark before the threshold. */
   readonly invert: boolean;
   /** The invert was the app's guess, not the person's: say so. */
   readonly guessedInvert: boolean;
 }
 
-function makePicture(name: string, image: RasterImage, threshold: number): Picture {
+function makePicture(name: string, loaded: LoadedPicture, threshold: number): Picture {
+  const { image, original, small } = loaded;
   const invert = looksInverted(binarize(image, threshold));
-  return { name, image, originalUrl: rasterToDataUrl(image), invert, guessedInvert: invert };
+  return {
+    name,
+    image,
+    originalUrl: rasterToDataUrl(original),
+    seeThrough: isSeeThrough(original),
+    small,
+    invert,
+    guessedInvert: invert,
+  };
 }
 
 async function readPicture(file: File, threshold: number): Promise<Picture> {
-  const img = await loadImageFromFile(file);
-  return makePicture(file.name || 'Pasted picture', rasterise(img), threshold);
+  return makePicture(file.name || 'Pasted picture', await readPictureFile(file), threshold);
+}
+
+function examplePicture(name: string, image: RasterImage, threshold: number): Picture {
+  return makePicture(name, { image, original: image, small: null }, threshold);
 }
 
 function maskOf(picture: Picture | null, threshold: number): Mask | null {
@@ -97,7 +149,12 @@ function maskOf(picture: Picture | null, threshold: number): Mask | null {
 
 function view(picture: Picture | null, mask: Mask | null): PictureView | null {
   return picture && mask
-    ? { name: picture.name, originalUrl: picture.originalUrl, maskUrl: maskToDataUrl(mask) }
+    ? {
+        name: picture.name,
+        originalUrl: picture.originalUrl,
+        seeThrough: picture.seeThrough,
+        maskUrl: maskToDataUrl(mask),
+      }
     : null;
 }
 
@@ -177,6 +234,12 @@ export function App(): JSX.Element {
   const solver = useSolver();
   const { request } = solver;
   const lastAssembly = solver.result?.assembly ?? null;
+  /**
+   * Reading a file takes as long as the file is big, so a small one dropped second can be ready
+   * first. Each choice takes a number, and only the newest may land.
+   */
+  const pictureChoice = useRef(0);
+  const silhouetteChoice = useRef(0);
 
   useEffect(() => {
     saveSettings(settings);
@@ -199,9 +262,9 @@ export function App(): JSX.Element {
       board: base.board,
       lamp: {
         ...base.lamp,
-        // A manual lamp left over from a larger board would fail validation.
-        x: Math.max(-width / 2, Math.min(width / 2, lampX)),
-        y: Math.max(-height / 2, Math.min(height / 2, lampY)),
+        // A lamp placed on a larger board stays at the edge of this one; the fields show it there.
+        x: clampTo(lampX, lampReach(width)),
+        y: clampTo(lampY, lampReach(height)),
         heightMm: lampHeightMm,
         glassDiameterMm,
         emitterLateralMm,
@@ -284,8 +347,11 @@ export function App(): JSX.Element {
   ]);
 
   const { pieces, clusterSize, gapMm, seed, autoLamp, tileStyle } = settings;
+  // Lamp fields that do not go together cannot be solved: they wait for the person, with the fix.
+  const lampOk = lampFits(settings);
+  const lampProblem = lampOk ? undefined : lampProblems(settings)[0];
   const options = useMemo((): SolveOptions | null => {
-    if (!target) return null;
+    if (!target || !lampOk) return null;
     const made: SolveOptions = {
       scene,
       target,
@@ -301,6 +367,7 @@ export function App(): JSX.Element {
   }, [
     scene,
     target,
+    lampOk,
     silhouetteBoard,
     tileStyle,
     pieces,
@@ -345,14 +412,17 @@ export function App(): JSX.Element {
 
   const loadPicture = useCallback(
     (file: File): void => {
+      const choice = ++pictureChoice.current;
       setPictureError(null);
+      preloadViewer();
       readPicture(file, threshold).then(
         (p) => {
+          if (choice !== pictureChoice.current) return;
           setPicture(p);
           setHiddenNotes(new Set());
         },
         (e: unknown) => {
-          setPictureError(message(e));
+          if (choice === pictureChoice.current) setPictureError(message(e));
         },
       );
     },
@@ -360,19 +430,41 @@ export function App(): JSX.Element {
   );
 
   const loadSilhouette = (file: File): void => {
+    const choice = ++silhouetteChoice.current;
     setSilhouetteError(null);
-    readPicture(file, threshold).then(setSilhouette, (e: unknown) => {
-      setSilhouetteError(message(e));
-    });
+    readPicture(file, threshold).then(
+      (p) => {
+        if (choice === silhouetteChoice.current) setSilhouette(p);
+      },
+      (e: unknown) => {
+        if (choice === silhouetteChoice.current) setSilhouetteError(message(e));
+      },
+    );
+  };
+
+  const removeSilhouette = (): void => {
+    silhouetteChoice.current++;
+    setSilhouetteError(null);
+    setSilhouette(null);
   };
 
   const loadExample = (withHeart: boolean): void => {
+    pictureChoice.current++;
+    silhouetteChoice.current++;
+    preloadViewer();
     setPictureError(null);
     setSilhouetteError(null);
     setHiddenNotes(new Set());
-    setPicture(makePicture('Head (example)', headExample(), threshold));
-    setSilhouette(withHeart ? makePicture('Heart (example)', heartExample(), threshold) : null);
+    setPicture(examplePicture('Head (example)', headExample(), threshold));
+    setSilhouette(withHeart ? examplePicture('Heart (example)', heartExample(), threshold) : null);
   };
+
+  // The first picture replaces the whole stage, and the button that chose it: the keyboard moves
+  // to the heading that says what is happening.
+  const hasPicture = picture !== null;
+  useEffect(() => {
+    if (hasPicture) focusStatus();
+  }, [hasPicture]);
 
   // A picture dropped anywhere on the page, or pasted, is the picture. The
   // silhouette field takes its own drops and stops them reaching here; while a
@@ -443,20 +535,29 @@ export function App(): JSX.Element {
     solver.result !== null &&
     solver.result.options === options &&
     !solver.busy &&
-    solver.error === null
+    solver.failure === null
       ? solver.result.assembly
       : null;
 
+  const shownOptions = solver.result?.options;
+  const elapsedMs = solver.result?.elapsedMs ?? null;
+  const solvedAutoLamp = shownOptions?.autoLamp ?? true;
   const summary = useMemo(
-    () =>
-      lastAssembly ? summarise(lastAssembly, boardLongMm, solver.result?.elapsedMs ?? null) : null,
-    [lastAssembly, boardLongMm, solver.result?.elapsedMs],
+    () => (lastAssembly ? summarise(lastAssembly, { elapsedMs, autoLamp: solvedAutoLamp }) : null),
+    [lastAssembly, elapsedMs, solvedAutoLamp],
   );
+
+  // A failure is this request's or nothing: while a new one waits, the old one is history.
+  const failure =
+    solver.failure !== null && solver.failure.options === options && !solver.busy
+      ? failureWords(solver.failure.message, silhouette !== null)
+      : null;
 
   const downloadBlocked = ((): string | undefined => {
     if (!picture) return 'Choose a picture first.';
     if (downloading) return 'The kit is being prepared.';
-    if (solver.error !== null && !solver.busy) return "The blocks couldn't be worked out.";
+    if (lampProblem) return 'The lamp needs a change first.';
+    if (failure) return "The blocks couldn't be worked out.";
     if (!current) return 'Wait until the blocks are worked out.';
     if (current.pieces.length === 0) return 'There are no blocks to print.';
     if (current === lastAssembly && summary?.blocked !== undefined) return summary.blocked;
@@ -485,23 +586,68 @@ export function App(): JSX.Element {
   };
 
   // --- the status heading --------------------------------------------------
-  const pending =
-    options !== null &&
-    (solver.busy || solver.result?.options !== options) &&
-    solver.error === null;
+  const pending = options !== null && failure === null && (solver.busy || shownOptions !== options);
   const slow = useLate(pending, QUIET_SOLVE_MS);
   const seconds = useSeconds(pending);
-  const failed = solver.error !== null && !solver.busy;
   // The shown result is for another picture or silhouette: its heading would be about the old one.
-  const shownInputs = solver.result ? INPUTS_OF.get(solver.result.options) : undefined;
-  const newPicture = pending && (shownInputs?.[0] !== picture || shownInputs[1] !== silhouette);
+  const shownInputs = shownOptions ? INPUTS_OF.get(shownOptions) : undefined;
+  const otherPicture = shownInputs?.[0] !== picture;
+  const otherInputs = otherPicture || shownInputs[1] !== silhouette;
+  const newPicture = pending && otherInputs;
+  // A silhouette that failed leaves the blocks of the picture in view; another picture's go.
+  const shown = failure && otherPicture ? null : solver.result;
+
+  const invertPicture = (invert: boolean): void => {
+    if (picture) setPicture({ ...picture, invert, guessedInvert: false });
+  };
+  const invertSilhouette = (invert: boolean): void => {
+    if (silhouette) setSilhouette({ ...silhouette, invert, guessedInvert: false });
+  };
+
+  const fixes: Record<FailureFix, NoticeChoice> = {
+    retry: {
+      label: 'Retry',
+      onClick: (): void => {
+        if (options) request(options);
+      },
+    },
+    'invert-picture': {
+      label: 'Invert the picture',
+      onClick: (): void => {
+        invertPicture(!picture?.invert);
+      },
+    },
+    'invert-silhouette': {
+      label: 'Invert the silhouette',
+      onClick: (): void => {
+        invertSilhouette(!silhouette?.invert);
+      },
+    },
+    'remove-silhouette': { label: 'Remove the silhouette', onClick: removeSilhouette },
+  };
+
   let tone: StatusTone;
   let title: string;
   let line: string | undefined;
-  if (failed) {
+  /** What the heading asks for, beside it. */
+  let choices: readonly NoticeChoice[] = [];
+  if (lampProblem) {
+    tone = 'warn';
+    title = 'The lamp needs a change first';
+    line = lampProblem.text;
+    choices = [
+      {
+        label: lampProblem.fix.label,
+        onClick: (): void => {
+          patch(lampProblem.fix.patch);
+        },
+      },
+    ];
+  } else if (failure) {
     tone = 'error';
-    title = "The blocks couldn't be worked out";
-    line = failureWords(solver.error);
+    title = failure.title;
+    line = failure.line;
+    choices = failure.fixes.map((f) => fixes[f]);
   } else if (!summary || newPicture || (slow && pending)) {
     tone = 'info';
     title = summary && !newPicture ? 'Updating the blocks…' : 'Working out the blocks…';
@@ -517,17 +663,86 @@ export function App(): JSX.Element {
 
   const shownDownload = downloaded !== null && downloaded.for === current ? downloaded : null;
 
+  const announce = ((): string => {
+    if (tone === 'info' || tone === 'error') return '';
+    if (lampProblem) return `${title}. ${lampProblem.text}`;
+    return shownDownload !== null ? `${title}. Kit downloaded.` : title;
+  })();
+
   const runNote = (action: NoteAction): void => {
-    if (action.kind === 'board') patch({ boardLongMm: action.boardLongMm });
-    else setSilhouette(null);
-    // The note and its button go: the keyboard moves to the heading that will say what happened.
-    document.getElementById(STATUS_TITLE_ID)?.focus();
+    switch (action.kind) {
+      case 'board':
+        patch({ boardLongMm: action.boardLongMm });
+        break;
+      case 'auto-lamp':
+        patch({ autoLamp: true });
+        break;
+      case 'remove-silhouette':
+        removeSilhouette();
+        break;
+    }
   };
 
-  const notes =
-    summary && !failed && !newPicture
-      ? summary.notes.filter((n) => !hiddenNotes.has(n.title + n.text))
-      : [];
+  const hideNote = (key: string) => (): void => {
+    setHiddenNotes((was) => new Set([...was, key]));
+  };
+  const notes: StageNote[] = [];
+  if (shownDownload !== null) {
+    notes.push({
+      key: 'downloaded',
+      tone: 'info',
+      title: 'Kit downloaded.',
+      text: `${shownDownload.file} has the blocks to print, a template to place them by, the gnomon and a guide. Start with assembly.md.`,
+      onHide: (): void => {
+        setDownloaded(null);
+      },
+    });
+  }
+  if (picture?.guessedInvert && !hiddenNotes.has('inverted')) {
+    notes.push({
+      key: 'inverted',
+      tone: 'info',
+      title: 'Light on dark?',
+      text: 'This picture looks like a light shape on a dark ground, so it was inverted.',
+      secondary: {
+        label: 'Keep it as it was',
+        onClick: (): void => {
+          invertPicture(false);
+        },
+      },
+      onHide: hideNote('inverted'),
+    });
+  }
+  if (picture?.small && !hiddenNotes.has('small')) {
+    const { width, height } = picture.small;
+    notes.push({
+      key: 'small',
+      tone: 'info',
+      title: 'This picture is very small.',
+      text: `It is ${String(width)} × ${String(height)} pixels, so the shadow's outline has steps. A bigger copy of it gives a smoother one.`,
+      onHide: hideNote('small'),
+    });
+  }
+  if (summary && !failure && !lampProblem && !newPicture) {
+    for (const n of summary.notes) {
+      const { action } = n;
+      const key = noteKey(n);
+      if (hiddenNotes.has(key)) continue;
+      notes.push({
+        key,
+        tone: 'warn',
+        title: n.title,
+        text: n.text,
+        primary: action && {
+          label: action.label,
+          onClick: (): void => {
+            runNote(action);
+          },
+        },
+        onHide: hideNote(key),
+      });
+    }
+  }
   const silhouetteChip: OutlineChip[] =
     silhouette !== null
       ? [
@@ -547,108 +762,65 @@ export function App(): JSX.Element {
       tone={tone}
       title={title}
       line={line}
-      announce={tone === 'info' ? '' : shownDownload !== null ? `${title}. Kit downloaded.` : title}
-      action={
-        failed && options ? (
-          <Button
-            variant="secondary"
-            icon="refresh"
-            onClick={(): void => {
-              request(options);
-            }}
-          >
-            Retry
-          </Button>
-        ) : undefined
-      }
+      announce={announce}
+      alert={tone === 'error' ? `${title}. ${line}` : ''}
+      action={choices.map((c) => (
+        <Button
+          key={c.label}
+          variant="secondary"
+          icon={c.label === fixes.retry.label ? 'refresh' : undefined}
+          onClick={(): void => {
+            c.onClick();
+            // The button goes with the problem: the heading says what came of it.
+            focusStatus();
+          }}
+        >
+          {c.label}
+        </Button>
+      ))}
       lampOn={lampOn}
       onLamp={setLampOn}
-      notes={
-        notes.length > 0 ||
-        downloadError !== null ||
-        picture.guessedInvert ||
-        shownDownload !== null ? (
-          <div className="notes">
-            {shownDownload !== null && (
-              <Notice
-                tone="info"
-                title="Kit downloaded."
-                onClose={(): void => {
-                  setDownloaded(null);
-                }}
-              >
-                {`${shownDownload.file} has the blocks to print, a template to place them by, the gnomon and a guide. Start with assembly.md.`}
-              </Notice>
-            )}
-            {downloadError !== null && (
-              <Notice
-                tone="error"
-                title="The kit couldn't be made."
-                primary={{ label: 'Try again', onClick: (): void => void download() }}
-                onClose={(): void => {
-                  setDownloadError(null);
-                }}
-              >
-                {downloadError}
-              </Notice>
-            )}
-            {picture.guessedInvert && (
-              <Notice
-                tone="info"
-                title="Light on dark?"
-                secondary={{
-                  label: 'Keep it as it was',
-                  onClick: (): void => {
-                    setPicture({ ...picture, invert: false, guessedInvert: false });
-                  },
-                }}
-                onClose={(): void => {
-                  setPicture({ ...picture, guessedInvert: false });
-                }}
-              >
-                This picture looks like a light shape on a dark ground, so it was inverted.
-              </Notice>
-            )}
-            {notes.map((n) => (
-              <Notice
-                key={n.title + n.text}
-                tone="warn"
-                title={n.title}
-                primary={
-                  n.action
-                    ? {
-                        label: n.action.label,
-                        onClick: (): void => {
-                          if (n.action) runNote(n.action);
-                        },
-                      }
-                    : undefined
-                }
-                onClose={(): void => {
-                  setHiddenNotes(new Set([...hiddenNotes, n.title + n.text]));
-                }}
-              >
-                {n.text}
-              </Notice>
-            ))}
-          </div>
+      banner={
+        downloadError !== null ? (
+          <Notice
+            tone="error"
+            title="The kit couldn't be made."
+            primary={{
+              label: 'Try again',
+              onClick: (): void => {
+                void download();
+                focusStatus();
+              },
+            }}
+            onClose={(): void => {
+              setDownloadError(null);
+              focusStatus();
+            }}
+          >
+            {downloadError}
+          </Notice>
         ) : null
       }
+      notes={<StageNotes notes={notes} />}
       viewer={
-        <Viewer3D
-          scene={scene}
-          assembly={lastAssembly}
-          litBoard={solver.result?.litBoard ?? null}
-          lampOn={lampOn}
-          outlines={outlines}
-          onBoardClick={settings.autoLamp ? null : placeLamp}
-          scheme={theme.scheme}
-          resetCount={resetCount}
-        />
+        <ViewerBoundary>
+          <Suspense fallback={<div className="viewer" />}>
+            <Viewer3D
+              scene={scene}
+              assembly={shown?.assembly ?? null}
+              litBoard={shown?.litBoard ?? null}
+              lampOn={lampOn}
+              outlines={outlines}
+              onBoardClick={settings.autoLamp ? null : placeLamp}
+              scheme={theme.scheme}
+              resetCount={resetCount}
+            />
+          </Suspense>
+        </ViewerBoundary>
       }
       pill={(!lastAssembly || newPicture) && pending ? 'Working out the blocks…' : null}
       caption={`${settings.autoLamp ? '' : `${coarse ? 'Tap' : 'Click'} the board to place the lamp. `}${
-        coarse ? 'Drag to turn, pinch to zoom.' : 'Drag to turn, scroll to zoom.'
+        coarse ? 'Drag sideways to turn, pinch to zoom.' : 'Drag to turn, scroll to zoom.'
       }`}
       outlines={[
         {
@@ -686,6 +858,7 @@ export function App(): JSX.Element {
         <aside className="ws-rail" aria-label="Picture and settings">
           <Controls
             settings={settings}
+            board={scene.board}
             onChange={patch}
             picture={pictureView}
             silhouette={silhouetteView}
@@ -693,9 +866,7 @@ export function App(): JSX.Element {
             silhouetteError={silhouetteError}
             onPicture={loadPicture}
             onSilhouette={loadSilhouette}
-            onClearSilhouette={(): void => {
-              setSilhouette(null);
-            }}
+            onClearSilhouette={removeSilhouette}
             onPictureReject={setPictureError}
             onSilhouetteReject={setSilhouetteError}
             onExample={loadExample}
@@ -704,19 +875,19 @@ export function App(): JSX.Element {
             }}
             invertPicture={picture?.invert ?? false}
             invertSilhouette={silhouette?.invert ?? false}
-            onInvertPicture={(invert): void => {
-              if (picture) setPicture({ ...picture, invert, guessedInvert: false });
-            }}
-            onInvertSilhouette={(invert): void => {
-              if (silhouette) setSilhouette({ ...silhouette, invert, guessedInvert: false });
-            }}
+            onInvertPicture={invertPicture}
+            onInvertSilhouette={invertSilhouette}
             theme={theme.choice}
             onTheme={theme.setChoice}
             onReset={(): void => {
               setSettings(resetKeys(settings));
             }}
             onRestore={setSettings}
-            details={summary ? <Readout summary={summary} stale={pending} /> : null}
+            details={
+              summary && shown ? (
+                <Readout summary={summary} stale={pending || failure !== null || !lampOk} />
+              ) : null
+            }
           />
         </aside>
         <main className="ws-stage">{stage}</main>

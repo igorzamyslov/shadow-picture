@@ -9,10 +9,12 @@ import { Icon, type IconName } from './icons';
 
 export interface ButtonProps {
   readonly variant?: 'primary' | 'secondary' | 'quiet' | 'soft';
-  readonly icon?: IconName;
+  readonly icon?: IconName | undefined;
   /** Present: the button is blocked and this says why. */
   readonly blockedReason?: string | undefined;
   readonly wide?: boolean;
+  /** Set on a button that shows or hides more: whether the rest is shown now. */
+  readonly expanded?: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
   readonly title?: string;
@@ -23,6 +25,7 @@ export function Button({
   icon,
   blockedReason,
   wide = false,
+  expanded,
   onClick,
   children,
   title,
@@ -34,6 +37,7 @@ export function Button({
       <button
         type="button"
         className={`k-btn k-btn--${variant}${wide ? ' k-btn--wide' : ''}`}
+        aria-expanded={expanded}
         aria-disabled={blocked ? 'true' : undefined}
         aria-describedby={blocked ? id : undefined}
         title={blocked ? blockedReason : title}

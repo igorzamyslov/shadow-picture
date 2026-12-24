@@ -330,6 +330,7 @@
 
 .k-status__lead {
   display: flex;
+  flex: 1 1 360px; /* a long line wraps in its own column before it pushes the controls to a new row */
   gap: var(--s-14);
   align-items: center;
   min-width: 0;

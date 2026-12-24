@@ -7,6 +7,7 @@
  */
 
 import { type DragEvent, type JSX, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { dragHasFiles, pictureFrom } from '../io/imageLoader';
 import { Button } from './kit/Button';
 import { Icon } from './kit/icons';
@@ -16,8 +17,10 @@ export const NOT_A_PICTURE = "That isn't a picture. Use a PNG, JPEG, GIF or WebP
 
 export interface PictureView {
   readonly name: string;
-  /** The picture as given (transparency flattened). */
+  /** The picture as given, transparency kept. */
   readonly originalUrl: string;
+  /** The picture has see-through parts: drawn on a chequered ground, where any colour shows. */
+  readonly seeThrough: boolean;
   /** The mask the solver sees (threshold applied, inverted if asked). */
   readonly maskUrl: string;
 }
@@ -48,6 +51,7 @@ export function ImageDrop({
   error,
 }: ImageDropProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [hovering, setHovering] = useState(false);
   const choose = (): void => inputRef.current?.click();
 
@@ -66,9 +70,16 @@ export function ImageDrop({
     setHovering(true);
   };
   const lower = label.toLowerCase();
+  const clear = (): void => {
+    if (!onClear) return;
+    flushSync(onClear);
+    // Remove goes with the picture: the keyboard moves to the button that takes a new one.
+    rootRef.current?.querySelector<HTMLElement>('.pic__empty button')?.focus();
+  };
 
   return (
     <div
+      ref={rootRef}
       className="pic"
       data-drop={kind}
       data-hover={hovering ? 'true' : undefined}
@@ -84,7 +95,11 @@ export function ImageDrop({
         <>
           <div className="pic__pair">
             <figure className="pic__thumb">
-              <img src={picture.originalUrl} alt={`${label} as given`} />
+              <img
+                src={picture.originalUrl}
+                alt={`${label} as given`}
+                data-see-through={picture.seeThrough ? 'true' : undefined}
+              />
               <figcaption>As given</figcaption>
             </figure>
             <figure className="pic__thumb">
@@ -103,7 +118,7 @@ export function ImageDrop({
               Change<span className="visually-hidden"> {lower}</span>
             </Button>
             {onClear && (
-              <Button variant="quiet" onClick={onClear}>
+              <Button variant="quiet" onClick={clear}>
                 Remove<span className="visually-hidden"> {lower}</span>
               </Button>
             )}

@@ -6,11 +6,9 @@
 
 import { type JSX, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons';
+import { STATUS_TITLE_ID } from './statusFocus';
 
 export type StatusTone = 'neutral' | 'info' | 'fit' | 'warn' | 'error';
-
-/** The h1's id: an action whose control goes away hands the focus here. */
-export const STATUS_TITLE_ID = 'status-title';
 
 const TONE_ICON: Record<StatusTone, IconName> = {
   neutral: 'image',

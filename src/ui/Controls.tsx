@@ -11,22 +11,23 @@
  */
 
 import { type JSX, type ReactNode, useEffect, useRef, useState } from 'react';
-import { MIN_SOLVE_GAP_MM } from '../core/solve';
+import { flushSync } from 'react-dom';
+import { type BoardExtents } from '../core/types';
 import { BackTo, ChangedDot, CheckRow, NumberField, Slider } from './Fields';
 import {
-  CLUSTER_MAX,
-  CLUSTER_MIN,
-  LAMP_MAX_MM,
-  LAMP_MIN_MM,
+  RANGES,
   checkNumber,
+  clampTo,
   clusterWords,
   gnomonProblem,
+  lampReach,
   piecesWords,
 } from './fieldRules';
 import { ImageDrop, type PictureView } from './ImageDrop';
 import { Button } from './kit/Button';
 import { Disclosure } from './kit/Disclosure';
 import { Segmented } from './kit/Segmented';
+import { lampProblems } from './lampRules';
 import { type ThemeChoice } from './persist';
 import {
   DEFAULT_SETTINGS,
@@ -35,7 +36,6 @@ import {
   changedCount,
   lampHeightFromGnomon,
 } from './settings';
-import { BOARD_MAX_MM, BOARD_MIN_MM } from './summary';
 
 const TILE_STYLE_WORDS: Record<Settings['tileStyle'], string> = {
   shards: 'Shards',
@@ -44,6 +44,8 @@ const TILE_STYLE_WORDS: Record<Settings['tileStyle'], string> = {
 
 export interface ControlsProps {
   readonly settings: Settings;
+  /** The board, as wide and high as the picture makes it: where a lamp can stand. */
+  readonly board: BoardExtents;
   readonly onChange: (patch: Partial<Settings>) => void;
   readonly picture: PictureView | null;
   readonly silhouette: PictureView | null;
@@ -205,8 +207,7 @@ export function Controls(props: ControlsProps): JSX.Element {
         <Slider
           label="How many blocks"
           value={settings.pieces}
-          min={0}
-          max={1}
+          {...RANGES.pieces}
           step={0.05}
           ends={['few', 'many']}
           valueText={piecesWords}
@@ -216,9 +217,8 @@ export function Controls(props: ControlsProps): JSX.Element {
         />
         <Slider
           label="Cluster size"
-          value={Math.min(CLUSTER_MAX, Math.max(CLUSTER_MIN, settings.clusterSize))}
-          min={CLUSTER_MIN}
-          max={CLUSTER_MAX}
+          value={clampTo(settings.clusterSize, RANGES.clusterSize)}
+          {...RANGES.clusterSize}
           step={0.01}
           ends={['compact', 'spread']}
           valueText={clusterWords}
@@ -342,6 +342,9 @@ function MoreOptions(
   const [tip, setTip] = useState('');
   const undoRef = useRef<HTMLButtonElement | null>(null);
   const resetRef = useRef<HTMLButtonElement | null>(null);
+  const lampRef = useRef<HTMLDivElement | null>(null);
+  const reachX = lampReach(props.board.width);
+  const reachY = lampReach(props.board.height);
   const changed = changedCount(settings);
   const problem = gnomonProblem(tip);
   const typedTip = checkNumber(tip);
@@ -364,8 +367,7 @@ function MoreOptions(
             label="Black threshold"
             changed={settings.threshold !== DEFAULT_SETTINGS.threshold}
             value={settings.threshold}
-            min={10}
-            max={245}
+            {...RANGES.threshold}
             step={1}
             ends={['less is dark', 'more is dark']}
             format={grey}
@@ -405,8 +407,7 @@ function MoreOptions(
             unit="mm"
             value={settings.boardLongMm}
             fallback={DEFAULT_SETTINGS.boardLongMm}
-            min={BOARD_MIN_MM}
-            max={BOARD_MAX_MM}
+            {...RANGES.boardLongMm}
             onCommit={(boardLongMm): void => {
               onChange({ boardLongMm });
             }}
@@ -416,8 +417,7 @@ function MoreOptions(
             unit="mm"
             value={settings.gapMm}
             fallback={DEFAULT_SETTINGS.gapMm}
-            min={MIN_SOLVE_GAP_MM}
-            max={5}
+            {...RANGES.gapMm}
             onCommit={(gapMm): void => {
               onChange({ gapMm });
             }}
@@ -441,14 +441,13 @@ function MoreOptions(
       </Group>
 
       <Group title="Lamp">
-        <div className="opt-grid">
+        <div className="opt-grid" ref={lampRef}>
           <NumberField
             label="Height of the light"
             unit="mm"
             value={settings.lampHeightMm}
             fallback={DEFAULT_SETTINGS.lampHeightMm}
-            min={LAMP_MIN_MM}
-            max={LAMP_MAX_MM}
+            {...RANGES.lampHeightMm}
             onCommit={(lampHeightMm): void => {
               onChange({ lampHeightMm });
             }}
@@ -458,8 +457,7 @@ function MoreOptions(
             unit="mm"
             value={settings.glassDiameterMm}
             fallback={DEFAULT_SETTINGS.glassDiameterMm}
-            min={10}
-            max={150}
+            {...RANGES.glassDiameterMm}
             onCommit={(glassDiameterMm): void => {
               onChange({ glassDiameterMm });
             }}
@@ -469,8 +467,7 @@ function MoreOptions(
             unit="mm"
             value={settings.emitterLateralMm}
             fallback={DEFAULT_SETTINGS.emitterLateralMm}
-            min={0}
-            max={40}
+            {...RANGES.emitterLateralMm}
             onCommit={(emitterLateralMm): void => {
               onChange({ emitterLateralMm });
             }}
@@ -480,13 +477,30 @@ function MoreOptions(
             unit="mm"
             value={settings.emitterAxialMm}
             fallback={DEFAULT_SETTINGS.emitterAxialMm}
-            min={0}
-            max={40}
+            {...RANGES.emitterAxialMm}
             onCommit={(emitterAxialMm): void => {
               onChange({ emitterAxialMm });
             }}
           />
         </div>
+        {lampProblems(settings).map((p) => (
+          // Not an alert: the status heading reads the same sentence out.
+          <div key={p.code} className="opt-fix">
+            <p className="k-field__error">{p.text}</p>
+            <Button
+              variant="secondary"
+              onClick={(): void => {
+                flushSync(() => {
+                  onChange(p.fix.patch);
+                });
+                // The button goes with the problem: the keyboard moves to the lamp's first field.
+                lampRef.current?.querySelector('input')?.focus();
+              }}
+            >
+              {p.fix.label}
+            </Button>
+          </div>
+        ))}
         <p className="opt-hint">
           The glow is the part inside the bulb that lights up. A smaller glow gives a sharper
           shadow.
@@ -512,7 +526,8 @@ function MoreOptions(
               <NumberField
                 label="Across"
                 unit="mm"
-                value={settings.lampX}
+                value={clampTo(settings.lampX, reachX)}
+                {...reachX}
                 onCommit={(lampX): void => {
                   onChange({ lampX });
                 }}
@@ -520,7 +535,8 @@ function MoreOptions(
               <NumberField
                 label="Up"
                 unit="mm"
-                value={settings.lampY}
+                value={clampTo(settings.lampY, reachY)}
+                {...reachY}
                 onCommit={(lampY): void => {
                   onChange({ lampY });
                 }}

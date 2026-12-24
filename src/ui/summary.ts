@@ -29,7 +29,8 @@ const OVERHANG_FIX = 0.05;
 
 export type NoteAction =
   | { readonly kind: 'board'; readonly label: string; readonly boardLongMm: number }
-  | { readonly kind: 'remove-silhouette'; readonly label: string };
+  | { readonly kind: 'remove-silhouette'; readonly label: string }
+  | { readonly kind: 'auto-lamp'; readonly label: string };
 
 export interface Note {
   /** Said in bold first: what is wrong, in a few words. */
@@ -106,14 +107,81 @@ function noLampRoom(a: Assembly): boolean {
   return a.pieces.length === 0 && a.profile.runs.every((runs) => runs.length === 0);
 }
 
-function notesOf(a: Assembly, boardLongMm: number): Note[] {
+/**
+ * The parts of the picture away from the main one that no block draws, or draws in part: one note
+ * for each kind, however many parts there are.
+ */
+function separateParts(a: Assembly): Note[] {
+  const out: Note[] = [];
+  const { bins } = a.profile;
+  const dropped = a.report.droppedFeatures;
+  const missing = dropped.filter((d) => d.uncoveredBins >= d.bins);
+  const partly = dropped.filter((d) => d.uncoveredBins < d.bins);
+  const widest = (parts: typeof dropped): string =>
+    degrees(Math.max(...parts.map((d) => d.bins)), bins);
+  const wide = (parts: typeof dropped): string =>
+    parts.length === 1
+      ? `It is about ${widest(parts)} wide, seen from the lamp.`
+      : `The widest is about ${widest(parts)} wide, seen from the lamp.`;
+  const mosaic =
+    'The blocks of a silhouette cast one outline, so a part of the picture apart from it cannot be drawn.';
+  if (missing.length > 0) {
+    const n = missing.length;
+    out.push({
+      title:
+        n === 1
+          ? 'A separate part of the picture is left out.'
+          : `${String(n)} separate parts of the picture are left out.`,
+      text: `${wide(missing)} ${a.mode === 'mosaic' ? mosaic : n === 1 ? 'No block fits there.' : 'No block fits in them.'}`,
+    });
+  }
+  if (partly.length > 0) {
+    const n = partly.length;
+    const bare = degrees(
+      partly.reduce((sum, d) => sum + d.uncoveredBins, 0),
+      bins,
+    );
+    out.push({
+      title:
+        n === 1
+          ? 'A separate part of the picture is only partly drawn.'
+          : `${String(n)} separate parts of the picture are only partly drawn.`,
+      text: `${wide(partly)} ${a.mode === 'mosaic' ? mosaic : `${bare} of ${n === 1 ? 'it has' : 'them have'} no block.`}`,
+    });
+  }
+  return out;
+}
+
+/** Notes that say the same thing, said once. */
+export function mergeNotes(notes: readonly Note[]): Note[] {
+  const seen = new Set<string>();
+  return notes.filter((n) => {
+    const key = noteKey(n);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** What tells one note from another: its words, so a hidden note is back when its numbers change. */
+export const noteKey = (n: Pick<Note, 'title' | 'text'>): string => `${n.title} ${n.text}`;
+
+function notesOf(a: Assembly, boardLongMm: number, autoLamp: boolean): Note[] {
   const out: Note[] = [];
   const { report, metrics, profile } = a;
   if (noLampRoom(a)) {
-    out.push({
-      title: 'There is no room for the lamp.',
-      text: 'No dark part of the picture is wide enough to hide the bulb. Try a bolder picture, or a smaller glass in More options.',
-    });
+    out.push(
+      autoLamp
+        ? {
+            title: 'There is no room for the lamp.',
+            text: 'No dark part of the picture is wide enough to hide the bulb. Try a bolder picture, or a smaller glass in More options.',
+          }
+        : {
+            title: 'The lamp is not on the picture.',
+            text: 'No dark part of the picture is round the place you put it. Click a dark part of the board, or let the app find the best spot.',
+            action: { kind: 'auto-lamp', label: 'Use the best spot' },
+          },
+    );
   }
   const overhang = report.silhouetteOverhang ?? 0;
   if (overhang > 0.002) {
@@ -148,28 +216,14 @@ function notesOf(a: Assembly, boardLongMm: number): Note[] {
       text: `In ${degrees(report.infeasibleBins, profile.bins)} of directions round the lamp no block reaches the outline, so the shadow stops short there.`,
     });
   }
-  for (const d of report.droppedFeatures) {
-    const missing = d.uncoveredBins >= d.bins;
-    const why =
-      a.mode === 'mosaic'
-        ? 'The blocks of a silhouette cast one outline, so a part of the picture apart from it cannot be drawn.'
-        : missing
-          ? 'No block fits there.'
-          : `${degrees(d.uncoveredBins, profile.bins)} of it has no block.`;
-    out.push({
-      title: missing
-        ? 'A separate part of the picture is left out.'
-        : 'A separate part of the picture is only partly drawn.',
-      text: `It is about ${degrees(d.bins, profile.bins)} wide, seen from the lamp. ${why}`,
-    });
-  }
+  out.push(...separateParts(a));
   if (metrics.tallestMm > 0 && metrics.spill > 0.05) {
     out.push({
       title: 'Some shadow spills over.',
       text: `${percent(metrics.spill)} of the picture's area in shadow lands outside its outline.`,
     });
   }
-  return out;
+  return mergeNotes(out);
 }
 
 /** Where the lamp stands, from the board's centre, in words. */
@@ -182,9 +236,16 @@ function lampWhere(a: Assembly): string {
   return `${mm(heightMm)} above the board, ${at}`;
 }
 
-export function summarise(a: Assembly, boardLongMm: number, elapsedMs: number | null): Summary {
+export interface SummaryInputs {
+  readonly elapsedMs: number | null;
+  /** False when the person placed the lamp: then a lamp off the picture is theirs to move. */
+  readonly autoLamp: boolean;
+}
+
+export function summarise(a: Assembly, { elapsedMs, autoLamp }: SummaryInputs): Summary {
   const m = a.metrics;
-  const notes = notesOf(a, boardLongMm);
+  // The result's own board, not the setting: a fix pressed twice must ask for the same board twice.
+  const notes = notesOf(a, Math.max(a.scene.board.width, a.scene.board.height), autoLamp);
   const details: DetailRow[] = [];
   const coverage = a.report.mosaicCoverage;
   if (coverage)
@@ -194,7 +255,7 @@ export function summarise(a: Assembly, boardLongMm: number, elapsedMs: number | 
     });
   details.push({
     label: 'Outline',
-    value: `off by ${mm(m.outlineErrorMeanMm, 1)} on average, ${mm(m.outlineErrorP95Mm, 1)} at most`,
+    value: `off by ${mm(m.outlineErrorMeanMm, 1)} on average, within ${mm(m.outlineErrorP95Mm, 1)} for 95 % of the outline`,
   });
   details.push({
     label: 'Light gaps in the shadow',
@@ -224,7 +285,7 @@ export function summarise(a: Assembly, boardLongMm: number, elapsedMs: number | 
   if (elapsedMs !== null)
     details.push({ label: 'Worked out in', value: `${(elapsedMs / 1000).toFixed(1)} s` });
 
-  const built = `${count(m.pieces, 'block')} · the tallest ${mm(m.tallestMm)} · about ${m.filamentGrams.toFixed(0)} g of filament`;
+  const built = `${count(m.pieces, 'block')} · the tallest ${mm(m.tallestMm)} · about ${m.filamentGrams.toFixed(0)} g of filament. Light between the blocks near the lamp is normal.`;
   if (m.pieces === 0) {
     return {
       tone: 'warn',
@@ -262,13 +323,53 @@ export function summarise(a: Assembly, boardLongMm: number, elapsedMs: number | 
   };
 }
 
+/** What a failed solve offers, in order of how likely each is to help. */
+export type FailureFix = 'invert-picture' | 'invert-silhouette' | 'remove-silhouette' | 'retry';
+
+export interface Failure {
+  readonly title: string;
+  readonly line: string;
+  readonly fixes: readonly FailureFix[];
+}
+
 /**
- * A failed solve in plain words. The worker's message is the solver's own wording, so it is never
- * shown as it is: a picture with nothing dark has its own sentence, anything else a general one.
+ * A failed solve in plain words, with what to do. The worker's message is the solver's own wording,
+ * so it is never shown as it is: the causes a person can mend have their own sentence, anything
+ * else a general one that still names the silhouette when there is one, as the likelier cause.
  */
-export function failureWords(message: string): string {
-  if (/picture is empty|nothing dark/i.test(message)) {
-    return 'The picture has nothing dark in it. Move the black threshold in More options, or invert the picture.';
+export function failureWords(message: string, hasSilhouette: boolean): Failure {
+  const title = "The blocks couldn't be worked out";
+  if (/silhouette is empty/i.test(message)) {
+    return {
+      title,
+      line: 'The silhouette has nothing dark in it. Invert it, or remove it.',
+      fixes: ['invert-silhouette', 'remove-silhouette'],
+    };
   }
-  return 'Something went wrong while working them out. Retry, or try another picture.';
+  if (/picture is empty|nothing dark/i.test(message)) {
+    return {
+      title,
+      line: 'The picture has nothing dark in it. Invert it, or move the black threshold in More options.',
+      fixes: ['invert-picture'],
+    };
+  }
+  if (/did not load/i.test(message)) {
+    return {
+      title,
+      line: 'A part of this page did not load. Check your connection, then retry.',
+      fixes: ['retry'],
+    };
+  }
+  if (hasSilhouette) {
+    return {
+      title,
+      line: "They couldn't be made to form this silhouette. Remove it, or retry.",
+      fixes: ['remove-silhouette', 'retry'],
+    };
+  }
+  return {
+    title,
+    line: 'Something went wrong while working them out. Retry, or try another picture.',
+    fixes: ['retry'],
+  };
 }
