@@ -16,8 +16,12 @@ import { type RasterImage, gridAtResolution } from '../src/core/raster';
 import { defaultScene } from '../src/core/scene';
 import { renderHeightMap, renderLitBoard, renderShadow } from '../src/core/simulate';
 import { CLUSTER_ZONE_FACTOR } from '../src/core/metrics';
+import { bounds } from '../src/core/polygon';
 import { binOfDirection } from '../src/core/profile';
+import { coarseScale, solverPitchFor } from '../src/core/scale';
+import { suggestLampHeight } from '../src/core/sizes';
 import { defaultSolveOptions, solve } from '../src/core/solve';
+import { type PieceLimit, type Scene } from '../src/core/types';
 
 const OUT = new URL('./out/', import.meta.url).pathname;
 const PANEL = 400;
@@ -51,14 +55,33 @@ interface Case {
   readonly target: FixtureName;
   readonly silhouette?: SilhouetteName;
   readonly style?: TileStyle;
+  /** Board side, mm; 400 when absent. The lamp hangs at the height suggested for it. */
+  readonly longMm?: number;
+  /** Keep every piece within a common printer's bed. */
+  readonly bed?: boolean;
+  /** ρ, when not the default. */
+  readonly clusterSize?: number;
 }
 
+/** The usable part of a 256 mm printer, less its margins. */
+const BED: PieceLimit = { width: 220, depth: 220, height: 250 };
+
 function run(c: Case): void {
-  const scene = defaultScene(1, 400);
-  const grid = gridAtResolution(scene.board, 0.5);
+  const long = c.longMm ?? 400;
+  const plain = defaultScene(1, long);
+  const heightMm = suggestLampHeight(long, c.bed ? BED.height : undefined);
+  const scene: Scene = { ...plain, lamp: { ...plain.lamp, heightMm } };
+  /** Everything drawn on the board is drawn this many times larger than at 400 mm. */
+  const unit = coarseScale(scene.board);
+  const grid = gridAtResolution(scene.board, solverPitchFor(scene.board));
   const target = fixtureMask(c.target, grid);
   const t0 = performance.now();
-  const base = { ...defaultSolveOptions(scene, target), seed: 1 };
+  const base = {
+    ...defaultSolveOptions(scene, target),
+    seed: 1,
+    ...(c.bed ? { maxPieceMm: BED } : {}),
+    ...(c.clusterSize === undefined ? {} : { clusterSize: c.clusterSize }),
+  };
   const assembly = solve(
     c.silhouette
       ? {
@@ -71,12 +94,14 @@ function run(c: Case): void {
   );
   const ms = performance.now() - t0;
   const m = assembly.metrics;
+  /** The height drawn red: 30 mm under the usual lamp. */
+  const redMm = 0.75 * heightMm;
 
   // The preview is re-simulated finer than the solver's own scoring pass.
-  const hf = rasterizeAssembly(assembly.scene, assembly.profile, assembly.pieces, 0.5);
+  const hf = rasterizeAssembly(assembly.scene, assembly.profile, assembly.pieces, grid.board.width / grid.width);
   const field = renderShadow(assembly.scene, hf, hf.grid, { samples: 48 });
   const lit = renderLitBoard(assembly.scene, field, hf, assembly.pieces, { outline: target });
-  const heights = renderHeightMap(assembly.scene, hf, assembly.pieces);
+  const heights = renderHeightMap(assembly.scene, hf, assembly.pieces, redMm);
 
   const tgt: RasterImage = {
     width: grid.width,
@@ -134,16 +159,16 @@ function run(c: Case): void {
     }
     full.write(`${OUT}${c.file}-leak.png`);
   } else {
-    // Mosaic: the tiles up close — a 200 mm window round the lamp at 2 px/mm.
-    const fine = rasterizeAssembly(assembly.scene, assembly.profile, assembly.pieces, 0.25);
-    const zoom = renderHeightMap(assembly.scene, fine, assembly.pieces);
+    // Mosaic: the tiles up close — a window round the lamp, 200 mm wide at 400 mm, at twice the scale.
+    const fine = rasterizeAssembly(assembly.scene, assembly.profile, assembly.pieces, 0.25 * unit);
+    const zoom = renderHeightMap(assembly.scene, fine, assembly.pieces, redMm);
     const px = fine.grid.width / scene.board.width;
-    const x0 = Math.round((assembly.scene.lamp.x + scene.board.width / 2 - 100) * px);
-    const y0 = Math.round((scene.board.height / 2 - assembly.scene.lamp.y - 100) * px);
+    const x0 = Math.round((assembly.scene.lamp.x + scene.board.width / 2 - 100 * unit) * px);
+    const y0 = Math.round((scene.board.height / 2 - assembly.scene.lamp.y - 100 * unit) * px);
     for (let y = 0; y < PANEL; y++) {
       for (let x = 0; x < PANEL; x++) {
-        const sx = x0 + x * (200 * px / PANEL);
-        const sy = y0 + y * (200 * px / PANEL);
+        const sx = x0 + x * ((200 * unit * px) / PANEL);
+        const sy = y0 + y * ((200 * unit * px) / PANEL);
         const k = (Math.floor(sy) * zoom.width + Math.floor(sx)) * 4;
         const inside = sx >= 0 && sy >= 0 && sx < zoom.width && sy < zoom.height;
         strip.set(3, x, y, inside ? (zoom.data[k] ?? 0) : 0, inside ? (zoom.data[k + 1] ?? 0) : 0, inside ? (zoom.data[k + 2] ?? 0) : 0);
@@ -158,6 +183,11 @@ function run(c: Case): void {
     .map((r) => `run${String(r.run)} ${String(r.binsCovered)}/${String(r.bins)} bins, ${fmt(100 * r.darkFraction, 0)}% dark`)
     .join('; ');
   const rep = assembly.report;
+  let largest = 0;
+  for (const p of assembly.pieces) {
+    const b = bounds(p.footprint);
+    largest = Math.max(largest, b.maxX - b.minX, b.maxY - b.minY);
+  }
   const mosaic = rep.mosaicCoverage
     ? `  B overhang ${fmt(100 * (rep.silhouetteOverhang ?? 0), 2)} %  B tiled ${fmt(100 * rep.mosaicCoverage.tiled)} %  B covered except gaps ${fmt(100 * rep.mosaicCoverage.exceptGaps)} %  ρ ${fmt(assembly.clusterSize, 2)}  cone-topped ${String(assembly.pieces.filter((p) => p.plane === null).length)}`
     : '';
@@ -165,7 +195,7 @@ function run(c: Case): void {
     [
       `${c.file.padEnd(18)} ${fmt(ms, 0)} ms  pieces ${String(m.pieces)} (rim ${String(roles.rim)}, inner ${String(roles.inner)}, stray ${String(roles.stray)}, tile ${String(roles.tile)})`,
       `  lit beyond cluster ${fmt(m.litBeyondClusterMm2, 0)} mm² (${fmt(m.litBeyondClusterPct)} %)  IoU ${fmt(m.iouBeyondCluster, 3)}  cov ${fmt(m.coverageBeyondCluster, 3)}  spill ${fmt(m.spill, 3)}`,
-      `  outline err mean ${fmt(m.outlineErrorMeanMm)} / p95 ${fmt(m.outlineErrorP95Mm)} mm  inner leak ${fmt(m.innerLeak, 2)}  tallest ${fmt(m.tallestMm)} mm  filament ${fmt(m.filamentGrams, 0)} g`,
+      `  outline err mean ${fmt(m.outlineErrorMeanMm)} / p95 ${fmt(m.outlineErrorP95Mm)} mm  inner leak ${fmt(m.innerLeak, 2)}  tallest ${fmt(m.tallestMm)} mm  largest ${fmt(largest, 0)} mm  filament ${fmt(m.filamentGrams, 0)} g`,
       `  infeasible bins ${String(m.infeasibleBins)}  dropped ${JSON.stringify(rep.droppedFeatures)}${rep.lampGate ? `  lamp gate ×${fmt(rep.lampGate.scaleNeeded, 2)}` : ''}`,
       ...(mosaic ? [mosaic] : []),
       `  ${runs}`,
@@ -183,5 +213,17 @@ const cases: Case[] = [
   { file: 'bird-thin', target: 'bird-thin' },
   { file: 'heart-face', target: 'head', silhouette: 'heart', style: 'shards' },
   { file: 'disc-face-masonry', target: 'head', silhouette: 'trench-disc', style: 'masonry' },
+  // Wall and ceiling sizes, as large as the blocks like and within a printer's bed.
+  ...[1200, 3000].flatMap((longMm): Case[] =>
+    [false, true].flatMap((bed): Case[] => {
+      const size = `${String(longMm)}${bed ? '-bed' : ''}`;
+      return [
+        { file: `bird-${size}`, target: 'bird', longMm, bed },
+        { file: `bird-compact-${size}`, target: 'bird', longMm, bed, clusterSize: 0.32 },
+        { file: `heart-face-${size}`, target: 'head', silhouette: 'heart', style: 'shards', longMm, bed },
+        { file: `disc-face-masonry-${size}`, target: 'head', silhouette: 'trench-disc', style: 'masonry', longMm, bed },
+      ];
+    }),
+  ),
 ];
 for (const c of cases) if (only.length === 0 || only.includes(c.file)) run(c);
