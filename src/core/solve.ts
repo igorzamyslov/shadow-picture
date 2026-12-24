@@ -12,6 +12,7 @@ import {
   type TileStyle,
   fitSilhouette,
   solveMosaic,
+  tilesNeeded,
 } from './mosaic';
 import { computeMetrics } from './metrics';
 import { rasterizeAssembly } from './heightfield';
@@ -24,10 +25,10 @@ import {
 import { type GridSpec, type Mask, distanceTransform, gridAtResolution, mmPerPixel, resampleMask } from './raster';
 import { type JudgeInput, judge } from './reasons';
 import { mulberry32 } from './random';
-import { type ScatterResult, solveScatter } from './scatter';
+import { type ScatterResult, blocksToFill, solveScatter } from './scatter';
 import { coarseScale, metricsPitchFor, solverPitchFor } from './scale';
 import { MIN_PIECE_HEIGHT_MM, keepOutRadius, penumbraMm, validateScene } from './scene';
-import { clusterAt, clusterForHeight, clusterRange, compactness, maxPieceHeight, pictureRadius } from './sizes';
+import { MAX_BLOCKS, clusterAt, clusterForHeight, clusterRange, compactness, maxPieceHeight, pictureRadius } from './sizes';
 import { DEFAULT_SHADOW_SAMPLES, renderShadow } from './simulate';
 import {
   type Assembly,
@@ -38,6 +39,7 @@ import {
   type Scene,
   type SilhouettePlacement,
   type SolveMode,
+  type SolveReason,
   type SolveReport,
 } from './types';
 
@@ -89,8 +91,6 @@ export interface SolveOptions {
 export const DEFAULT_CLUSTER_SIZE = 0.55;
 export const DEFAULT_PIECES = 0.5;
 export const DEFAULT_GAP_MM = 1;
-/** Solver pitch up to a 400 mm board; {@link solverPitchFor} gives it for any. */
-export const DEFAULT_SOLVER_MM_PER_PX = 0.5;
 /** Narrowest gap the solver will cut: below this, neighbours fuse when printed and placed. */
 export const MIN_SOLVE_GAP_MM = 0.6;
 
@@ -167,7 +167,7 @@ interface Finished {
   readonly report: SolveReport;
   readonly judging: Pick<
     JudgeInput,
-    'penumbraMm' | 'outlineMm' | 'filterRadiusMm' | 'mergeGapMm' | 'fit' | 'ruleDrops' | 'straysOverBudget'
+    'penumbraMm' | 'outlineMm' | 'filterRadiusMm' | 'mergeGapMm' | 'fit' | 'ruleDrops' | 'straysOverBudget' | 'tooMany'
   >;
   readonly coverage: { readonly runStride: number; readonly coverage: Int32Array };
   /** Achieved ρ. */
@@ -285,20 +285,27 @@ function noLampRoom(job: Job): Assembly {
   notes.push('no lamp position: the picture has no spot wide enough to clear the glass');
   let deepest = 0;
   for (const d of distanceTransform(raw).data) if (d > deepest) deepest = d;
+  return unsolved(job, options.scene, options.clusterSize, {
+    code: 'no-lamp-room',
+    widestRadiusMm: deepest * mmPerPixel(grid),
+    neededRadiusMm: keepOutRadius(options.scene),
+  });
+}
+
+/** A result without pieces, for the reason given: the whole picture stays lit. */
+function unsolved(job: Job, scene: Scene, clusterSize: number, reason: SolveReason): Assembly {
   let area = 0;
-  for (const v of raw.data) area += v * mmPerPixel(grid) ** 2;
+  for (const v of job.raw.data) area += v * mmPerPixel(job.grid) ** 2;
   return {
-    scene: options.scene,
+    scene,
     pieces: [],
     mode: job.mode,
     metrics: { ...NOTHING_CAST, litBeyondClusterMm2: area },
-    report: { infeasibleBins: 0, droppedFeatures: [], notes },
+    report: { infeasibleBins: 0, droppedFeatures: [], notes: job.notes },
     status: 'unsuitable',
-    reasons: [
-      { code: 'no-lamp-room', widestRadiusMm: deepest * mmPerPixel(grid), neededRadiusMm: keepOutRadius(options.scene) },
-    ],
-    profile: emptyProfile(options.scene),
-    clusterSize: options.clusterSize,
+    reasons: [reason],
+    profile: emptyProfile(scene),
+    clusterSize,
   };
 }
 
@@ -388,6 +395,11 @@ function fitB(job: Job, lit: Scene, silhouette: Mask): FittedB {
 
 function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB): Assembly {
   const { options, grid, limit } = job;
+  const needed = tilesNeeded(grid, silhouette, fit.placement, { pieces: job.pieces, ...(limit ? { maxPieceMm: limit } : {}) });
+  if (limit && needed > MAX_BLOCKS) {
+    job.notes.push(`about ${String(needed)} tiles needed, at most ${String(MAX_BLOCKS)} are cut`);
+    return unsolved(job, scene, rho, { code: 'too-many-blocks', maxBlocks: MAX_BLOCKS, ...tooMany(needed, limit) });
+  }
   const { filtered, profile, judging } = readPicture(job, scene, rho);
   const res = solveMosaic(
     scene,
@@ -425,14 +437,49 @@ function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB
   });
 }
 
-/** The cluster size to solve at, and the one the options meant before the printer had its say. */
-function chooseCluster(job: Job, scene: Scene): { rho: number; asked: number } {
-  const { options, limit } = job;
+/** What to say of a design of `blocks` blocks: as their size goes up, their number falls with its square. */
+function tooMany(blocks: number, limit: PieceLimit): { blocks: number; neededPieceMm: number } {
+  return {
+    blocks: Math.round(blocks),
+    neededPieceMm: Math.ceil(Math.min(limit.width, limit.depth) * Math.sqrt(blocks / MAX_BLOCKS)),
+  };
+}
+
+/** The cluster size to solve at, and what stood in the way of the one asked for. */
+interface ClusterChoice {
+  readonly rho: number;
+  /** The one the options meant before the printer had its say. */
+  readonly asked: number;
+  readonly tooMany?: { readonly blocks: number; readonly neededPieceMm: number };
+}
+
+/**
+ * The cluster size asked for or, where that would take more blocks than a
+ * design may have, the largest that does not: a compact cluster draws as well.
+ */
+function chooseCluster(job: Job, scene: Scene): ClusterChoice {
+  const { limit } = job;
   const outline = outlineRadius(scene, job.grid, job.raw);
   const range = clusterRange(scene, outline, limit);
-  // The ρ any printer could make; the printer is to blame only for what lies
-  // above it.
-  const unbounded = clusterRange(scene, outline);
+  const choice = clusterAskedFor(job, range, clusterRange(scene, outline));
+  if (!limit) return choice;
+  const blocks = blocksToFill(choice.rho * outline, job.pieces, limit);
+  if (blocks <= MAX_BLOCKS) return choice;
+  const rho = Math.max(range.min, choice.rho * Math.sqrt(MAX_BLOCKS / blocks));
+  job.notes.push(`about ${blocks.toFixed(0)} blocks needed, at most ${String(MAX_BLOCKS)} are placed; cluster size ${rho.toFixed(2)}`);
+  return { rho, asked: choice.asked, tooMany: tooMany(blocks, limit) };
+}
+
+/**
+ * The options' cluster size within `range`. `unbounded` is the range on any
+ * printer: ours is to blame only for what lies above that.
+ */
+function clusterAskedFor(
+  job: Job,
+  range: { readonly min: number; readonly max: number },
+  unbounded: { readonly min: number; readonly max: number },
+): { rho: number; asked: number } {
+  const { options } = job;
   const position = options.clusterPosition;
   if (position !== undefined && Number.isFinite(position)) {
     const rho = clusterAt(range, position);
@@ -448,7 +495,7 @@ function chooseCluster(job: Job, scene: Scene): { rho: number; asked: number } {
 
 function solveAsScatter(job: Job, scene: Scene): Assembly {
   const { options, grid, raw, limit, metricsPitch, notes } = job;
-  const { rho, asked } = chooseCluster(job, scene);
+  const { rho, asked, tooMany: over } = chooseCluster(job, scene);
   const { filtered, profile, judging } = readPicture(job, scene, rho);
   // Amendment 6, softened: a picture too small round the lamp is still
   // solved — rim chips are clamped clear of the socket — but the user is told
@@ -489,7 +536,7 @@ function solveAsScatter(job: Job, scene: Scene): Assembly {
       ...(lampWarning ? { lampGate: lampWarning } : {}),
       notes: [...notes, ...res.notes],
     },
-    judging: { ...judging, ruleDrops: res.ruleDrops, straysOverBudget: res.straysOverBudget },
+    judging: { ...judging, ruleDrops: res.ruleDrops, straysOverBudget: res.straysOverBudget, ...(over ? { tooMany: over } : {}) },
     coverage: res,
     clusterSize: rho,
     solvedAt: rho,

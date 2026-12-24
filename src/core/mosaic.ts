@@ -658,6 +658,19 @@ function tilted(c: Vec2, h: number, tiltDeg: number, dir: number, ease: number):
 // Solve
 // ---------------------------------------------------------------------------
 
+/** How many tiles this silhouette, placed so, takes on this printer. */
+export function tilesNeeded(
+  grid: GridSpec,
+  silhouette: Mask,
+  placement: SilhouettePlacement,
+  options: { readonly pieces: number; readonly maxPieceMm?: PieceLimit },
+): number {
+  const scale = Math.max(grid.board.width, grid.board.height) / REFERENCE_BOARD_MM;
+  const cut = tileScale(scale, options.maxPieceMm, options.pieces);
+  const area = areaToTile(grid, placeSilhouette(grid, silhouette, placement), placement.lamp);
+  return tileCountFor(area, options.pieces, cut, (scale / cut) ** 2);
+}
+
 /**
  * Solve mosaic mode. `target`/`grid` are the filtered picture and solver
  * raster the profile was built from; `silhouette` is B in its own image

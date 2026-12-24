@@ -191,7 +191,8 @@ export function placeStrays(s: Cluster, cap: number): void {
     s.keepOnly(() => false);
     s.overBudget.length = 0;
     coverRuns(s, cap);
-    if (s.placed.length === 0) return;
+    // A start that places nothing says nothing of the ones before it.
+    if (s.placed.length === 0) continue;
     const worth = s.placed.reduce((t, p) => t + p.worth, 0);
     if (!best || worth > best.worth) best = { pieces: [...s.placed], worth, over: [...s.overBudget] };
   }

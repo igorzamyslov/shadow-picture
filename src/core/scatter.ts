@@ -9,6 +9,7 @@
  * finally low interior chips that only add to the look.
  */
 
+import { CAPPED_MEDIAN, type ChipSize } from './chips';
 import { type Budget, Cluster, type ScatterOptions } from './cluster';
 import { coverRim, coverSeams } from './cover';
 import { fillCluster } from './fill';
@@ -16,8 +17,9 @@ import { type Heightfield } from './heightfield';
 import { type Rng } from './random';
 import { type Field, type GridSpec, type Mask } from './raster';
 import { repairShadow } from './repair';
+import { MAX_BLOCKS } from './sizes';
 import { dropStrays, missedForBudget, placeStrays, strayCap } from './strays';
-import { type DroppedFeature, type Piece, type PolarProfile, type Scene } from './types';
+import { type DroppedFeature, type Piece, type PieceLimit, type PolarProfile, type Scene } from './types';
 
 export interface ScatterResult {
   readonly pieces: Piece[];
@@ -68,12 +70,26 @@ const REPAIR_MAX_ADDS = 6;
  * The dial's budget for chips of the usual size, raised by as many as it
  * takes to fill the same places where the printer keeps them smaller.
  */
-function budgetFor(s: Cluster, pieces: number): Budget {
+function budgetFor(pieces: number, chip: ChipSize, strayChip: ChipSize): Budget {
   const base = pieceBudget(pieces);
   return {
-    total: Math.round((base * (s.chip.perChip + s.strayChip.perChip)) / 2),
-    strays: Math.floor(strayBudget(base) * s.strayChip.perChip),
+    total: Math.min(MAX_BLOCKS, Math.round((base * (chip.perChip + strayChip.perChip)) / 2)),
+    strays: Math.floor(Math.min(MAX_BLOCKS / 2, strayBudget(base) * strayChip.perChip)),
   };
+}
+
+/** Blocks as large as the bed allows that fill a cluster, over its area in squares of their median length; from few to many. */
+const PACKED_FEW = 1.8;
+const PACKED_MANY = 2.4;
+
+/**
+ * About how many blocks a cluster of radius `radiusMm` takes on this printer
+ * where the bed, not the cluster, sets their size.
+ */
+export function blocksToFill(radiusMm: number, pieces: number, limit: PieceLimit): number {
+  const median = CAPPED_MEDIAN * Math.min(limit.width, limit.depth);
+  const packed = PACKED_FEW + (PACKED_MANY - PACKED_FEW) * Math.min(1, Math.max(0, pieces));
+  return packed * Math.PI * (radiusMm / median) ** 2;
 }
 
 /**
@@ -89,7 +105,7 @@ export function solveScatter(
   rng: Rng,
 ): ScatterResult {
   const s = new Cluster(scene, grid, target, profile, options, rng);
-  const allowed = budgetFor(s, options.pieces);
+  const allowed = budgetFor(options.pieces, s.chip, s.strayChip);
   const budget = allowed.total;
   // Strays first: a later run is a thin band the stray chips must hug, and
   // where it starts next to the main run (the bird's wing) the rim chips of

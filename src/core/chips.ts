@@ -33,7 +33,7 @@ export interface ChipSize {
 /** A capped chip is at least this share of the printer's limit. */
 const CAPPED_FROM = 0.6;
 /** Median length of capped chips, as a share of the limit. */
-const CAPPED_MEDIAN = 0.75;
+export const CAPPED_MEDIAN = 0.75;
 
 /** The chips to cut where `scale` × the reference sizes would fill the space, on a bed `longest` mm across. */
 export function chipSize(scale: number, longest = Number.POSITIVE_INFINITY): ChipSize {

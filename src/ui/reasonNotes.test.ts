@@ -18,6 +18,7 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
   'glow-too-large': { code: 'glow-too-large', penumbraMm: 12, minLampHeightMm: 60 },
   'detail-too-fine': { code: 'detail-too-fine', lostShare: 0.2, minWidthMm: 4 },
   'parts-over-budget': { code: 'parts-over-budget', droppedPieces: 4, keptPieces: 40 },
+  'too-many-blocks': { code: 'too-many-blocks', blocks: 5100, maxBlocks: 1500, neededPieceMm: 166 },
   'pieces-broke-rules': { code: 'pieces-broke-rules', pieces: 1 },
   'silhouette-too-thin': {
     code: 'silhouette-too-thin',

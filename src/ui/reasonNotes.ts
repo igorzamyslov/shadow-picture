@@ -176,6 +176,14 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
             }
           : {}),
       };
+    case 'too-many-blocks':
+      return {
+        title: 'It would take too many blocks.',
+        text: `On your printer about ${String(reason.blocks)}, and ${String(reason.maxBlocks)} is the most. ${
+          mode === 'mosaic' ? 'So none are made.' : 'So the blocks stand closer to the lamp, or with more room between them.'
+        } A printer that takes blocks ${mm(reason.neededPieceMm)} long needs fewer.`,
+        other: { kind: 'show-printer', label: "Change the printer's size" },
+      };
     case 'pieces-broke-rules':
       return {
         title: `${count(reason.pieces, 'block')} left out.`,

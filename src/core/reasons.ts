@@ -9,7 +9,7 @@
 import { type ScoredMetrics } from './metrics';
 import { type SilhouetteFit } from './mosaic';
 import { LAMP_HEADROOM_MM, SOCKET_KEEP_OUT_MM, minLampHeight } from './scene';
-import { RIM_INNER, TALLEST_SHARE } from './sizes';
+import { MAX_BLOCKS, RIM_INNER, TALLEST_SHARE } from './sizes';
 import { type PolarProfile, type Scene, type SolveReason, type SolveStatus } from './types';
 
 /** With less of the picture than this in view, its scores measure a sliver. */
@@ -58,6 +58,8 @@ export interface JudgeInput {
   readonly scaleNeeded?: number;
   readonly straysOverBudget?: number;
   readonly ruleDrops: number;
+  /** Blocks the cluster asked for would take, and the size that would do with the most allowed; set when it is over that. */
+  readonly tooMany?: { readonly blocks: number; readonly neededPieceMm: number };
   readonly fit?: SilhouetteFit;
   readonly overhang?: number;
 }
@@ -163,6 +165,7 @@ export function judge(i: JudgeInput): Verdict {
   if (i.straysOverBudget !== undefined && i.straysOverBudget > 0) {
     reasons.push({ code: 'parts-over-budget', droppedPieces: i.straysOverBudget, keptPieces: m.pieces });
   }
+  if (i.tooMany) reasons.push({ code: 'too-many-blocks', maxBlocks: MAX_BLOCKS, ...i.tooMany });
   if (i.ruleDrops > 0) reasons.push({ code: 'pieces-broke-rules', pieces: i.ruleDrops });
   if (poor) reasons.push({ code: 'poor-match', litShare, iou: m.pieces === 0 ? 0 : m.iouBeyondCluster });
 

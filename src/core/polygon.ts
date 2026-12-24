@@ -421,18 +421,37 @@ export function minWidth(ring: Ring): number {
   return Number.isFinite(best) ? best : 0;
 }
 
-/** Signed distance from `p` to the nearest edge line of a CCW convex ring; positive inside. */
-function convexDepth(ring: Ring, p: Vec2): number {
-  let depth = Number.POSITIVE_INFINITY;
-  const n = ring.length;
-  for (let i = 0; i < n; i++) {
-    const a = ring[i];
-    const b = ring[(i + 1) % n];
-    if (!a || !b) continue;
+/** An edge's start, direction (not normalised) and length. */
+interface EdgeLine {
+  readonly x: number;
+  readonly y: number;
+  readonly dx: number;
+  readonly dy: number;
+  readonly len: number;
+}
+
+function edgeLines(ring: Ring): EdgeLine[] {
+  const out: EdgeLine[] = [];
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    if (!b) return;
     const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len < 1e-12) continue;
-    const d = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / len;
+    if (len >= 1e-12) out.push({ x: a.x, y: a.y, dx: b.x - a.x, dy: b.y - a.y, len });
+  });
+  return out;
+}
+
+/**
+ * Signed distance from `p` to the nearest of a CCW convex ring's edge lines;
+ * positive inside. Stops at the first edge no further than `floor`, where the
+ * caller has no use for the exact depth.
+ */
+function convexDepth(edges: readonly EdgeLine[], p: Vec2, floor = Number.NEGATIVE_INFINITY): number {
+  let depth = Number.POSITIVE_INFINITY;
+  for (const e of edges) {
+    const d = (e.dx * (p.y - e.y) - e.dy * (p.x - e.x)) / e.len;
     if (d < depth) depth = d;
+    if (d <= floor) break;
   }
   return depth;
 }
@@ -446,9 +465,10 @@ function convexDepth(ring: Ring, p: Vec2): number {
 export function convexInradius(ring: Ring): number {
   if (ring.length < 3) return 0;
   const ccw = toCounterClockwise(ring);
+  const edges = edgeLines(ccw);
   const bb = bounds(ccw);
   let best = centroid(ccw);
-  let bestD = convexDepth(ccw, best);
+  let bestD = convexDepth(edges, best);
   const steps = 8;
   for (let i = 0; i <= steps; i++) {
     for (let j = 0; j <= steps; j++) {
@@ -456,7 +476,7 @@ export function convexInradius(ring: Ring): number {
         x: bb.minX + ((bb.maxX - bb.minX) * i) / steps,
         y: bb.minY + ((bb.maxY - bb.minY) * j) / steps,
       };
-      const d = convexDepth(ccw, p);
+      const d = convexDepth(edges, p, bestD);
       if (d > bestD) {
         bestD = d;
         best = p;
@@ -477,7 +497,7 @@ export function convexInradius(ring: Ring): number {
       [-1, -1],
     ] as const) {
       const p = { x: best.x + dx * step, y: best.y + dy * step };
-      const d = convexDepth(ccw, p);
+      const d = convexDepth(edges, p, bestD);
       if (d > bestD) {
         bestD = d;
         best = p;

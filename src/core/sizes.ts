@@ -26,6 +26,14 @@ export function maxPieceHeight(scene: Scene, limit?: PieceLimit): number {
   return Math.min(scene.lamp.heightMm - LAMP_HEADROOM_MM, (limit?.height ?? Number.POSITIVE_INFINITY) - 0.05);
 }
 
+/**
+ * The most blocks one design may have. On a small printer they cannot grow
+ * with the picture, so their number goes with its area: a 10 m ceiling from a
+ * 100 mm bed asked for over 5000, which nobody prints or places. This many are
+ * worked out in about 3 s.
+ */
+export const MAX_BLOCKS = 1500;
+
 /** The cluster sizes that work on a 400 mm picture with the standard bulb. */
 const REFERENCE_CLUSTER_MIN = 0.45;
 const REFERENCE_CLUSTER_MAX = 0.7;

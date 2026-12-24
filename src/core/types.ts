@@ -225,6 +225,18 @@ export type SolveReason =
   | { readonly code: 'detail-too-fine'; readonly lostShare: number; readonly minWidthMm: number }
   /** Separate parts got no block: the piece budget was spent on larger ones. */
   | { readonly code: 'parts-over-budget'; readonly droppedPieces: number; readonly keptPieces: number }
+  /**
+   * On this printer the design takes about `blocks`, more than the
+   * `maxBlocks` one may have, so it was made more compact or thinned out
+   * (scatter) or not made (mosaic: no pieces). A printer that takes blocks
+   * `neededPieceMm` long and wide needs no more than the most.
+   */
+  | {
+      readonly code: 'too-many-blocks';
+      readonly blocks: number;
+      readonly maxBlocks: number;
+      readonly neededPieceMm: number;
+    }
   /** Pieces that broke a build rule in the final check and were left out. */
   | { readonly code: 'pieces-broke-rules'; readonly pieces: number }
   /**
