@@ -14,7 +14,9 @@ import { defaultSolveOptions, solve } from './solve';
 import { type Assembly, type Piece } from './types';
 
 const scene = defaultScene(1, 400);
-const grid = gridAtResolution(scene.board, 0.5);
+// 1 mm, twice the solver's usual pitch: the promises do not depend on it, and
+// this file solves some twenty pictures.
+const grid = gridAtResolution(scene.board, 1);
 const masks = new Map((['blob', 'head', 'bird'] as const).map((n) => [n, fixtureMask(n, grid)]));
 
 const cache = new Map<string, Assembly>();
@@ -26,6 +28,7 @@ function scatter(name: FixtureName, pieces = 0.5, clusterSize = 0.55, seed = 1):
   const target = masks.get(name as 'blob' | 'head' | 'bird') ?? fixtureMask(name, grid);
   const a = solve({
     ...defaultSolveOptions(scene, target),
+    solverMmPerPx: 1,
     pieces,
     clusterSize,
     seed,
@@ -133,8 +136,8 @@ describe('scatter: photo 1 clutter', () => {
   it('casts the picture: quality holds beyond the cluster', () => {
     for (const name of ['blob', 'head'] as const) {
       const m = scatter(name).metrics;
-      expect(m.iouBeyondCluster, name).toBeGreaterThanOrEqual(0.95);
-      expect(m.outlineErrorP95Mm, name).toBeLessThanOrEqual(4);
+      expect(m.iouBeyondCluster, name).toBeGreaterThanOrEqual(0.96);
+      expect(m.outlineErrorP95Mm, name).toBeLessThanOrEqual(2);
     }
   });
 
@@ -147,13 +150,20 @@ describe('scatter: photo 1 clutter', () => {
     expect(a.pieces.some((p) => p.role === 'stray')).toBe(true);
   });
 
-  it('counts slim lamp-pointing chips in the notes when it needs them', () => {
-    for (const name of ['blob', 'head', 'bird'] as const) {
-      const notes = scatter(name).report.notes.filter((n) => n.includes('slim chips'));
-      expect(notes.length, name).toBeLessThanOrEqual(1);
-      // When present the note carries a count.
-      for (const n of notes) expect(n).toMatch(/^\d+ slim chips/);
-    }
+  it('says how many slim lamp-pointing chips it needed, and nothing when it needed none', () => {
+    // Five square notches, two fifths of the radius deep: in one of them only
+    // a slim chip reaches the step.
+    const notched = Array.from({ length: 720 }, (_, i) => {
+      const t = (i * Math.PI) / 360;
+      const r = 80 * (1 + 0.2 * Math.sign(Math.sin(5 * t)));
+      return { x: r * Math.cos(t), y: r * Math.sin(t) };
+    });
+    const target = createMask(grid.width, grid.height);
+    rasterizeRing(grid, notched, target);
+    const a = solve({ ...defaultSolveOptions(scene, target), solverMmPerPx: 1, metricsMmPerPx: 4 });
+    const slim = (x: Assembly): string[] => x.report.notes.filter((n) => n.includes('slim chips'));
+    expect(slim(a)).toEqual([expect.stringMatching(/^[1-9]\d* slim chips/)]);
+    expect(slim(scatter('head'))).toEqual([]);
   });
 
   it('stays sane across the cluster-size dial', () => {
@@ -246,12 +256,12 @@ describe('scatter: the piece budget', () => {
     // 25 mm squares: this asked for 231 pieces against a budget of 60.
     const board = createMask(grid.width, grid.height);
     for (let y = 0; y < grid.height; y++) {
-      for (let x = 0; x < grid.width; x++) if ((Math.floor(x / 50) + Math.floor(y / 50)) % 2 === 0) board.data[y * grid.width + x] = 1;
+      for (let x = 0; x < grid.width; x++) if ((Math.floor(x / 25) + Math.floor(y / 25)) % 2 === 0) board.data[y * grid.width + x] = 1;
     }
     // Room for the lamp in the middle.
     rasterizeRing(grid, fixtureRings('disc', grid)[0]?.map((p) => ({ x: p.x / 3, y: p.y / 3 })) ?? [], board);
     for (const pieces of [0, 1]) {
-      const a = solve({ ...defaultSolveOptions(scene, board), pieces, autoLamp: false, metricsMmPerPx: 2 });
+      const a = solve({ ...defaultSolveOptions(scene, board), solverMmPerPx: 1, pieces, autoLamp: false, metricsMmPerPx: 2 });
       // The outline's own chips may exceed a very low dial (without them there
       // is no picture); the separate parts may not add to that.
       const rim = a.pieces.filter((p) => p.role !== 'stray').length;

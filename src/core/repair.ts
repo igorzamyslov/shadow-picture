@@ -39,7 +39,7 @@ const REPAIR_TRIAL_BUDGET = 60;
  * A usual solve needs under one board; a tall lamp's long shadows or a picture
  * all in pieces make every trial large, and this ends the pass in good time.
  */
-const REPAIR_WORK_BOARDS = 3;
+export const REPAIR_WORK_BOARDS = 3;
 /** Random chips drawn per patch before the best few are simulated. */
 const REPAIR_CHIPS = 24;
 /** A piece this near a patch's rays may be stretched over them. */

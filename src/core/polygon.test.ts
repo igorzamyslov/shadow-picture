@@ -5,6 +5,13 @@ import {
   boundsOverlap,
   centroid,
   chaikinOnce,
+  convexHull,
+  convexInradius,
+  inradius,
+  insetConvex,
+  isConvex,
+  minWidth,
+  ringDistance,
   perimeter,
   pointInRing,
   reverse,
@@ -13,6 +20,7 @@ import {
   smooth,
   toCounterClockwise,
 } from './polygon';
+import { mulberry32, uniform } from './random';
 import { type Ring, type Vec2 } from './types';
 
 const square: Ring = [
@@ -174,3 +182,75 @@ describe('smoothing', () => {
     }
   });
 });
+
+describe('what holds for any polygon', () => {
+  // Counted, then asserted once: a list of the seeds that broke a rule says
+  // more than the first failure.
+  const seeds = Array.from({ length: 300 }, (_, i) => i + 1);
+  const failing = (ok: (seed: number) => boolean): number[] => seeds.filter((s) => !ok(s));
+  const points = (seed: number, n = 12): Vec2[] => {
+    const rng = mulberry32(seed);
+    return Array.from({ length: n }, () => ({ x: uniform(rng, -30, 30), y: uniform(rng, -20, 40) }));
+  };
+  const hull = (seed: number): Ring => convexHull(points(seed));
+  /** Star-shaped, so simple, and mostly not convex. */
+  const star = (seed: number): Ring => {
+    const rng = mulberry32(seed);
+    return Array.from({ length: 11 }, (_, i) => {
+      const r = uniform(rng, 5, 25);
+      const t = (2 * Math.PI * i) / 11;
+      return { x: r * Math.cos(t), y: r * Math.sin(t) };
+    });
+  };
+
+  it('reversing flips the sign of the area and keeps its size, and moves no width', () => {
+    expect(failing((s) => Math.abs(signedArea(star(s)) + signedArea(reverse(star(s)))) < 1e-9 && signedArea(star(s)) > 0)).toEqual([]);
+    expect(failing((s) => Math.abs(minWidth(hull(s)) - minWidth(reverse(hull(s)))) < 1e-9)).toEqual([]);
+  });
+
+  it('a hull is convex, counter-clockwise and holds every point', () => {
+    const inside = (h: Ring, p: Vec2): boolean => pointInRing(h, p) || ringDistance(h, [p, p, p]) < 1e-9;
+    expect(failing((s) => isConvex(hull(s)) && signedArea(hull(s)) > 0 && points(s).every((p) => inside(hull(s), p)))).toEqual([]);
+  });
+
+  /** The inscribed radius, by halving on the inset that still leaves something. */
+  const inscribed = (h: Ring): number => {
+    let [lo, hi] = [0, 40];
+    for (let k = 0; k < 40; k++) {
+      const mid = (lo + hi) / 2;
+      if (insetConvex(h, mid).length > 0) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  it('an inset ring lies inside, no nearer the edge than asked', () => {
+    let kept = 0;
+    const nearest = (h: Ring, inner: Ring): number =>
+      Math.min(...inner.flatMap((p) => h.map((a, i) => segmentDistance(p, a, h[(i + 1) % h.length] ?? a))));
+    const holds = (s: number): boolean => {
+      const h = hull(s);
+      const inner = insetConvex(h, 2);
+      if (inner.length > 0) kept++;
+      return inner.length > 0
+        ? area(inner) < area(h) && inner.every((p) => pointInRing(h, p)) && nearest(h, inner) > 2 - 1e-6
+        : minWidth(h) < 8;
+    };
+    expect(failing(holds)).toEqual([]);
+    expect(kept).toBeGreaterThan(290);
+  });
+
+  it('both searches for the inscribed circle may fall a little short, never over', () => {
+    for (const search of [convexInradius, inradius]) {
+      expect(failing((s) => search(hull(s)) <= inscribed(hull(s)) + 1e-6)).toEqual([]);
+      expect(failing((s) => search(hull(s)) > 0.92 * inscribed(hull(s)))).toEqual([]);
+    }
+    expect(failing((s) => 2 * inscribed(hull(s)) <= minWidth(hull(s)) + 1e-6)).toEqual([]);
+  });
+});
+
+function segmentDistance(p: Vec2, a: Vec2, b: Vec2): number {
+  const l2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+  const t = l2 > 0 ? Math.min(1, Math.max(0, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l2)) : 0;
+  return Math.hypot(p.x - a.x - t * (b.x - a.x), p.y - a.y - t * (b.y - a.y));
+}

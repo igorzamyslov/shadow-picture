@@ -121,6 +121,11 @@ export interface SolveReport {
    * share within half a gap of one — B covered except its gaps.
    */
   readonly mosaicCoverage?: { readonly tiled: number; readonly exceptGaps: number };
+  /**
+   * Scatter only: what the repair pass simulated, as a multiple of the whole
+   * board. Bounded, and the same on every machine, unlike seconds.
+   */
+  readonly repairBoards?: number;
   readonly notes: readonly string[];
 }
 

@@ -2,26 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { fixtureMask, silhouetteMask } from './fixtures';
 import { rasterizeAssembly } from './heightfield';
 import { computeMetrics } from './metrics';
-import { type Mask, createMask, gridAtResolution, rasterizeRing } from './raster';
-import { defaultScene, sceneProblems } from './scene';
+import { type Mask, createMask, rasterizeRing } from './raster';
+import { type JudgeInput, judge } from './reasons';
+import { grid, reason, run, scene, withLamp } from './reasons.testutil';
+import { sceneProblems } from './scene';
 import { renderShadow } from './simulate';
-import { type SolveOptions, defaultSolveOptions, solve } from './solve';
-import { gapRange } from './sizes';
-import { type Assembly, type Scene, type SolveReason, type SolveStatus } from './types';
-
-const scene = defaultScene(1, 400);
-const grid = gridAtResolution(scene.board, 0.5);
-
-/** A quick solve: the verdicts do not need the fine scoring pitch. */
-function run(target: Mask, over: Partial<SolveOptions> = {}, s: Scene = scene): Assembly {
-  return solve({ ...defaultSolveOptions(s, target), metricsMmPerPx: 2, ...over });
-}
-
-function reason<C extends SolveReason['code']>(a: Assembly, code: C): Extract<SolveReason, { code: C }> {
-  const r = a.reasons.find((x): x is Extract<SolveReason, { code: C }> => x.code === code);
-  if (!r) throw new Error(`no ${code} in ${JSON.stringify(a.reasons)}`);
-  return r;
-}
+import { type Assembly, type SolveReason, type SolveStatus } from './types';
 
 /** Blocks this low must stand right at the outline under a 400 mm lamp. */
 const LOW_PRINTER = { width: 220, depth: 220, height: 60 };
@@ -34,10 +20,6 @@ function disc(radius: number): Mask {
   }));
   rasterizeRing(grid, ring, m);
   return m;
-}
-
-function withLamp(lamp: Partial<Scene['lamp']>): Scene {
-  return { ...scene, lamp: { ...scene.lamp, ...lamp } };
 }
 
 describe('verdicts: a good solve', () => {
@@ -86,7 +68,7 @@ describe('verdicts: pictures that cannot work', () => {
   it('6 mm stripes: no spot is wide enough for the lamp', () => {
     const stripes = createMask(grid.width, grid.height);
     for (let y = 0; y < grid.height; y++) {
-      for (let x = 0; x < grid.width; x++) if (Math.floor(x / 12) % 2 === 0) stripes.data[y * grid.width + x] = 1;
+      for (let x = 0; x < grid.width; x++) if (Math.floor(x / 6) % 2 === 0) stripes.data[y * grid.width + x] = 1;
     }
     const a = run(stripes);
     expect(a.status).toBe('unsuitable');
@@ -117,6 +99,27 @@ describe('verdicts: pictures that cannot work', () => {
     expect(bigger.status).toBe('ok');
   });
 
+  it('detail finer than the light can draw: how much is lost, and what width would keep it', () => {
+    // A disc with a fringe of spokes `width` mm wide.
+    const fringed = (width: number): Mask => {
+      const m = disc(70);
+      for (let k = 0; k < 24; k++) {
+        const t = (k * Math.PI) / 12;
+        const [c, s] = [Math.cos(t), Math.sin(t)];
+        const at = (r: number, w: number): { x: number; y: number } => ({ x: r * c - w * s, y: r * s + w * c });
+        rasterizeRing(grid, [at(60, -width / 2), at(150, -width / 2), at(150, width / 2), at(60, width / 2)], m);
+      }
+      return m;
+    };
+    const a = run(fringed(5), { autoLamp: false });
+    const r = reason(a, 'detail-too-fine');
+    expect(r.lostShare).toBeGreaterThan(0.25);
+    expect(r.minWidthMm).toBeGreaterThan(5);
+    expect(r.minWidthMm).toBeLessThan(20);
+    const bolder = run(fringed(r.minWidthMm * 1.2), { autoLamp: false });
+    expect(bolder.reasons.map((x) => x.code)).not.toContain('detail-too-fine');
+  });
+
   it('an all-dark board solves well but is no picture', () => {
     const black = createMask(grid.width, grid.height);
     black.data.fill(1);
@@ -139,6 +142,32 @@ describe('verdicts: pictures that cannot work', () => {
       [run(fixtureMask('bird', grid), {}, withLamp({ heightMm: 300 })), 'unsuitable', 'lamp-too-high'],
     ];
     for (const [a, status, first] of cases) expect([a.status, a.reasons[0]?.code]).toEqual([status, first]);
+  });
+});
+
+describe('verdicts: blocks left out', () => {
+  it('names the blocks that broke a rule, and stays ok while the picture is good', () => {
+    // The solver keeps the rules as it goes, so there is no picture that
+    // brings this about for sure; the last check on them is tested in
+    // scatter.test.ts, and what is said about it here.
+    const good: JudgeInput = {
+      scene,
+      profile: { bins: 720, center: { x: 0, y: 0 }, runs: Array.from({ length: 720 }, () => [{ a: 0, b: 120 }]) },
+      metrics: { ...run(disc(120), { autoLamp: false }).metrics, visibleShare: 0.6, lostShare: 0, filledShare: 0 },
+      infeasibleBins: 0,
+      clusterSize: 0.55,
+      clusterAsked: 0.55,
+      gapMm: 1,
+      allDark: false,
+      penumbraMm: 5,
+      outlineMm: 120,
+      filterRadiusMm: 1,
+      mergeGapMm: 2,
+      strokeMm: () => ({ widthMm: 240, reachMm: 240 }),
+      ruleDrops: 0,
+    };
+    expect(judge(good)).toEqual({ status: 'ok', reasons: [] });
+    expect(judge({ ...good, ruleDrops: 3 })).toEqual({ status: 'ok', reasons: [{ code: 'pieces-broke-rules', pieces: 3 }] });
   });
 });
 
@@ -191,78 +220,6 @@ describe('verdicts: the lamp', () => {
     expect(r.minLampHeightMm).toBeUndefined();
     expect(r.maxGlowWidthMm).toBeGreaterThan(5);
     expect(r.maxGlowWidthMm).toBeLessThan(45);
-  });
-});
-
-describe('verdicts: a weak result', () => {
-  /** Weak, blamed first on `code`, and better once that is put right. */
-  function blamed<C extends SolveReason['code']>(a: Assembly, code: C, fix: (r: Extract<SolveReason, { code: C }>) => Assembly): void {
-    expect(a.status).toBe('ok');
-    expect(a.reasons[0]?.code).toBe(code);
-    expect(reason(a, 'poor-match').severity).toBe('weak');
-    const fixed = fix(reason(a, code));
-    expect(fixed.reasons.map((r) => r.code)).not.toContain('poor-match');
-    expect(fixed.metrics.iouBeyondCluster).toBeGreaterThan(a.metrics.iouBeyondCluster + 0.05);
-  }
-  const head = fixtureMask('head', grid);
-
-  it('gaps too wide', () => {
-    blamed(run(head, { gapMm: 25 }), 'gap-too-wide', (r) => {
-      expect(r.maxGapMm).toBe(gapRange(400).max);
-      return run(head, { gapMm: r.maxGapMm });
-    });
-  });
-
-  it('a lamp too low for any block under it', () => {
-    const small = defaultScene(1, 150);
-    const target = fixtureMask('head', gridAtResolution(small.board, 0.5));
-    const at = (heightMm: number): Assembly =>
-      run(target, {}, { ...small, lamp: { ...small.lamp, heightMm, glassDiameterMm: 10, emitterAxialMm: 0, emitterLateralMm: 2 } });
-    blamed(at(12), 'lamp-too-low', (r) => at(r.minHeightMm));
-  });
-
-  it('a lamp too high, also with a glass so large that the picture looks too small for it', () => {
-    const at = (heightMm: number): Assembly => run(head, {}, withLamp({ heightMm, glassDiameterMm: 150 }));
-    blamed(at(200), 'lamp-too-high', (r) => at(r.maxHeightMm));
-  });
-
-  it('a silhouette in parts, with light between them', () => {
-    const discs = (list: readonly (readonly [number, number, number])[]): Mask => {
-      const m = createMask(300, 300);
-      for (const [cx, cy, r] of list) {
-        for (let y = 0; y < 300; y++) for (let x = 0; x < 300; x++) if (Math.hypot(x - cx, y - cy) < r) m.data[y * 300 + x] = 1;
-      }
-      return m;
-    };
-    // The first is open right beside the lamp, the second only further out.
-    for (const parts of [
-      discs([[150, 190, 75], [60, 60, 55], [240, 60, 55]]),
-      discs([[150, 150, 60], [45, 150, 42], [255, 150, 42], [150, 45, 42]]),
-    ]) {
-      blamed(run(head, { silhouette: parts }), 'silhouette-open', (r) => {
-        expect(r.openShare).toBeGreaterThan(0.02);
-        return run(head, { silhouette: silhouetteMask('heart', 180, 165) });
-      });
-    }
-  });
-
-  it('a picture that is only a line', () => {
-    const s = defaultScene(1, 3000);
-    const g = gridAtResolution(s.board, 3.75);
-    const arc = (widthMm: number): Mask => {
-      const m = createMask(g.width, g.height);
-      for (let y = 0; y < g.height / 2; y++) {
-        for (let x = 0; x < g.width; x++) {
-          const r = Math.hypot(x - g.width / 2, y - g.height / 2) * 3.75;
-          if (r < 1250 && r > 1250 - widthMm) m.data[y * g.width + x] = 1;
-        }
-      }
-      return m;
-    };
-    blamed(run(arc(70), { metricsMmPerPx: 7.5 }, s), 'picture-too-thin', (r) => {
-      expect(r.widthMm).toBeCloseTo(70, -1);
-      return run(arc(r.minWidthMm), { metricsMmPerPx: 7.5 }, s);
-    });
   });
 });
 

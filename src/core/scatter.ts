@@ -36,6 +36,8 @@ export interface ScatterResult {
   /** Pieces the final rule check left out; expected to be 0. */
   readonly ruleDrops: number;
   readonly notes: string[];
+  /** Pixels the repair pass simulated, as a multiple of the board's. */
+  readonly repairBoards: number;
   /** The repair pass's simulation of the final pieces, when it ran. */
   readonly shadow?: {
     readonly hf: Heightfield;
@@ -126,8 +128,10 @@ export function solveScatter(
   // Once the holes are spent, a last round of growth closes what is left to
   // the 1–3 mm near-touching gaps of photo 1.
   s.growAll();
-  // A picture that already spent the budget gets no chips on top of it.
-  const maxAdds = s.overBudget.length > 0 ? budget - s.placed.length : Math.round((REPAIR_MAX_ADDS * budget) / pieceBudget(options.pieces));
+  // A picture that already spent the budget gets no chips on top of it, and
+  // none goes over the most there may be.
+  const spare = Math.round((REPAIR_MAX_ADDS * budget) / pieceBudget(options.pieces));
+  const maxAdds = Math.min(MAX_BLOCKS - s.placed.length, s.overBudget.length > 0 ? budget - s.placed.length : spare);
   const ledger = options.repair ? repairShadow(s, options.repair, maxAdds) : null;
   const ruleDrops = s.dropRuleBreakers();
   if (ruleDrops > 0) s.notes.push(`${String(ruleDrops)} chips broke a build rule and were left out`);
@@ -153,6 +157,7 @@ export function solveScatter(
     straysOverBudget,
     ruleDrops,
     notes: s.notes,
+    repairBoards: ledger ? ledger.workPx / (ledger.grid.width * ledger.grid.height) : 0,
     // The ledger's shadow is of the pieces before the check.
     ...(ledger && options.repair && ruleDrops === 0
       ? { shadow: { hf: ledger.hf, view: ledger.view, field: ledger.field, mmPerPx: options.repair.mmPerPx, samples: options.repair.samples } }

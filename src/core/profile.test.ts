@@ -83,8 +83,7 @@ describe('chooseLamp', () => {
 
   it('picks a point inside the target, clear of the edge, deterministically', () => {
     const a = chooseLamp(grid, off, scene);
-    expect(a).not.toBeNull();
-    if (!a) return;
+    if (!a) throw new Error('no spot for the lamp');
     expect(Math.hypot(a.x + 20, a.y - 10)).toBeLessThanOrEqual(70 - 28.5 + 1);
     expect(a.visibleFraction).toBeGreaterThan(0.99);
     expect(chooseLamp(grid, off, scene)).toEqual(a);

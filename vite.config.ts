@@ -29,10 +29,18 @@ export default defineConfig({
       // Tests, their helpers, and modules that hold only types.
       exclude: [
         'src/**/*.test.{ts,tsx}',
-        'src/core/mosaic.testutil.ts',
+        'src/**/*.testutil.ts',
         'src/export/testAssembly.ts',
         'src/core/types.ts',
       ],
+      // A little under what the tests reach. None for the interface: its 3D
+      // view needs WebGL, which happy-dom does not have.
+      thresholds: {
+        'src/core/**': { statements: 94, branches: 81, functions: 97, lines: 96 },
+        'src/export/**': { statements: 96, branches: 85, functions: 97, lines: 97 },
+        'src/io/**': { statements: 72, branches: 58, functions: 70, lines: 72 },
+        'src/worker/**': { statements: 98, branches: 60, functions: 98, lines: 98 },
+      },
     },
   },
 });

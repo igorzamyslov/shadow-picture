@@ -47,6 +47,7 @@ solver runs in a Web Worker. There is no server.
 
 - `npm run dev` for the app, `npm test` for the tests. `npm run check` is the gate (typecheck,
   lint, tests, build, dist smoke test) and CI runs the same; run it before every commit.
+- `npm run coverage` for the tests with their coverage and its thresholds (`vite.config.ts`).
 - Every PR raises the version in `package.json` and adds its entry to `CHANGELOG.md` under
   "Unreleased" or under its own version (CI checks both). A push to main deploys the app, and one
   that changes the version tags it and publishes a GitHub release.

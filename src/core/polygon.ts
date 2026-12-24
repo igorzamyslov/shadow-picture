@@ -459,8 +459,10 @@ function convexDepth(edges: readonly EdgeLine[], p: Vec2, floor = Number.NEGATIV
 /**
  * Radius of the largest inscribed circle of a CCW convex ring.
  *
- * The depth function is concave over a convex polygon, so a coarse grid
- * followed by a shrinking pattern search converges on the true maximum.
+ * A coarse grid followed by a shrinking pattern search. The depth function has
+ * one peak but sharp ridges, on which the search can stop early: it may fall
+ * short by a few per cent (6.5 % at worst over 300 random hulls), never over,
+ * the safe side for a "thick enough to print" test.
  */
 export function convexInradius(ring: Ring): number {
   if (ring.length < 3) return 0;

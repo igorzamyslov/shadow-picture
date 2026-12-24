@@ -44,7 +44,7 @@ describe('solve worker', () => {
     const reply = ask(41, options);
     expect(sent).toHaveLength(1);
     expect([reply.kind, reply.id]).toEqual(['solved', 41]);
-    if (reply.kind !== 'solved') return;
+    if (reply.kind !== 'solved') throw new Error(reply.message);
     const { assembly, litBoard } = reply;
     expect(assembly.status).toBe('ok');
     expect(assembly.pieces.length).toBeGreaterThan(5);
@@ -69,8 +69,7 @@ describe('solve worker', () => {
 
   it('turns a failure into an error reply that names the input, and keeps serving', () => {
     const empty = ask(7, { ...options, target: createMask(target.width, target.height) });
-    expect(empty).toMatchObject({ kind: 'error', id: 7, code: 'picture-empty' });
-    if (empty.kind === 'error') expect(empty.message).toContain('empty');
+    expect(empty).toMatchObject({ kind: 'error', id: 7, code: 'picture-empty', message: expect.stringContaining('empty') as string });
     const lamp = { ...scene.lamp, heightMm: 5 };
     expect(ask(8, { ...options, scene: { ...scene, lamp } })).toMatchObject({ kind: 'error', id: 8, code: 'scene' });
     const blank = { ...options, silhouette: createMask(20, 20) };

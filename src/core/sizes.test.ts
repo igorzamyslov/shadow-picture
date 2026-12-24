@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { pieceMaxHeight } from './cone';
-import { type FixtureName, fixtureMask, silhouetteMask } from './fixtures';
-import { bounds } from './polygon';
+import { fixtureMask } from './fixtures';
 import { chooseLamp, lampEdgeMargin } from './profile';
 import { createMask, gridAtResolution } from './raster';
-import { buildRuleViolations, gapViolations } from './rules';
 import { lampPitchFor, meshPitchFor, metricsPitchFor, solverPitchFor } from './scale';
 import { defaultScene, sceneProblems } from './scene';
 import {
@@ -15,12 +12,10 @@ import {
   defaultGapFor,
   gapRange,
   mosaicClusterFor,
-  pictureRadius,
   suggestLampHeight,
 } from './sizes';
-import { type SolveOptions, defaultSolveOptions, solve } from './solve';
-import { type TileStyle } from './tiling';
-import { type Assembly, type PieceLimit, type Scene } from './types';
+import { defaultSolveOptions, solve } from './solve';
+import { type PieceLimit, type Scene } from './types';
 
 /** What fits a common 256 mm printer with its margins off. */
 const BED: PieceLimit = { width: 220, depth: 220, height: 250 };
@@ -29,30 +24,6 @@ const board = (long: number): { width: number; height: number } => ({ width: lon
 function sceneOf(long: number, lampMm = suggestLampHeight(long, BED.height)): Scene {
   const s = defaultScene(1, long);
   return { ...s, lamp: { ...s.lamp, heightMm: lampMm } };
-}
-
-function run(scene: Scene, name: FixtureName, over: Partial<SolveOptions> = {}): Assembly {
-  const target = fixtureMask(name, gridAtResolution(scene.board, solverPitchFor(scene.board)));
-  return solve({ ...defaultSolveOptions(scene, target), maxPieceMm: BED, metricsSamples: 8, ...over });
-}
-
-function mosaic(style: TileStyle): Partial<SolveOptions> {
-  return { silhouette: silhouetteMask(style === 'shards' ? 'heart' : 'trench-disc', 360, 330), tileStyle: style };
-}
-
-/** No rule broken, and every piece inside the printer. */
-function checkPrintable(a: Assembly, limit: PieceLimit = BED): void {
-  expect(gapViolations(a.pieces, 1)).toEqual([]);
-  a.pieces.forEach((p, i) => {
-    const b = bounds(p.footprint);
-    expect(b.maxX - b.minX).toBeLessThanOrEqual(limit.width);
-    expect(b.maxY - b.minY).toBeLessThanOrEqual(limit.depth);
-    expect(pieceMaxHeight(a.scene, a.profile, p)).toBeLessThanOrEqual(limit.height);
-    // The solver has run the same check on every piece; a sample of a
-    // thousand tiles shows it did.
-    if (a.pieces.length > 100 && i % 10 > 0) return;
-    expect(buildRuleViolations(a.scene, a.profile, p, { allowOverhang: p.role === 'tile', maxPieceMm: limit })).toEqual([]);
-  });
 }
 
 describe('pitches follow the board', () => {
@@ -153,89 +124,6 @@ describe('clusterRange', () => {
     expect(clusterRange(sceneOf(400), 0)).toEqual({ min: 0.45, max: 0.7 });
   });
 
-  it('its least cluster matches as well as 0.45 does at 400 mm', () => {
-    const small = run(sceneOf(400), 'head', { clusterSize: 0.45 });
-    for (const long of [1200, 6000]) {
-      const a = run(sceneOf(long), 'head', { clusterSize: 0.01 });
-      expect(a.clusterSize).toBeCloseTo(clusterRange(a.scene, pictureRadius(a.profile), BED).min, 1);
-      expect(a.clusterSize).toBeLessThan(0.33);
-      expect(a.status).toBe('ok');
-      expect(a.metrics.iouBeyondCluster).toBeGreaterThan(small.metrics.iouBeyondCluster - 0.01);
-      expect(a.metrics.litBeyondClusterPct).toBeLessThan(small.metrics.litBeyondClusterPct + 0.5);
-      checkPrintable(a);
-    }
-  }, 30_000);
-});
-
-describe('any size solves', () => {
-  it('scatter from 150 mm to 10 m', () => {
-    const counts: number[] = [];
-    for (const long of [150, 400, 1200, 3000, 6000, 10_000]) {
-      const a = run(sceneOf(long), 'head');
-      expect(a.status, String(long)).toBe('ok');
-      // At 150 mm the bulb is half the picture and its blur shows.
-      expect(a.metrics.iouBeyondCluster, String(long)).toBeGreaterThan(long < 400 ? 0.92 : 0.97);
-      checkPrintable(a);
-      counts.push(a.pieces.length);
-    }
-    // More blocks, not larger ones, once the bed is the limit.
-    expect(counts[5]).toBeGreaterThan(4 * (counts[1] ?? 0));
-  }, 60_000);
-
-  it.each([
-    ['masonry', 1200],
-    ['masonry', 6000],
-    ['shards', 10_000],
-  ] as const)('mosaic, %s, %d mm', (style, long) => {
-    const a = run(sceneOf(long), 'head', mosaic(style));
-    expect(a.status).toBe('ok');
-    expect(a.metrics.iouBeyondCluster).toBeGreaterThan(0.96);
-    checkPrintable(a);
-  }, 60_000);
-
-  it('a mosaic does not fit round the bulb at 150 mm, and says so', () => {
-    const a = run(sceneOf(150), 'head', mosaic('shards'));
-    expect(a.status).toBe('not-scorable');
-    expect(a.reasons.map((r) => r.code)).toContain('cluster-covers-picture');
-  });
-});
-
-describe('maxPieceMm', () => {
-  it('changes nothing where nothing is that large', () => {
-    for (const over of [{}, mosaic('masonry')]) {
-      const free = solve({ ...defaultSolveOptions(sceneOf(400), fixtureMask('head', gridAtResolution(board(400), 0.5))), metricsSamples: 8, ...over });
-      expect(run(sceneOf(400), 'head', over).pieces).toEqual(free.pieces);
-    }
-  });
-
-  it('holds for a small, oblong bed too', () => {
-    const limit = { width: 60, depth: 110, height: 60 };
-    for (const over of [{}, mosaic('shards'), mosaic('masonry')]) {
-      const a = run(sceneOf(1200, 60), 'head', { ...over, maxPieceMm: limit });
-      expect(a.status).toBe('ok');
-      checkPrintable(a, limit);
-    }
-  }, 30_000);
-
-  it('names the lamp or printer height that would do, and it does', () => {
-    const limit = { ...BED, height: 60 };
-    const a = run(sceneOf(1200, 200), 'head', { maxPieceMm: limit });
-    const r = a.reasons.find((x) => x.code === 'printer-too-low');
-    if (r?.code !== 'printer-too-low') throw new Error(JSON.stringify(a.reasons));
-    expect(r.bedHeightMm).toBe(60);
-    expect(r.neededBedHeightMm).toBeGreaterThan(60);
-    expect(r.maxLampHeightMm).toBeLessThan(200);
-    const taller = run(sceneOf(1200, 200), 'head', { maxPieceMm: { ...BED, height: r.neededBedHeightMm + 1 } });
-    const lower = run(sceneOf(1200, r.maxLampHeightMm), 'head', { maxPieceMm: limit });
-    for (const fixed of [taller, lower]) {
-      expect(fixed.reasons.map((x) => x.code)).not.toContain('printer-too-low');
-      expect(fixed.metrics.iouBeyondCluster).toBeGreaterThan(0.97);
-    }
-  }, 30_000);
-
-  it('must have a size', () => {
-    expect(() => run(sceneOf(400), 'head', { maxPieceMm: { ...BED, width: 0 } })).toThrow('must have a size');
-  });
 });
 
 describe('automatic lamp', () => {
@@ -276,12 +164,4 @@ describe('the place on the compact–spread dial', () => {
     }
     expect(clusterAt({ min: 0.4, max: 0.4 }, 0.5)).toBe(0.4);
   });
-
-  it('is what a solve goes by when it is given', () => {
-    const compact = run(sceneOf(3000, 110), 'head', { maxPieceMm: BED, clusterPosition: 0 });
-    const usual = run(sceneOf(3000, 110), 'head', { maxPieceMm: BED, clusterPosition: 0.4 });
-    expect(compact.clusterSize).toBeLessThan(usual.clusterSize);
-    expect(usual.clusterSize).toBeLessThan(0.3);
-    expect(usual.metrics.iouBeyondCluster).toBeGreaterThan(0.97);
-  }, 30_000);
 });

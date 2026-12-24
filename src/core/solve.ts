@@ -539,6 +539,7 @@ function solveAsScatter(job: Job, scene: Scene): Assembly {
       infeasible: infeasibleList(res),
       droppedFeatures: res.droppedFeatures,
       ...(lampWarning ? { lampGate: lampWarning } : {}),
+      repairBoards: res.repairBoards,
       notes: [...notes, ...res.notes],
     },
     judging: { ...judging, ruleDrops: res.ruleDrops, straysOverBudget: res.straysOverBudget, ...(over ? { tooMany: over } : {}) },
