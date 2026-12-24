@@ -7,7 +7,7 @@ import { createMask, gridAtResolution } from './raster';
 import { buildRuleViolations, gapViolations } from './rules';
 import { lampPitchFor, meshPitchFor, metricsPitchFor, solverPitchFor } from './scale';
 import { defaultScene, sceneProblems } from './scene';
-import { clusterRange, pictureRadius, suggestLampHeight } from './sizes';
+import { USUAL_CLUSTER_POSITION, clusterAt, clusterRange, pictureRadius, suggestLampHeight } from './sizes';
 import { type SolveOptions, defaultSolveOptions, solve } from './solve';
 import { type TileStyle } from './tiling';
 import { type Assembly, type PieceLimit, type Scene } from './types';
@@ -192,4 +192,38 @@ describe('automatic lamp', () => {
     expect(lamp.x).toBeGreaterThan(100);
     expect(200 - Math.abs(lamp.x)).toBeGreaterThanOrEqual(lampEdgeMargin(scene) - 1);
   });
+});
+
+describe('the place on the compact–spread dial', () => {
+  const at = (long: number) => {
+    const scene = sceneOf(long, suggestLampHeight(long, BED.height));
+    return clusterRange(scene, 0.3 * long, BED);
+  };
+
+  it('is even steps at 400 mm, with the usual cluster where it always was', () => {
+    const range = at(400);
+    expect(clusterAt(range, 0)).toBeCloseTo(0.45);
+    expect(clusterAt(range, USUAL_CLUSTER_POSITION)).toBeCloseTo(0.55);
+    expect(clusterAt(range, 0.5)).toBeCloseTo(0.575, 2);
+    expect(clusterAt(range, 1)).toBeCloseTo(0.7);
+  });
+
+  it('keeps the usual cluster a fifth above the least at every size', () => {
+    for (const long of [1200, 3000, 10_000]) {
+      const range = at(long);
+      expect(clusterAt(range, USUAL_CLUSTER_POSITION) / range.min).toBeCloseTo(0.55 / 0.45);
+      expect(clusterAt(range, 0)).toBe(range.min);
+      expect(clusterAt(range, 1)).toBeCloseTo(range.max);
+      expect(clusterAt(range, 0.8)).toBeGreaterThan(clusterAt(range, 0.6));
+    }
+    expect(clusterAt({ min: 0.4, max: 0.4 }, 0.5)).toBe(0.4);
+  });
+
+  it('is what a solve goes by when it is given', () => {
+    const compact = run(sceneOf(3000, 110), 'head', { maxPieceMm: BED, clusterPosition: 0 });
+    const usual = run(sceneOf(3000, 110), 'head', { maxPieceMm: BED, clusterPosition: 0.4 });
+    expect(compact.clusterSize).toBeLessThan(usual.clusterSize);
+    expect(usual.clusterSize).toBeLessThan(0.3);
+    expect(usual.metrics.iouBeyondCluster).toBeGreaterThan(0.97);
+  }, 30_000);
 });

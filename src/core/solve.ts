@@ -28,7 +28,7 @@ import { mulberry32 } from './random';
 import { type ScatterResult, solveScatter } from './scatter';
 import { coarseScale, metricsPitchFor, solverPitchFor } from './scale';
 import { MIN_PIECE_HEIGHT_MM, keepOutRadius, penumbraMm, validateScene } from './scene';
-import { clusterForHeight, clusterRange, compactness, maxPieceHeight, pictureRadius } from './sizes';
+import { clusterAt, clusterForHeight, clusterRange, compactness, maxPieceHeight, pictureRadius } from './sizes';
 import { DEFAULT_SHADOW_SAMPLES, renderShadow } from './simulate';
 import {
   type Assembly,
@@ -57,6 +57,12 @@ export interface SolveOptions {
    * assembly's `clusterSize` says what was used.
    */
   readonly clusterSize: number;
+  /**
+   * The cluster size as a place in `clusterRange`, 0 the most compact and 1 the
+   * most spread (`clusterAt`); goes before `clusterSize` when given. The range
+   * is known only once the lamp has its place, so the caller cannot do this sum.
+   */
+  readonly clusterPosition?: number;
   readonly gapMm: number;
   readonly seed: number;
   /** Choose the lamp position from the picture (spec §4) instead of `scene.lamp`. */
@@ -324,10 +330,21 @@ export function solve(options: SolveOptions): Assembly {
 
   const outline = outlineRadius(scene, grid, raw);
   const range = clusterRange(scene, outline, limit);
-  /** The ρ any printer could make; the printer is to blame only for what lies above it. */
-  const wanted = Math.max(asked, clusterRange(scene, outline).min);
-  const rho = Math.min(range.max, Math.max(range.min, asked));
-  if (rho !== asked && !fit) notes.push(`cluster size ${asked.toFixed(2)} does not work here; using ${rho.toFixed(2)}`);
+  const position = options.clusterPosition;
+  const placed =
+    position !== undefined && Number.isFinite(position) ? clusterAt(range, position) : null;
+  const rho = placed ?? Math.min(range.max, Math.max(range.min, asked));
+  /**
+   * The ρ any printer could make; the printer is to blame only for what lies
+   * above it. A place on the dial asks for no size of its own, so there the
+   * printer is to blame once it spreads the cluster past the usual one.
+   */
+  const unbounded = clusterRange(scene, outline);
+  const wanted =
+    placed !== null && position !== undefined
+      ? Math.max(clusterAt(unbounded, position), Math.min(placed, DEFAULT_CLUSTER_SIZE))
+      : Math.max(asked, unbounded.min);
+  if (placed === null && rho !== asked && !fit) notes.push(`cluster size ${asked.toFixed(2)} does not work here; using ${rho.toFixed(2)}`);
   const fp = filterParams(scene, grid, raw, fit ? mosaicRho : rho);
   const filtered = prefilterTarget(grid, raw, fp.filterRadiusMm);
   const profile = buildProfile(grid, filtered, scene.lamp, { filterRadiusMm: 0, mergeGapMm: fp.mergeGapMm });

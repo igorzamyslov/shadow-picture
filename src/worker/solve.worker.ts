@@ -11,12 +11,10 @@
  */
 
 import { type RasterImage, createField, gridAtResolution } from '../core/raster';
+import { metricsPitchFor } from '../core/scale';
 import { SolveInputError, type SolveOptions, solve } from '../core/solve';
 import { type Assembly } from '../core/types';
 import { litBoardRgba } from './litBoard';
-
-/** Pitch of the evenly lit board shown when a solve had nothing to simulate. */
-const BARE_MM_PER_PX = 1;
 
 export interface SolveRequest {
   readonly kind: 'solve';
@@ -48,7 +46,8 @@ function handle(request: SolveRequest): SolveResponse {
   const assembly = solve(request.options);
   let field = assembly.shadow?.field;
   if (!field) {
-    const bare = gridAtResolution(assembly.scene.board, BARE_MM_PER_PX);
+    // Nothing to simulate: an evenly lit board, as coarse as a scored one, so a ceiling is no 10 000 px raster.
+    const bare = gridAtResolution(assembly.scene.board, metricsPitchFor(assembly.scene.board));
     field = createField(bare.width, bare.height);
   }
   return {

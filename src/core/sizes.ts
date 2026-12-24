@@ -86,6 +86,48 @@ export function clusterRange(scene: Scene, pictureRadiusMm: number, maxPieceMm?:
   return { min, max: Math.max(REFERENCE_CLUSTER_MAX, min) };
 }
 
+/** Where on the compact–spread dial the usual cluster sits. */
+export const USUAL_CLUSTER_POSITION = 0.4;
+/** The usual cluster over the least one, as at 400 mm: 0.55 against 0.45. */
+const USUAL_OVER_LEAST = 0.55 / REFERENCE_CLUSTER_MIN;
+
+/**
+ * The cluster size at a place on the dial, 0 the most compact and 1 the most
+ * spread that `range` allows.
+ *
+ * Even steps at 400 mm. On a larger picture the range reaches much further
+ * down, and what the blocks cost goes with their cluster (at 10 m the head
+ * takes 15 kg at the least one and 93 kg at 0.55) while the match does not
+ * change, so the dial is bent: its usual place stays the same fifth above the
+ * least at every size, and the dear end is left to whoever turns it up.
+ */
+export function clusterAt(
+  range: { readonly min: number; readonly max: number },
+  position: number,
+): number {
+  const { min, max } = range;
+  if (!(max > min)) return min;
+  const p = Math.min(1, Math.max(0, position));
+  const usual = Math.min((USUAL_OVER_LEAST - 1) * min, USUAL_CLUSTER_POSITION * (max - min));
+  const bend = Math.log(usual / (max - min)) / Math.log(USUAL_CLUSTER_POSITION);
+  return min + (max - min) * p ** bend;
+}
+
+const USUAL_MOSAIC = 0.65;
+/** Under this a silhouette is so small in its picture that its few blocks leave light through the outline. */
+const LEAST_MOSAIC = 0.35;
+
+/**
+ * How large to fit a silhouette in its picture: 0.65 at 400 mm, less on a
+ * larger picture as the blocks may stand closer (`leastCluster` is the `min` of
+ * {@link clusterRange}).
+ */
+export function mosaicClusterFor(leastCluster: number): number {
+  const size = USUAL_MOSAIC * (leastCluster / REFERENCE_CLUSTER_MIN);
+  // To three places: the range is worked out, and 0.65 must not become 0.64999.
+  return Math.min(USUAL_MOSAIC, Math.max(LEAST_MOSAIC, Math.round(size * 1000) / 1000));
+}
+
 /** Lamp height of the reference 400 mm board, mm. */
 const REFERENCE_LAMP_MM = 40;
 /** The tallest block a solve makes stands up to this share of the lamp's height (steep parts of the outline). */
