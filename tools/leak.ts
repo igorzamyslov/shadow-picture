@@ -98,7 +98,9 @@ for (let i = 0; i < hf.ids.length; i++) {
 const mm = (v: number): string => (v * px * px).toFixed(0);
 const med = (v: number[]): string => {
   const s = [...v].sort((p, q) => p - q);
-  return s.length ? `median ${(s[Math.floor(s.length / 2)] ?? 0).toFixed(1)} p90 ${(s[Math.floor(s.length * 0.9)] ?? 0).toFixed(1)} mm` : '-';
+  return s.length
+    ? `median ${(s[Math.floor(s.length / 2)] ?? 0).toFixed(1)} p90 ${(s[Math.floor(s.length * 0.9)] ?? 0).toFixed(1)} mm`
+    : '-';
 };
 console.warn(
   `${fx} seed ${String(seed)}: lit beyond cluster — run1 ${mm(cnt.run1)} mm², later runs: penumbra ${mm(cnt.pen)}, no blocker ${mm(cnt.noBlock)} (${med(gapDepth)} past a_k), short ${mm(cnt.short)} (${med(shortBy)} short), unprofiled ${mm(cnt.unprof)} mm²`,
@@ -110,7 +112,11 @@ console.warn(
 // in the later runs then is out of reach of any piece the rules allow.
 const fp = filterParams(a.scene, grid, target, DEFAULT_CLUSTER_SIZE);
 const filtered = prefilterTarget(grid, target, fp.filterRadiusMm);
-const ideal = { grid: hf.grid, heights: Float32Array.from(hf.heights), ids: Int32Array.from(hf.ids) };
+const ideal = {
+  grid: hf.grid,
+  heights: Float32Array.from(hf.heights),
+  ids: Int32Array.from(hf.ids),
+};
 for (let i = 0; i < ideal.ids.length; i++) {
   if (filtered.data[i] !== 1 || (ideal.ids[i] ?? -1) >= 0) continue;
   const x = -200 + ((i % W) + 0.5) * px;
@@ -167,7 +173,8 @@ if (zoom.length === 3) {
       let c: [number, number, number] = [245, 245, 245];
       if (filtered.data[i] === 1) c = hit && hit.index >= 1 ? [170, 170, 170] : [240, 220, 60];
       if (target.data[i] === 1 && (field.data[i] ?? 0) < 0.5) c = [230, 0, 0];
-      else if (target.data[i] === 1 && filtered.data[i] === 1 && hit && hit.index >= 1) c = [90, 90, 90];
+      else if (target.data[i] === 1 && filtered.data[i] === 1 && hit && hit.index >= 1)
+        c = [90, 90, 90];
       if ((hf.ids[i] ?? -1) >= 0) c = [60, 120, 255];
       rgb.set(c, (y * side * f + x) * 3);
     }
@@ -183,6 +190,22 @@ if (probe.length === 2) {
   const dx = qx - cx;
   const dy = qy - cy;
   const bin = binOfDirection(a.profile.bins, dx, dy);
-  console.warn('probe', qx, qy, 'raw', target.data[i], 'filtered', filtered.data[i], 'r', Math.hypot(dx, dy).toFixed(2), 'bin', bin, JSON.stringify(a.profile.runs[bin]), 'runAt', JSON.stringify(runAt(a.profile, qx, qy)?.index));
-  for (const d of [-2, -1, 1, 2]) console.warn('  bin', bin + d, JSON.stringify(a.profile.runs[bin + d]));
+  console.warn(
+    'probe',
+    qx,
+    qy,
+    'raw',
+    target.data[i],
+    'filtered',
+    filtered.data[i],
+    'r',
+    Math.hypot(dx, dy).toFixed(2),
+    'bin',
+    bin,
+    JSON.stringify(a.profile.runs[bin]),
+    'runAt',
+    JSON.stringify(runAt(a.profile, qx, qy)?.index),
+  );
+  for (const d of [-2, -1, 1, 2])
+    console.warn('  bin', bin + d, JSON.stringify(a.profile.runs[bin + d]));
 }

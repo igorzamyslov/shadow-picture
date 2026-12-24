@@ -99,7 +99,11 @@ export interface SilhouetteFit {
    * clear of the silhouette's edge: the most room round the lamp any offers,
    * the room the glass needs, and how much bigger a board would do.
    */
-  readonly tooThin?: { readonly depthMm: number; readonly neededMm: number; readonly scaleNeeded: number };
+  readonly tooThin?: {
+    readonly depthMm: number;
+    readonly neededMm: number;
+    readonly scaleNeeded: number;
+  };
   /** The lamp stands on no dark part of the picture, so nothing could be fitted. */
   readonly lampOffPicture?: boolean;
 }
@@ -168,7 +172,10 @@ function tileSideMm(pieces: number): number {
  */
 function tileCountFor(areaMm2: number, pieces: number, scale = 1, perTile = 1): number {
   const side = tileSideMm(pieces) * scale;
-  return Math.max(MIN_TILES, Math.min(Math.round(tileBudget(pieces) * perTile), Math.round(areaMm2 / (side * side))));
+  return Math.max(
+    MIN_TILES,
+    Math.min(Math.round(tileBudget(pieces) * perTile), Math.round(areaMm2 / (side * side))),
+  );
 }
 
 /**
@@ -224,9 +231,20 @@ interface LampCandidate {
   readonly visible: number;
 }
 
-function lampCandidate(grid: GridSpec, target: Mask, clear: Float32Array, x: number, y: number): LampCandidate | null {
+function lampCandidate(
+  grid: GridSpec,
+  target: Mask,
+  clear: Float32Array,
+  x: number,
+  y: number,
+): LampCandidate | null {
   const unit = coarseScale(grid.board);
-  const prof = buildProfile(grid, target, { x, y }, { bins: FIT_BINS, filterRadiusMm: 0, rStepMm: unit, mergeGapMm: 10 * unit, clear });
+  const prof = buildProfile(
+    grid,
+    target,
+    { x, y },
+    { bins: FIT_BINS, filterRadiusMm: 0, rStepMm: unit, mergeGapMm: 10 * unit, clear },
+  );
   const dth = (2 * Math.PI) / FIT_BINS;
   let total = 0;
   let first = 0;
@@ -299,7 +317,14 @@ const UNSEEN_COST = 1.5;
 const fitScratchQ = new Float64Array(FIT_BINS);
 const fitScratchR = new Float64Array(FIT_BINS);
 
-function scoreFit(lamp: LampCandidate, anchor: Anchor, rho: number, keepOut: number, lz: number, margin: number): FitScore | null {
+function scoreFit(
+  lamp: LampCandidate,
+  anchor: Anchor,
+  rho: number,
+  keepOut: number,
+  lz: number,
+  margin: number,
+): FitScore | null {
   const q = fitScratchQ;
   let nq = 0;
   let sContain = Number.POSITIVE_INFINITY;
@@ -343,8 +368,18 @@ function scoreFit(lamp: LampCandidate, anchor: Anchor, rho: number, keepOut: num
   }
   const overhang = over / Math.max(tot, 1e-9);
   const score =
-    -Math.abs(Math.log(s / sTarget)) - 4 * overhang - penalty - (2 * far) / FIT_BINS - UNSEEN_COST * (1 - lamp.visible);
-  return { score, s, overhang, rho: selectPercentile(ratios, nr, 50), roomMm: anchor.depth * sContain };
+    -Math.abs(Math.log(s / sTarget)) -
+    4 * overhang -
+    penalty -
+    (2 * far) / FIT_BINS -
+    UNSEEN_COST * (1 - lamp.visible);
+  return {
+    score,
+    s,
+    overhang,
+    rho: selectPercentile(ratios, nr, 50),
+    roomMm: anchor.depth * sContain,
+  };
 }
 
 /**
@@ -402,7 +437,8 @@ export function fitSilhouette(
       anchors.push({ x: x + 0.5, y: y + 0.5, depth, rho: outerRadii(small, x + 0.5, y + 0.5) });
     }
   }
-  if (anchors.length === 0) throw new Error('silhouette is empty: the mosaic needs a dark shape to tile');
+  if (anchors.length === 0)
+    throw new Error('silhouette is empty: the mosaic needs a dark shape to tile');
 
   // Lamp candidates on a coarse copy of the picture.
   const coarse = gridAtResolution(grid.board, lampPitchFor(grid.board));
@@ -421,7 +457,11 @@ export function fitSilhouette(
     const step = Math.max(1, Math.round((LAMP_LATTICE_MM * unit) / px));
     for (let y = step >> 1; y < coarse.height; y += step) {
       for (let x = step >> 1; x < coarse.width; x += step) {
-        if ((cdt.data[y * coarse.width + x] ?? 0) * px < keepOut || boardEdgeDistance(coarse, x, y) < lampEdgeMargin(scene)) continue;
+        if (
+          (cdt.data[y * coarse.width + x] ?? 0) * px < keepOut ||
+          boardEdgeDistance(coarse, x, y) < lampEdgeMargin(scene)
+        )
+          continue;
         const w = pixelToWorld(coarse, x, y);
         const c = lampCandidate(coarse, cmask, clear, w.x, w.y);
         if (c) lamps.push(c);
@@ -456,8 +496,12 @@ export function fitSilhouette(
     const ranked = lamps
       .map((lamp) => {
         let top = Number.NEGATIVE_INFINITY;
-        for (const anchor of coarse) top = Math.max(top, scoreFit(lamp, anchor, rho, keepOut, lz, margin)?.score ?? top);
-        return { lamp, top: top - pullPerMm * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y) };
+        for (const anchor of coarse)
+          top = Math.max(top, scoreFit(lamp, anchor, rho, keepOut, lz, margin)?.score ?? top);
+        return {
+          lamp,
+          top: top - pullPerMm * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y),
+        };
       })
       .sort((a, b) => b.top - a.top)
       .slice(0, FIT_SHORTLIST)
@@ -490,7 +534,13 @@ export function fitSilhouette(
     lampMoved: best.lamp.x !== scene.lamp.x || best.lamp.y !== scene.lamp.y,
     // A hair of slack: at exactly the keep-out the fit is still a good one.
     ...(roomMm < keepOut - 0.01
-      ? { tooThin: { depthMm: roomMm, neededMm: keepOut, scaleNeeded: keepOut / Math.max(roomMm, 1) } }
+      ? {
+          tooThin: {
+            depthMm: roomMm,
+            neededMm: keepOut,
+            scaleNeeded: keepOut / Math.max(roomMm, 1),
+          },
+        }
       : {}),
   };
 }
@@ -577,7 +627,9 @@ function rayRange(ring: Ring, ox: number, oy: number, n: number): [number, numbe
   for (const p of [...ring, ...ring.slice(0, 1)]) {
     const d = { x: p.x - ox, y: p.y - oy };
     // The bearing followed round the outline, so it never jumps by a turn.
-    at = prev ? at + Math.atan2(prev.x * d.y - prev.y * d.x, prev.x * d.x + prev.y * d.y) : Math.atan2(d.y, d.x);
+    at = prev
+      ? at + Math.atan2(prev.x * d.y - prev.y * d.x, prev.x * d.x + prev.y * d.y)
+      : Math.atan2(d.y, d.x);
     lo = Math.min(lo, at);
     hi = Math.max(hi, at);
     prev = d;
@@ -665,7 +717,12 @@ export function tilesNeeded(
 ): number {
   const scale = Math.max(grid.board.width, grid.board.height) / REFERENCE_BOARD_MM;
   const cut = tileScale(scale, options.maxPieceMm, options.pieces);
-  const area = areaToTile(grid, placeSilhouette(grid, silhouette, placement), placement.lamp, socketRadius(scene));
+  const area = areaToTile(
+    grid,
+    placeSilhouette(grid, silhouette, placement),
+    placement.lamp,
+    socketRadius(scene),
+  );
   return tileCountFor(area, options.pieces, cut, (scale / cut) ** 2);
 }
 
@@ -695,7 +752,8 @@ export function solveMosaic(
   };
   const placed = placeSilhouette(grid, silhouette, placement);
   const overhang = overhangShare(grid, target, placed, offBoardArea(grid, silhouette, placement));
-  if (overhang > 0.002) notes.push(`silhouette overhangs the picture: ${(100 * overhang).toFixed(1)} % of it`);
+  if (overhang > 0.002)
+    notes.push(`silhouette overhangs the picture: ${(100 * overhang).toFixed(1)} % of it`);
 
   const scale = Math.max(scene.board.width, scene.board.height) / REFERENCE_BOARD_MM;
   const limit = options.maxPieceMm;
@@ -707,30 +765,52 @@ export function solveMosaic(
     socketMm: socketRadius(scene),
     gapMm: options.gapMm,
     style: options.tileStyle,
-    tileCount: tileCountFor(areaToTile(grid, placed, lamp, socketRadius(scene)), options.pieces, cut, (scale / cut) ** 2),
+    tileCount: tileCountFor(
+      areaToTile(grid, placed, lamp, socketRadius(scene)),
+      options.pieces,
+      cut,
+      (scale / cut) ** 2,
+    ),
     scale: cut,
     ...(limit ? { maxSize: { width: limit.width, depth: limit.depth } } : {}),
     rng,
     coneAt: (x, y) => coneHeight(scene, profile, x, y),
   });
-  if (tiling.dropped > 0) notes.push(`${String(tiling.dropped)} tile offcuts too small to print were left out`);
+  if (tiling.dropped > 0)
+    notes.push(`${String(tiling.dropped)} tile offcuts too small to print were left out`);
 
   // Rim first: the outermost tile on every ray draws. The rest is relief.
   const scan = scanRim(scene, profile, tiling.rings);
-  const tops = new TileTops(scene, profile, tiling.rings, maxPieceHeight(scene, limit), Math.max(1, cut));
+  const tops = new TileTops(
+    scene,
+    profile,
+    tiling.rings,
+    maxPieceHeight(scene, limit),
+    Math.max(1, cut),
+  );
   coneTopRim(tops, scan);
   layRelief(tops, scan, options.gapMm, rng);
 
   const { kept, dropped: ruleDrops } = keepSound(scene, profile, tops, overhang, limit);
   if (ruleDrops > 0) notes.push(`${String(ruleDrops)} tiles broke a build rule and were left out`);
-  const cov = coverage(grid, tiling.inB, kept, lamp, tiling.keepOutMm, options.gapMm / 2 + 0.75 * coarseScale(scene.board));
+  const cov = coverage(
+    grid,
+    tiling.inB,
+    kept,
+    lamp,
+    tiling.keepOutMm,
+    options.gapMm / 2 + 0.75 * coarseScale(scene.board),
+  );
   notes.push(
     `${String(kept.length)} tiles (${options.tileStyle}), B covered ${(100 * cov.tiled).toFixed(0)} % (${(100 * cov.exceptGaps).toFixed(1)} % except gaps)`,
   );
   const achieved = achievedCluster(profile, grid, placed);
   const drawn = outlineDrawn(scene, profile, kept, scan);
   if (drawn.bare > 0) notes.push(`${String(drawn.bare)} outline bins have no tile on their ray`);
-  if (drawn.short > 0) notes.push(`${String(drawn.short)} outline bins fall short: their rim tile could not stand to the cone`);
+  if (drawn.short > 0)
+    notes.push(
+      `${String(drawn.short)} outline bins fall short: their rim tile could not stand to the cone`,
+    );
 
   return {
     pieces: kept,
@@ -772,7 +852,11 @@ const OPEN_UNDER = 0.4;
  * Achieved ρ: the silhouette's outer radius over the outline's, median over
  * the bins, null where they never meet; and the share of bins B leaves open.
  */
-function achievedCluster(profile: PolarProfile, grid: GridSpec, placed: Mask): { rho: number | null; openShare: number } {
+function achievedCluster(
+  profile: PolarProfile,
+  grid: GridSpec,
+  placed: Mask,
+): { rho: number | null; openShare: number } {
   const mm = mmPerPixel(grid);
   const lamp = profile.center;
   const ratios: number[] = [];
@@ -839,14 +923,27 @@ class TileTops {
     this.planes = new Array<TopPlane>(n).fill(null);
     this.means = new Float64Array(n);
     this.grads = Array.from({ length: n }, () => ({ x: 0, y: 0 }));
-    this.limits = Float64Array.from(rings, (ring) => Math.min(tallest, MAX_HEIGHT_TO_WIDTH * ruleWidth(ring)) - 0.2);
+    this.limits = Float64Array.from(
+      rings,
+      (ring) => Math.min(tallest, MAX_HEIGHT_TO_WIDTH * ruleWidth(ring)) - 0.2,
+    );
     const pieces = rings.map((_, i) => this.piece(i));
     this.samples = pieces.map((piece) => footprintSamples(piece, unit));
-    this.caps = pieces.map((piece, i) => Float64Array.from(this.samples[i] ?? [], (q) => pieceTopHeight(scene, profile, piece, q.x, q.y)));
+    this.caps = pieces.map((piece, i) =>
+      Float64Array.from(this.samples[i] ?? [], (q) =>
+        pieceTopHeight(scene, profile, piece, q.x, q.y),
+      ),
+    );
   }
 
   piece(i: number): Piece {
-    return { id: i, footprint: this.rings[i] ?? [], role: 'tile', plane: this.planes[i] ?? null, minHeightMm: MIN_PIECE_HEIGHT_MM };
+    return {
+      id: i,
+      footprint: this.rings[i] ?? [],
+      role: 'tile',
+      plane: this.planes[i] ?? null,
+      minHeightMm: MIN_PIECE_HEIGHT_MM,
+    };
   }
 
   /** Highest tile `i` can reach under the cone and the glass. */
@@ -864,7 +961,10 @@ class TileTops {
     let max = 0;
     let min = Number.POSITIVE_INFINITY;
     pts.forEach((q, k) => {
-      const h = Math.max(MIN_PIECE_HEIGHT_MM, Math.min(cap?.[k] ?? 0, planeHeight(plane, q.x, q.y)));
+      const h = Math.max(
+        MIN_PIECE_HEIGHT_MM,
+        Math.min(cap?.[k] ?? 0, planeHeight(plane, q.x, q.y)),
+      );
       sum += h;
       max = Math.max(max, h);
       min = Math.min(min, h);
@@ -889,7 +989,12 @@ function coneTopRim(tops: TileTops, scan: RimScan): void {
     if (!scan.rim[i]) continue;
     const limit = tops.limits[i] ?? 0;
     const tooTall = tops.look(i, null).max > limit;
-    tops.choose(i, tooTall ? flat(Math.max(MIN_PIECE_HEIGHT_MM, Math.min(limit, (scan.exitCone[i] ?? 0) + 0.05))) : null);
+    tops.choose(
+      i,
+      tooTall
+        ? flat(Math.max(MIN_PIECE_HEIGHT_MM, Math.min(limit, (scan.exitCone[i] ?? 0) + 0.05)))
+        : null,
+    );
   }
 }
 
@@ -903,7 +1008,8 @@ function neighboursOf(rings: readonly Ring[], reach: number): number[][] {
       const bj = boxes[j];
       const ri = rings[i];
       const rj = rings[j];
-      if (!bi || !bj || !ri || !rj || !boundsOverlap(bi, bj, reach) || ringDistance(ri, rj) > reach) continue;
+      if (!bi || !bj || !ri || !rj || !boundsOverlap(bi, bj, reach) || ringDistance(ri, rj) > reach)
+        continue;
       out[i]?.push(j);
       out[j]?.push(i);
     }
@@ -928,7 +1034,10 @@ function layRelief(tops: TileTops, scan: RimScan, gapMm: number, rng: Rng): void
   /** How far a top is from tile `j`'s, in units of "visibly different" (≥ 1 is). */
   const apart = (mean: number, g: Vec2, j: number): number => {
     const gj = tops.grads[j] ?? g;
-    return Math.max(Math.abs(mean - (tops.means[j] ?? 0)) / (1.5 * rise), (Math.hypot(g.x - gj.x, g.y - gj.y) * unit) / (0.15 * rise));
+    return Math.max(
+      Math.abs(mean - (tops.means[j] ?? 0)) / (1.5 * rise),
+      (Math.hypot(g.x - gj.x, g.y - gj.y) * unit) / (0.15 * rise),
+    );
   };
   for (let i = 0; i < tops.count; i++) {
     if (scan.rim[i]) continue;
@@ -949,13 +1058,20 @@ function layRelief(tops: TileTops, scan: RimScan, gapMm: number, rng: Rng): void
       let plane: TopPlane;
       let g = { x: 0, y: 0 };
       if (rng() < 0.25) {
-        plane = tilted(c, uniform(rng, Math.min(8 * rise, top), Math.min(14 * rise, top)), uniform(rng, 10, 25), uniform(rng, 0, 2 * Math.PI), rise / unit);
+        plane = tilted(
+          c,
+          uniform(rng, Math.min(8 * rise, top), Math.min(14 * rise, top)),
+          uniform(rng, 10, 25),
+          uniform(rng, 0, 2 * Math.PI),
+          rise / unit,
+        );
         g = { x: plane?.gx ?? 0, y: plane?.gy ?? 0 };
       } else plane = flat(uniform(rng, bottom, top));
       const look = tops.look(i, plane);
       if (look.max > limit || look.min < MIN_PIECE_HEIGHT_MM + 0.3) continue;
       let score = Number.POSITIVE_INFINITY;
-      for (const j of neighbours[i] ?? []) if (done[j]) score = Math.min(score, apart(look.mean, g, j));
+      for (const j of neighbours[i] ?? [])
+        if (done[j]) score = Math.min(score, apart(look.mean, g, j));
       if (!best || score > best.score) best = { plane, g, score };
       if (score >= 1) break;
     }
@@ -993,7 +1109,13 @@ function laterRuns(profile: PolarProfile, stride: number): DroppedFeature[] {
   for (let k = 1; k < stride; k++) {
     let n = 0;
     for (const runs of profile.runs) if (runs[k]) n++;
-    if (n > 0) out.push({ run: k + 1, bins: n, uncoveredBins: n, reason: 'a mosaic draws only the outline round B' });
+    if (n > 0)
+      out.push({
+        run: k + 1,
+        bins: n,
+        uncoveredBins: n,
+        reason: 'a mosaic draws only the outline round B',
+      });
   }
   return out;
 }
@@ -1020,7 +1142,11 @@ function outlineDrawn(
   for (let k = 0; k < profile.bins; k++) {
     const b = profile.runs[k]?.[0]?.b;
     if (b === undefined) continue;
-    if ((shadow.reach[k * shadow.runStride] ?? 0) >= b - COVER_TOLERANCE_MM * coarseScale(scene.board)) counts[k * runStride] = 1;
+    if (
+      (shadow.reach[k * shadow.runStride] ?? 0) >=
+      b - COVER_TOLERANCE_MM * coarseScale(scene.board)
+    )
+      counts[k * runStride] = 1;
     else if ((scan.covered[k] ?? 0) > 0) short++;
     else bare++;
   }
@@ -1063,5 +1189,3 @@ function coverage(
   }
   return { tiled: total > 0 ? tiled / total : 0, exceptGaps: total > 0 ? near / total : 0 };
 }
-
-

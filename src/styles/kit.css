@@ -55,7 +55,7 @@
 }
 
 /* Blocked: still focusable, and its reason is read with it. */
-.k-btn[aria-disabled="true"] {
+.k-btn[aria-disabled='true'] {
   --k-bg: var(--rule);
   --k-fg: var(--muted-strong);
   --k-edge: transparent;
@@ -63,11 +63,11 @@
   cursor: not-allowed;
 }
 
-.k-btn:hover:not([aria-disabled="true"]) {
+.k-btn:hover:not([aria-disabled='true']) {
   filter: brightness(0.97);
 }
 
-.k-btn--primary:hover:not([aria-disabled="true"]) {
+.k-btn--primary:hover:not([aria-disabled='true']) {
   filter: none;
   opacity: 0.9;
 }
@@ -97,7 +97,7 @@
   background: var(--fill-quiet);
 }
 
-.k-iconbtn[aria-disabled="true"] {
+.k-iconbtn[aria-disabled='true'] {
   --k-fg: var(--ink-off);
 
   background: transparent;
@@ -204,7 +204,7 @@
   background: var(--fill-quiet);
 }
 
-.k-seg[data-tone="track"] {
+.k-seg[data-tone='track'] {
   background: var(--track);
 }
 
@@ -233,18 +233,18 @@
   padding: 0 var(--s-4);
 }
 
-.k-seg__item[aria-disabled="true"] {
+.k-seg__item[aria-disabled='true'] {
   color: var(--ink-off);
   cursor: not-allowed;
 }
 
 /* A blocked slider: still focusable, its reason under it. */
-.k-field[data-blocked="true"] input[type="range"] {
+.k-field[data-blocked='true'] input[type='range'] {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-.k-seg__item[aria-pressed="true"] {
+.k-seg__item[aria-pressed='true'] {
   --k-bg: var(--thumb);
 
   box-shadow: var(--shadow-thumb);
@@ -294,7 +294,7 @@
   cursor: pointer;
 }
 
-.k-chip[aria-pressed="true"] {
+.k-chip[aria-pressed='true'] {
   --k-bg: var(--ink);
 
   border: 1.5px solid var(--ink);
@@ -376,18 +376,18 @@
   color: var(--status-fg);
 }
 
-.k-status[data-tone="fit"] .k-status__icon {
+.k-status[data-tone='fit'] .k-status__icon {
   --status-bg: var(--fit-bg);
   --status-fg: var(--ok);
 }
 
-.k-status[data-tone="info"] .k-status__icon {
+.k-status[data-tone='info'] .k-status__icon {
   --status-bg: var(--info-bg);
   --status-fg: var(--focus);
 }
 
 /* The arc of a solve under way turns, so a cold start does not look like a stuck page. */
-.k-status[data-tone="info"] .k-status__icon > svg {
+.k-status[data-tone='info'] .k-status__icon > svg {
   animation: k-spin 0.9s linear infinite;
 }
 
@@ -397,12 +397,12 @@
   }
 }
 
-.k-status[data-tone="warn"] .k-status__icon {
+.k-status[data-tone='warn'] .k-status__icon {
   --status-bg: var(--warn-bg);
   --status-fg: var(--warn-icon);
 }
 
-.k-status[data-tone="error"] .k-status__icon {
+.k-status[data-tone='error'] .k-status__icon {
   --status-bg: var(--danger-bg);
   --status-fg: var(--danger);
 }
@@ -533,7 +533,7 @@ html:has(dialog.k-dialog[open]) {
   transition: height 200ms ease;
 }
 
-.k-sheet[data-open="true"] {
+.k-sheet[data-open='true'] {
   height: var(--sheet-open);
 }
 
@@ -568,7 +568,7 @@ html:has(dialog.k-dialog[open]) {
 }
 
 .k-sheet__grip::after {
-  content: "";
+  content: '';
   display: block;
   width: var(--s-40);
   height: 100%;
@@ -588,7 +588,7 @@ html:has(dialog.k-dialog[open]) {
   transition: transform 200ms ease;
 }
 
-.k-sheet[data-open="true"] .k-sheet__chevron {
+.k-sheet[data-open='true'] .k-sheet__chevron {
   transform: none;
 }
 
@@ -600,7 +600,7 @@ html:has(dialog.k-dialog[open]) {
 }
 
 /* Folded, only its top is in reach: scrolling it there would hide what it is folded for. */
-.k-sheet[data-open="false"] .k-sheet__body {
+.k-sheet[data-open='false'] .k-sheet__body {
   overflow: hidden;
 }
 
@@ -632,12 +632,12 @@ html:has(dialog.k-dialog[open]) {
   color: var(--info-ink);
 }
 
-.k-notice[data-tone="warn"] {
+.k-notice[data-tone='warn'] {
   background: var(--warn-bg);
   color: var(--warn-ink-strong);
 }
 
-.k-notice[data-tone="error"] {
+.k-notice[data-tone='error'] {
   background: var(--danger-bg);
   color: var(--danger-ink);
 }
@@ -658,7 +658,7 @@ html:has(dialog.k-dialog[open]) {
   --k-edge: var(--line-strong);
 }
 
-.k-notice[data-closable="true"] {
+.k-notice[data-closable='true'] {
   min-height: 48px;
   padding-inline-end: 60px;
 }
@@ -725,7 +725,7 @@ html:has(dialog.k-dialog[open]) {
   transition: transform 200ms;
 }
 
-.k-disclosure__button[aria-expanded="true"] .k-disclosure__chevron {
+.k-disclosure__button[aria-expanded='true'] .k-disclosure__chevron {
   transform: rotate(180deg);
 }
 

@@ -21,7 +21,8 @@ describe('solve on reference targets (400 mm board, default emitter)', () => {
     head: { target: fixtureMask('head', grid400) },
   };
   beforeAll(() => {
-    for (const c of Object.values(cases)) c.a = solve({ ...defaultSolveOptions(scene400, c.target), seed: 1 });
+    for (const c of Object.values(cases))
+      c.a = solve({ ...defaultSolveOptions(scene400, c.target), seed: 1 });
   });
 
   for (const name of Object.keys(cases)) {
@@ -146,7 +147,10 @@ describe('edge cases', () => {
 
   it('a fixed lamp off the picture gets a finite or plain-words note, never ×Infinity', () => {
     const off = { ...scene, lamp: { ...scene.lamp, x: -120, y: -120 } };
-    const a = solve({ ...defaultSolveOptions(off, polygonMask(300, [circle(80, 80, 30)])), autoLamp: false });
+    const a = solve({
+      ...defaultSolveOptions(off, polygonMask(300, [circle(80, 80, 30)])),
+      autoLamp: false,
+    });
     const notes = a.report.notes.join(' ');
     expect(notes).not.toContain('Infinity');
     expect(notes).not.toContain('NaN');
@@ -162,7 +166,9 @@ describe('edge cases', () => {
 
   it('clamps the pieces dial: NaN is the default, out of range is its end', () => {
     const base = { ...defaultSolveOptions(scene, disc), autoLamp: false };
-    expect(solve({ ...base, pieces: Number.NaN }).pieces).toEqual(solve({ ...base, pieces: 0.5 }).pieces);
+    expect(solve({ ...base, pieces: Number.NaN }).pieces).toEqual(
+      solve({ ...base, pieces: 0.5 }).pieces,
+    );
     expect(solve({ ...base, pieces: 7 }).pieces).toEqual(solve({ ...base, pieces: 1 }).pieces);
   });
 
@@ -192,7 +198,16 @@ describe('metrics are scored against the picture, not the filtered profile', () 
     const a = solve({ ...defaultSolveOptions(scene, target), autoLamp: false });
     const hf = rasterizeAssembly(a.scene, a.profile, a.pieces, 1);
     const field = renderShadow(a.scene, hf, hf.grid, { samples: 32 });
-    const base = { scene: a.scene, profile: a.profile, pieces: a.pieces, hf, field, clusterSize: a.clusterSize, infeasibleBins: 0, droppedFeatures: 0 };
+    const base = {
+      scene: a.scene,
+      profile: a.profile,
+      pieces: a.pieces,
+      hf,
+      field,
+      clusterSize: a.clusterSize,
+      infeasibleBins: 0,
+      droppedFeatures: 0,
+    };
     const vsProfile = computeMetrics(base);
     const vsPicture = computeMetrics({ ...base, target });
     // The notch is ~120 mm² of shadow the picture did not ask for.

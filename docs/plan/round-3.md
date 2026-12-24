@@ -44,6 +44,7 @@ Line numbers below are from commit `496f726`; marked `~` when approximate.
 ## Workstream A — solver (`src/core/**`, `src/worker/**`, `tools/**`)
 
 A1. Correctness and quality at the normal size
+
 - Scene validation: add `MIN_PIECE_HEIGHT_MM` to the minimum lamp height (`scene.ts:61`); blocks sat
   closer than 6 mm to the glass at lamp 24.3–25.5 mm with nothing reported. Export `sceneProblems`.
 - Scatter: use exact `pieceMaxHeight` when accepting chips (`scatter.ts:470`) and run
@@ -71,6 +72,7 @@ A1. Correctness and quality at the normal size
   Targets: scatter ≤ 350 ms, mosaic ≤ 650 ms at 400 mm.
 
 A2. Any size
+
 - Scale-aware pitches as in the contracts. Target: a 1200 mm solve ≤ 1.5 s, 5 m ≤ 3 s, kit ≤ 15 MB.
 - `maxPieceMm`: cap rim chips, inner pieces and mosaic tiles to the bed; cap height to
   `min(Lz − 8, bed height)`; the "how many" dial stays relative, the count grows with size.
@@ -81,6 +83,7 @@ A2. Any size
 - Tests at 150, 400, 1200, 3000 and 6000 mm: time bound, rule violations, every piece fits the bed.
 
 A3. Maintenance
+
 - Split `scatter.ts` (1620 lines) into cover, strays, fill, repair; split `renderShadow`,
   `solveMosaic`, `repairEdits`. Guard with assembly hashes taken before the split.
 - Remove unused exports and `tools/dbg.ts`. `tools/seeds.ts` reports mean ± sd over 8 seeds.
@@ -106,6 +109,7 @@ A3. Maintenance
 ## Workstream C — app (`src/App.tsx`, `src/ui/**`, `src/styles/**`, `src/io/imageLoader.ts`)
 
 C1. Bugs
+
 - Cross-check lamp fields with `sceneProblems`; show the needed value and a one-click fix; never
   persist a scene that cannot solve. Range-check stored settings (`persist.ts:38`).
 - Clear `error` on a new request (`App.tsx:488-516`, `useSolver.ts:97`); respawn the worker when its
@@ -122,6 +126,7 @@ C1. Bugs
   keep the original for the "As given" thumbnail; note tiny bitmaps.
 
 C2. Features
+
 - Picture preparation: automatic threshold (Otsu) per picture, a live slider directly under the
   thumbnails, automatic trim of empty margins with a way back.
 - Size is a first-class control in the rail ("Picture size"), with units, no artificial cap, lamp
@@ -135,6 +140,7 @@ C2. Features
 - Phone: controls reachable while the view is visible.
 
 C3. Tests
+
 - happy-dom tests of `App` with a stub worker and a mocked viewer: example → solve → download;
   superseded solve; error → retry; stale download blocked. Worker round trip. `imageLoader` cases.
 

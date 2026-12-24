@@ -15,19 +15,35 @@ import {
 } from './mosaic';
 import { computeMetrics } from './metrics';
 import { rasterizeAssembly } from './heightfield';
+import { buildProfile, chooseLamp, lampGate, prefilterTarget } from './profile';
 import {
-  buildProfile,
-  chooseLamp,
-  lampGate,
-  prefilterTarget,
-} from './profile';
-import { type GridSpec, type Mask, distanceTransform, gridAtResolution, mmPerPixel, resampleMask, strokeAndReach } from './raster';
+  type GridSpec,
+  type Mask,
+  distanceTransform,
+  gridAtResolution,
+  mmPerPixel,
+  resampleMask,
+  strokeAndReach,
+} from './raster';
 import { type JudgeInput, judge } from './reasons';
 import { mulberry32 } from './random';
 import { type ScatterResult, blocksToFill, solveScatter } from './scatter';
 import { coarseScale, longSide, metricsPitchFor, solverPitchFor } from './scale';
 import { MIN_PIECE_HEIGHT_MM, keepOutRadius, penumbraMm, validateScene } from './scene';
-import { DEFAULT_GAP_MM, DEFAULT_MOSAIC_CLUSTER_SIZE, MAX_BLOCKS, MIN_SOLVE_GAP_MM, USUAL_CLUSTER, clusterAt, clusterForHeight, clusterRange, compactness, defaultGapFor, maxPieceHeight, pictureRadius } from './sizes';
+import {
+  DEFAULT_GAP_MM,
+  DEFAULT_MOSAIC_CLUSTER_SIZE,
+  MAX_BLOCKS,
+  MIN_SOLVE_GAP_MM,
+  USUAL_CLUSTER,
+  clusterAt,
+  clusterForHeight,
+  clusterRange,
+  compactness,
+  defaultGapFor,
+  maxPieceHeight,
+  pictureRadius,
+} from './sizes';
 import { DEFAULT_SHADOW_SAMPLES, renderShadow } from './simulate';
 import {
   type Assembly,
@@ -123,20 +139,40 @@ export interface FilterParams {
  * tried and lost the star: its points then ask for chips too slim to stand.
  * Both floors are for a 400 mm board and grow with a larger one.
  */
-export function filterParams(scene: Scene, grid: GridSpec, target: Mask, rho: number): FilterParams {
+export function filterParams(
+  scene: Scene,
+  grid: GridSpec,
+  target: Mask,
+  rho: number,
+): FilterParams {
   const coarse = coarseScale(grid.board);
   const b = outlineRadius(scene, grid, target);
   const pen = penumbraMm(scene, rho, b);
-  return { filterRadiusMm: Math.max(pen * 0.25, 1.5 * coarse), mergeGapMm: Math.max(10 * coarse, pen), penumbraMm: pen, outlineMm: b };
+  return {
+    filterRadiusMm: Math.max(pen * 0.25, 1.5 * coarse),
+    mergeGapMm: Math.max(10 * coarse, pen),
+    penumbraMm: pen,
+    outlineMm: b,
+  };
 }
 
 /** Median distance from the lamp to the picture's outline, before any filtering. */
 function outlineRadius(scene: Scene, grid: GridSpec, target: Mask): number {
-  return pictureRadius(buildProfile(grid, target, scene.lamp, { bins: 180, filterRadiusMm: 0, rStepMm: coarseScale(grid.board) }));
+  return pictureRadius(
+    buildProfile(grid, target, scene.lamp, {
+      bins: 180,
+      filterRadiusMm: 0,
+      rStepMm: coarseScale(grid.board),
+    }),
+  );
 }
 
 function emptyProfile(scene: Scene): PolarProfile {
-  return { bins: 720, center: { x: scene.lamp.x, y: scene.lamp.y }, runs: Array.from({ length: 720 }, () => []) };
+  return {
+    bins: 720,
+    center: { x: scene.lamp.x, y: scene.lamp.y },
+    runs: Array.from({ length: 720 }, () => []),
+  };
 }
 
 function infeasibleList(res: ScatterResult): { bin: number; run: number }[] {
@@ -165,7 +201,15 @@ interface Finished {
   readonly report: SolveReport;
   readonly judging: Pick<
     JudgeInput,
-    'penumbraMm' | 'outlineMm' | 'filterRadiusMm' | 'mergeGapMm' | 'fit' | 'ruleDrops' | 'straysOverBudget' | 'tooMany' | 'openShare'
+    | 'penumbraMm'
+    | 'outlineMm'
+    | 'filterRadiusMm'
+    | 'mergeGapMm'
+    | 'fit'
+    | 'ruleDrops'
+    | 'straysOverBudget'
+    | 'tooMany'
+    | 'openShare'
   >;
   readonly coverage: { readonly runStride: number; readonly coverage: Int32Array };
   /** Achieved ρ. */
@@ -235,7 +279,10 @@ function readOptions(options: SolveOptions): Job {
     throw new SolveInputError('cluster-size', 'cluster size must be a share between 0 and 1');
   }
   if (limit && !(limit.width > 0 && limit.depth > 0 && limit.height > MIN_PIECE_HEIGHT_MM)) {
-    throw new SolveInputError('piece-limit', 'the largest block the printer takes must have a size');
+    throw new SolveInputError(
+      'piece-limit',
+      'the largest block the printer takes must have a size',
+    );
   }
   const grid = gridAtResolution(scene.board, options.solverMmPerPx ?? solverPitchFor(scene.board));
   const raw =
@@ -243,16 +290,28 @@ function readOptions(options: SolveOptions): Job {
       ? options.target
       : resampleMask(options.target, grid.width, grid.height);
   if (silhouette && !silhouette.data.includes(1)) {
-    throw new SolveInputError('silhouette-empty', 'silhouette is empty: the mosaic needs a dark shape to tile');
+    throw new SolveInputError(
+      'silhouette-empty',
+      'silhouette is empty: the mosaic needs a dark shape to tile',
+    );
   }
   // Nothing dark: every score would be vacuously perfect, so say so instead.
-  if (!raw.data.includes(1)) throw new SolveInputError('picture-empty', 'the picture is empty: nothing dark to cast a shadow of');
+  if (!raw.data.includes(1))
+    throw new SolveInputError(
+      'picture-empty',
+      'the picture is empty: nothing dark to cast a shadow of',
+    );
   const notes: string[] = [];
   // UI dials can hand over NaN or out-of-range values; clamp, never pass on.
-  const pieces = Number.isFinite(options.pieces) ? Math.min(1, Math.max(0, options.pieces)) : DEFAULT_PIECES;
+  const pieces = Number.isFinite(options.pieces)
+    ? Math.min(1, Math.max(0, options.pieces))
+    : DEFAULT_PIECES;
   const askedGap = options.gapMm ?? defaultGapFor(longSide(scene.board));
-  const gapMm = Number.isFinite(askedGap) ? Math.max(MIN_SOLVE_GAP_MM, askedGap) : defaultGapFor(longSide(scene.board));
-  if (gapMm !== askedGap) notes.push(`gap ${String(askedGap)} mm is not printable; using ${gapMm.toFixed(1)} mm`);
+  const gapMm = Number.isFinite(askedGap)
+    ? Math.max(MIN_SOLVE_GAP_MM, askedGap)
+    : defaultGapFor(longSide(scene.board));
+  if (gapMm !== askedGap)
+    notes.push(`gap ${String(askedGap)} mm is not printable; using ${gapMm.toFixed(1)} mm`);
   return {
     options,
     mode: silhouette ? 'mosaic' : 'scatter',
@@ -262,7 +321,10 @@ function readOptions(options: SolveOptions): Job {
     gapMm,
     limit,
     metricsPitch: options.metricsMmPerPx ?? metricsPitchFor(scene.board),
-    metricsSamples: Math.max(DEFAULT_SHADOW_SAMPLES, options.metricsSamples ?? DEFAULT_SHADOW_SAMPLES),
+    metricsSamples: Math.max(
+      DEFAULT_SHADOW_SAMPLES,
+      options.metricsSamples ?? DEFAULT_SHADOW_SAMPLES,
+    ),
     notes,
   };
 }
@@ -313,10 +375,17 @@ function finish(job: Job, scene: Scene, r: Finished): Assembly {
   const { grid, raw, limit, metricsPitch, metricsSamples } = job;
   const { profile, pieces, report, clusterSize } = r;
   // The repair pass already simulated these very pieces at this pitch.
-  const reuse = r.shadow?.mmPerPx === metricsPitch && r.shadow.samples === metricsSamples ? r.shadow : null;
+  const reuse =
+    r.shadow?.mmPerPx === metricsPitch && r.shadow.samples === metricsSamples ? r.shadow : null;
   const hf = reuse ? reuse.view : rasterizeAssembly(scene, profile, pieces, metricsPitch);
-  const solids = reuse ? reuse.hf : r.solidPitch < metricsPitch ? rasterizeAssembly(scene, profile, pieces, r.solidPitch) : hf;
-  const field = reuse ? reuse.field : renderShadow(scene, solids, hf.grid, { samples: metricsSamples });
+  const solids = reuse
+    ? reuse.hf
+    : r.solidPitch < metricsPitch
+      ? rasterizeAssembly(scene, profile, pieces, r.solidPitch)
+      : hf;
+  const field = reuse
+    ? reuse.field
+    : renderShadow(scene, solids, hf.grid, { samples: metricsSamples });
   const scored = computeMetrics({
     scene,
     profile,
@@ -367,12 +436,21 @@ function finish(job: Job, scene: Scene, r: Finished): Assembly {
 }
 
 /** The picture as a cluster of size ρ round this lamp can draw it, and its polar profile. */
-function readPicture(job: Job, scene: Scene, rho: number): { filtered: Mask; profile: PolarProfile; judging: Pick<JudgeInput, keyof FilterParams> } {
+function readPicture(
+  job: Job,
+  scene: Scene,
+  rho: number,
+): { filtered: Mask; profile: PolarProfile; judging: Pick<JudgeInput, keyof FilterParams> } {
   const { grid, raw, notes } = job;
   const fp = filterParams(scene, grid, raw, rho);
   const filtered = prefilterTarget(grid, raw, fp.filterRadiusMm);
-  const profile = buildProfile(grid, filtered, scene.lamp, { filterRadiusMm: 0, mergeGapMm: fp.mergeGapMm });
-  notes.push(`penumbra ≈ ${fp.penumbraMm.toFixed(1)} mm; picture filtered at ${fp.filterRadiusMm.toFixed(1)} mm`);
+  const profile = buildProfile(grid, filtered, scene.lamp, {
+    filterRadiusMm: 0,
+    mergeGapMm: fp.mergeGapMm,
+  });
+  notes.push(
+    `penumbra ≈ ${fp.penumbraMm.toFixed(1)} mm; picture filtered at ${fp.filterRadiusMm.toFixed(1)} mm`,
+  );
   return { filtered, profile, judging: fp };
 }
 
@@ -391,19 +469,35 @@ function fitB(job: Job, lit: Scene, silhouette: Mask): FittedB {
   // Only the height the printer allows bounds a mosaic's: its tiles are as
   // wide as the silhouette makes them.
   const asked = options.mosaicClusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE;
-  const rho = Math.max(asked, Math.min(0.95, clusterForHeight(lit.lamp.heightMm, maxPieceHeight(lit, limit))));
-  const fit = fitSilhouette(lit, grid, raw, silhouette, { clusterSize: rho, moveLamp: options.autoLamp });
+  const rho = Math.max(
+    asked,
+    Math.min(0.95, clusterForHeight(lit.lamp.heightMm, maxPieceHeight(lit, limit))),
+  );
+  const fit = fitSilhouette(lit, grid, raw, silhouette, {
+    clusterSize: rho,
+    moveLamp: options.autoLamp,
+  });
   const { x, y } = fit.placement.lamp;
-  if (fit.lampMoved) notes.push(`lamp moved to (${x.toFixed(1)}, ${y.toFixed(1)}) mm so the silhouette fits round it`);
+  if (fit.lampMoved)
+    notes.push(
+      `lamp moved to (${x.toFixed(1)}, ${y.toFixed(1)}) mm so the silhouette fits round it`,
+    );
   return { scene: { ...lit, lamp: { ...lit.lamp, x, y } }, silhouette, fit, rho, asked };
 }
 
 function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB): Assembly {
   const { options, grid, limit } = job;
-  const needed = tilesNeeded(scene, grid, silhouette, fit.placement, { pieces: job.pieces, ...(limit ? { maxPieceMm: limit } : {}) });
+  const needed = tilesNeeded(scene, grid, silhouette, fit.placement, {
+    pieces: job.pieces,
+    ...(limit ? { maxPieceMm: limit } : {}),
+  });
   if (limit && needed > MAX_BLOCKS) {
     job.notes.push(`about ${String(needed)} tiles needed, at most ${String(MAX_BLOCKS)} are cut`);
-    return unsolved(job, scene, rho, { code: 'too-many-blocks', maxBlocks: MAX_BLOCKS, ...tooMany(needed, limit) });
+    return unsolved(job, scene, rho, {
+      code: 'too-many-blocks',
+      maxBlocks: MAX_BLOCKS,
+      ...tooMany(needed, limit),
+    });
   }
   const { filtered, profile, judging } = readPicture(job, scene, rho);
   const res = solveMosaic(
@@ -428,7 +522,9 @@ function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB
     report: {
       infeasibleBins: res.report.infeasibleBins ?? 0,
       droppedFeatures: res.report.droppedFeatures ?? [],
-      ...(res.report.silhouetteOverhang !== undefined ? { silhouetteOverhang: res.report.silhouetteOverhang } : {}),
+      ...(res.report.silhouetteOverhang !== undefined
+        ? { silhouetteOverhang: res.report.silhouetteOverhang }
+        : {}),
       mosaicCoverage: res.coverage,
       notes: [...job.notes, ...(res.report.notes ?? [])],
     },
@@ -471,7 +567,9 @@ function chooseCluster(job: Job, scene: Scene): ClusterChoice {
   const blocks = blocksToFill(choice.rho * outline, job.pieces, limit);
   if (blocks <= MAX_BLOCKS) return choice;
   const rho = Math.max(range.min, choice.rho * Math.sqrt(MAX_BLOCKS / blocks));
-  job.notes.push(`about ${blocks.toFixed(0)} blocks needed, at most ${String(MAX_BLOCKS)} are placed; cluster size ${rho.toFixed(2)}`);
+  job.notes.push(
+    `about ${blocks.toFixed(0)} blocks needed, at most ${String(MAX_BLOCKS)} are placed; cluster size ${rho.toFixed(2)}`,
+  );
   return { rho, asked: choice.asked, tooMany: tooMany(blocks, limit) };
 }
 
@@ -490,11 +588,17 @@ function clusterAskedFor(
     const rho = clusterAt(range, position);
     // A place on the dial asks for no size of its own, so there the printer is
     // to blame once it spreads the cluster past the usual one.
-    return { rho, asked: Math.max(clusterAt(unbounded, position), Math.min(rho, DEFAULT_CLUSTER_SIZE)) };
+    return {
+      rho,
+      asked: Math.max(clusterAt(unbounded, position), Math.min(rho, DEFAULT_CLUSTER_SIZE)),
+    };
   }
   const { clusterSize } = options;
   const rho = Math.min(range.max, Math.max(range.min, clusterSize));
-  if (rho !== clusterSize) job.notes.push(`cluster size ${clusterSize.toFixed(2)} does not work here; using ${rho.toFixed(2)}`);
+  if (rho !== clusterSize)
+    job.notes.push(
+      `cluster size ${clusterSize.toFixed(2)} does not work here; using ${rho.toFixed(2)}`,
+    );
   return { rho, asked: Math.max(clusterSize, unbounded.min) };
 }
 
@@ -510,9 +614,13 @@ function solveAsScatter(job: Job, scene: Scene): Assembly {
   const surrounded = Number.isFinite(gate.scaleNeeded);
   const lampWarning = gate.pass || !surrounded ? undefined : { scaleNeeded: gate.scaleNeeded };
   if (!surrounded) {
-    notes.push('no ray from the lamp meets the picture (or what does is finer than the penumbra): move the lamp onto the dark area');
+    notes.push(
+      'no ray from the lamp meets the picture (or what does is finer than the penumbra): move the lamp onto the dark area',
+    );
   } else if (!gate.pass) {
-    notes.push(`picture small around the lamp: rim pieces crowd the glass — enlarge ×${gate.scaleNeeded.toFixed(2)} for a clean result`);
+    notes.push(
+      `picture small around the lamp: rim pieces crowd the glass — enlarge ×${gate.scaleNeeded.toFixed(2)} for a clean result`,
+    );
   }
   // Shadows of a compact cluster are magnified the more, and with them the
   // steps of its raster, so the pieces are drawn finer than the shadow.
@@ -527,7 +635,12 @@ function solveAsScatter(job: Job, scene: Scene): Assembly {
       pieces: job.pieces,
       gapMm: job.gapMm,
       ...(limit ? { maxPieceMm: limit } : {}),
-      repair: { target: raw, mmPerPx: metricsPitch, samples: job.metricsSamples, solidMmPerPx: solidPitch },
+      repair: {
+        target: raw,
+        mmPerPx: metricsPitch,
+        samples: job.metricsSamples,
+        solidMmPerPx: solidPitch,
+      },
     },
     mulberry32(options.seed),
   );
@@ -542,7 +655,12 @@ function solveAsScatter(job: Job, scene: Scene): Assembly {
       repairBoards: res.repairBoards,
       notes: [...notes, ...res.notes],
     },
-    judging: { ...judging, ruleDrops: res.ruleDrops, straysOverBudget: res.straysOverBudget, ...(over ? { tooMany: over } : {}) },
+    judging: {
+      ...judging,
+      ruleDrops: res.ruleDrops,
+      straysOverBudget: res.straysOverBudget,
+      ...(over ? { tooMany: over } : {}),
+    },
     coverage: res,
     clusterSize: rho,
     solvedAt: rho,

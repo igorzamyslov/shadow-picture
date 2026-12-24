@@ -193,7 +193,11 @@ export type SolveReason =
   /** The whole board is dark: there is no outline to draw. */
   | { readonly code: 'picture-all-dark' }
   /** No dark part is wide enough to hide the glass. Radii about the best spot. */
-  | { readonly code: 'no-lamp-room'; readonly widestRadiusMm: number; readonly neededRadiusMm: number }
+  | {
+      readonly code: 'no-lamp-room';
+      readonly widestRadiusMm: number;
+      readonly neededRadiusMm: number;
+    }
   /** No ray from the lamp meets anything dark (a hand-placed lamp off the picture). */
   | { readonly code: 'lamp-off-picture' }
   /** The outline is so near the lamp that blocks crowd the glass; enlarge by `scaleNeeded`. */
@@ -248,7 +252,11 @@ export type SolveReason =
   /** Share of the picture finer than this lamp can draw, and the finest width it can. */
   | { readonly code: 'detail-too-fine'; readonly lostShare: number; readonly minWidthMm: number }
   /** Separate parts got no block: the piece budget was spent on larger ones. */
-  | { readonly code: 'parts-over-budget'; readonly droppedPieces: number; readonly keptPieces: number }
+  | {
+      readonly code: 'parts-over-budget';
+      readonly droppedPieces: number;
+      readonly keptPieces: number;
+    }
   /**
    * On this printer the design takes about `blocks`, more than the
    * `maxBlocks` one may have, so it was made more compact or thinned out
@@ -288,7 +296,12 @@ export type SolveReason =
    * would call it well drawn; the status is still `ok`. The reasons before it
    * say why.
    */
-  | { readonly code: 'poor-match'; readonly severity?: 'weak' | 'failed'; readonly litShare: number; readonly iou: number };
+  | {
+      readonly code: 'poor-match';
+      readonly severity?: 'weak' | 'failed';
+      readonly litShare: number;
+      readonly iou: number;
+    };
 
 /**
  * The largest block a printer can make, mm: the bed as the caller wants it

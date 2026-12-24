@@ -13,14 +13,22 @@ describe('the work of a solve is bounded', () => {
     // usual one at this size is in the next test.)
     [10_000, 1000],
   ])('%i mm under a %i mm lamp, spread wide from the smallest bed', (long, lampMm) => {
-    const a = run(sceneOf(long, lampMm), 'bird', { clusterPosition: 1, maxPieceMm: SMALL_BED, solverMmPerPx: long / 400 });
+    const a = run(sceneOf(long, lampMm), 'bird', {
+      clusterPosition: 1,
+      maxPieceMm: SMALL_BED,
+      solverMmPerPx: long / 400,
+    });
     expect(a.report.repairBoards).toBeGreaterThan(0);
     expect(a.report.repairBoards).toBeLessThanOrEqual(REPAIR_WORK_BOARDS + 1);
     expect(a.pieces.length).toBeLessThanOrEqual(MAX_BLOCKS);
   });
 
   it('a design over the limit is made more compact, and says what would do', () => {
-    const a = run(sceneOf(10_000), 'head', { clusterPosition: 1, maxPieceMm: SMALL_BED, solverMmPerPx: 25 });
+    const a = run(sceneOf(10_000), 'head', {
+      clusterPosition: 1,
+      maxPieceMm: SMALL_BED,
+      solverMmPerPx: 25,
+    });
     expect(a.pieces.length).toBeLessThanOrEqual(MAX_BLOCKS);
     expect(a.report.repairBoards).toBeLessThanOrEqual(REPAIR_WORK_BOARDS + 1);
     expect(a.status).toBe('ok');
@@ -30,7 +38,11 @@ describe('the work of a solve is bounded', () => {
     expect(r.maxBlocks).toBe(MAX_BLOCKS);
     // The bed it names is enough.
     const bed = { width: r.neededPieceMm, depth: r.neededPieceMm, height: 250 };
-    const b = run(sceneOf(10_000), 'head', { clusterPosition: 1, maxPieceMm: bed, solverMmPerPx: 25 });
+    const b = run(sceneOf(10_000), 'head', {
+      clusterPosition: 1,
+      maxPieceMm: bed,
+      solverMmPerPx: 25,
+    });
     expect(b.reasons.map((x) => x.code)).not.toContain('too-many-blocks');
     expect(b.pieces.length).toBeLessThanOrEqual(MAX_BLOCKS);
   });

@@ -257,14 +257,24 @@ export class Cluster {
   }
 
   private heightAt(plane: TopPlane, cone: number, r: number, x: number, y: number): number {
-    return Math.max(this.hmin, Math.min(cone, planeHeight(plane, x, y), glassClearHeight(this.scene, r)));
+    return Math.max(
+      this.hmin,
+      Math.min(cone, planeHeight(plane, x, y), glassClearHeight(this.scene, r)),
+    );
   }
 
   /**
    * Accept or reject a footprint. Cheap geometric rules first, then the
    * pixel-exact containment and height rules, then the bins it covers.
    */
-  evaluate(ring: Ring, role: PieceRole, plane: TopPlane, run: number, gap = this.gap, skip = -1): Candidate | null {
+  evaluate(
+    ring: Ring,
+    role: PieceRole,
+    plane: TopPlane,
+    run: number,
+    gap = this.gap,
+    skip = -1,
+  ): Candidate | null {
     this.failAt = null;
     this.failBy = null;
     if (ring.length < 3) return null;
@@ -396,7 +406,8 @@ export class Cluster {
     }
     const out: number[] = [];
     const end = Math.floor((ref + hi) / this.dth);
-    for (let k = Math.floor((ref + lo) / this.dth); k <= end; k++) out.push(((k % this.bins) + this.bins) % this.bins);
+    for (let k = Math.floor((ref + lo) / this.dth); k <= end; k++)
+      out.push(((k % this.bins) + this.bins) % this.bins);
     return out;
   }
 
@@ -473,7 +484,11 @@ export class Cluster {
    * The (bin, run) cells whose bin-centre ray meets the inset footprint
    * somewhere on that run's cone, and the bins of them on run `run`.
    */
-  private coveredCells(ring: Ring, plane: TopPlane, run: number): { bins: number[]; cells: number[] } {
+  private coveredCells(
+    ring: Ring,
+    plane: TopPlane,
+    run: number,
+  ): { bins: number[]; cells: number[] } {
     const bins: number[] = [];
     const cells: number[] = [];
     for (const bin of this.binsUnder(ring)) {
@@ -531,7 +546,12 @@ export class Cluster {
     if (!p) return;
     for (const cell of p.cells) this.coverage[cell] = (this.coverage[cell] ?? 1) - 1;
     for (const cell of c.cells) this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
-    this.placed[idx] = { ...p, piece: { ...p.piece, footprint: c.ring, plane: c.plane }, box: bounds(c.ring), cells: c.cells };
+    this.placed[idx] = {
+      ...p,
+      piece: { ...p.piece, footprint: c.ring, plane: c.plane },
+      box: bounds(c.ring),
+      cells: c.cells,
+    };
   }
 
   /**
@@ -613,7 +633,12 @@ export class Cluster {
     if (!best) return false;
     for (const cell of p.cells) this.coverage[cell] = (this.coverage[cell] ?? 1) - 1;
     for (const cell of best.cells) this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
-    this.placed[idx] = { ...p, piece: { ...p.piece, footprint: best.ring }, box: bounds(best.ring), cells: best.cells };
+    this.placed[idx] = {
+      ...p,
+      piece: { ...p.piece, footprint: best.ring },
+      box: bounds(best.ring),
+      cells: best.cells,
+    };
     return true;
   }
 
@@ -635,7 +660,10 @@ export class Cluster {
     const d = diameter(ring);
     if (d <= 0) return 1;
     const cut = this.placed[idx]?.piece.role === 'stray' ? this.strayChip : this.chip;
-    return Math.min(GROW_MAX * this.size, Math.min(CHIP_MAX_MM * cut.scale, cut.longest) / d) * uniform(this.rng, 0.85, 1);
+    return (
+      Math.min(GROW_MAX * this.size, Math.min(CHIP_MAX_MM * cut.scale, cut.longest) / d) *
+      uniform(this.rng, 0.85, 1)
+    );
   }
 
   /** Near-touching, as in photo 1: 1–2.5 mm apart, or as much wider as the build gap is than 1 mm. */
@@ -671,7 +699,8 @@ export class Cluster {
   dropRuleBreakers(): number {
     const bad = new Set<number>();
     this.placed.forEach((p, i) => {
-      if (buildRuleViolations(this.scene, this.profile, p.piece, this.ruleOptions).length > 0) bad.add(i);
+      if (buildRuleViolations(this.scene, this.profile, p.piece, this.ruleOptions).length > 0)
+        bad.add(i);
     });
     for (const [a, b] of gapViolations(
       this.placed.map((p) => p.piece),

@@ -11,7 +11,13 @@ const profile: PolarProfile = {
 };
 const scene = defaultScene(1, 400);
 const flat = (z0: number): TopPlane => ({ z0, gx: 0, gy: 0 });
-const tile = (footprint: Ring, plane: TopPlane): Piece => ({ id: 1, footprint, role: 'tile', plane, minHeightMm: 1.5 });
+const tile = (footprint: Ring, plane: TopPlane): Piece => ({
+  id: 1,
+  footprint,
+  role: 'tile',
+  plane,
+  minHeightMm: 1.5,
+});
 
 /** An L: a 30 × 30 body on the left with a `w`-wide arm reaching right to x = 60 + 30·long. */
 function ell(w: number, long: number): Ring {

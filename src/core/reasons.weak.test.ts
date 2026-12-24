@@ -8,7 +8,11 @@ import { type Assembly, type SolveReason } from './types';
 
 describe('verdicts: a weak result', () => {
   /** Weak, blamed first on `code`, and better once that is put right. */
-  function blamed<C extends SolveReason['code']>(a: Assembly, code: C, fix: (r: Extract<SolveReason, { code: C }>) => Assembly): void {
+  function blamed<C extends SolveReason['code']>(
+    a: Assembly,
+    code: C,
+    fix: (r: Extract<SolveReason, { code: C }>) => Assembly,
+  ): void {
     expect(a.status).toBe('ok');
     expect(a.reasons[0]?.code).toBe(code);
     expect(reason(a, 'poor-match').severity).toBe('weak');
@@ -29,12 +33,26 @@ describe('verdicts: a weak result', () => {
     const small = defaultScene(1, 150);
     const target = fixtureMask('head', gridAtResolution(small.board, 150 / 400));
     const at = (heightMm: number): Assembly =>
-      run(target, {}, { ...small, lamp: { ...small.lamp, heightMm, glassDiameterMm: 10, emitterAxialMm: 0, emitterLateralMm: 2 } });
+      run(
+        target,
+        {},
+        {
+          ...small,
+          lamp: {
+            ...small.lamp,
+            heightMm,
+            glassDiameterMm: 10,
+            emitterAxialMm: 0,
+            emitterLateralMm: 2,
+          },
+        },
+      );
     blamed(at(12), 'lamp-too-low', (r) => at(r.minHeightMm));
   });
 
   it('a lamp too high, also with a glass so large that the picture looks too small for it', () => {
-    const at = (heightMm: number): Assembly => run(head, {}, withLamp({ heightMm, glassDiameterMm: 150 }));
+    const at = (heightMm: number): Assembly =>
+      run(head, {}, withLamp({ heightMm, glassDiameterMm: 150 }));
     blamed(at(200), 'lamp-too-high', (r) => at(r.maxHeightMm));
   });
 
@@ -42,14 +60,24 @@ describe('verdicts: a weak result', () => {
     const discs = (list: readonly (readonly [number, number, number])[]): Mask => {
       const m = createMask(300, 300);
       for (const [cx, cy, r] of list) {
-        for (let y = 0; y < 300; y++) for (let x = 0; x < 300; x++) if (Math.hypot(x - cx, y - cy) < r) m.data[y * 300 + x] = 1;
+        for (let y = 0; y < 300; y++)
+          for (let x = 0; x < 300; x++) if (Math.hypot(x - cx, y - cy) < r) m.data[y * 300 + x] = 1;
       }
       return m;
     };
     // The first is open right beside the lamp, the second only further out.
     for (const parts of [
-      discs([[150, 190, 75], [60, 60, 55], [240, 60, 55]]),
-      discs([[150, 150, 60], [45, 150, 42], [255, 150, 42], [150, 45, 42]]),
+      discs([
+        [150, 190, 75],
+        [60, 60, 55],
+        [240, 60, 55],
+      ]),
+      discs([
+        [150, 150, 60],
+        [45, 150, 42],
+        [255, 150, 42],
+        [150, 45, 42],
+      ]),
     ]) {
       blamed(run(head, { silhouette: parts }), 'silhouette-open', (r) => {
         expect(r.openShare).toBeGreaterThan(0.02);

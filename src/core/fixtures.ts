@@ -132,7 +132,7 @@ function polygons(name: FixtureName): Pt[][] {
       const out: Pt[] = [];
       for (let i = 0; i < 480; i++) {
         const t = (i * 2 * Math.PI) / 480;
-        const tip = 2 * Math.abs(((i % 40) / 40) - 0.5);
+        const tip = 2 * Math.abs((i % 40) / 40 - 0.5);
         const r = 80 + 112 * tip;
         out.push([200 + r * Math.cos(t), 200 + r * Math.sin(t)]);
       }
@@ -182,7 +182,9 @@ function polygons(name: FixtureName): Pt[][] {
 /** Fixture polygons in world mm on `grid`'s board (square boards assumed). */
 export function fixtureRings(name: FixtureName, grid: GridSpec): Ring[] {
   const s = Math.min(grid.board.width, grid.board.height) / 400;
-  return polygons(name).map((poly) => poly.map(([x, y]): Vec2 => ({ x: (x - 200) * s, y: (200 - y) * s })));
+  return polygons(name).map((poly) =>
+    poly.map(([x, y]): Vec2 => ({ x: (x - 200) * s, y: (200 - y) * s })),
+  );
 }
 
 /** Rasterise a fixture onto `grid`. Union of its parts, like the prototype. */
@@ -222,7 +224,7 @@ export function silhouetteMask(name: SilhouetteName, width = 400, height = 400):
   const toWorld = (pts: readonly Pt[], cx: number, cy: number, s: number): Ring =>
     pts.map(([x, y]): Vec2 => ({ x: cx + s * x, y: cy + s * y }));
   if (name === 'heart') {
-    const s = (0.9 * Math.min(width / 32, height / 29));
+    const s = 0.9 * Math.min(width / 32, height / 29);
     rasterizeRing(grid, toWorld(heartPolygon(), 0, 2.5 * s, s), out);
     return out;
   }

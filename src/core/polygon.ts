@@ -446,7 +446,11 @@ function edgeLines(ring: Ring): EdgeLine[] {
  * positive inside. Stops at the first edge no further than `floor`, where the
  * caller has no use for the exact depth.
  */
-function convexDepth(edges: readonly EdgeLine[], p: Vec2, floor = Number.NEGATIVE_INFINITY): number {
+function convexDepth(
+  edges: readonly EdgeLine[],
+  p: Vec2,
+  floor = Number.NEGATIVE_INFINITY,
+): number {
   let depth = Number.POSITIVE_INFINITY;
   for (const e of edges) {
     const d = (e.dx * (p.y - e.y) - e.dy * (p.x - e.x)) / e.len;
@@ -722,7 +726,8 @@ export function closestPair(a: Ring, b: Ring): { d: number; from: Vec2; to: Vec2
         const dx = q2.x - q1.x;
         const dy = q2.y - q1.y;
         const len2 = dx * dx + dy * dy;
-        const t = len2 > 0 ? Math.max(0, Math.min(1, ((v.x - q1.x) * dx + (v.y - q1.y) * dy) / len2)) : 0;
+        const t =
+          len2 > 0 ? Math.max(0, Math.min(1, ((v.x - q1.x) * dx + (v.y - q1.y) * dy) / len2)) : 0;
         const w = { x: q1.x + t * dx, y: q1.y + t * dy };
         const d = Math.sqrt((w.x - v.x) ** 2 + (w.y - v.y) ** 2);
         if (d < best.d) best = flip ? { d, from: w, to: v } : { d, from: v, to: w };

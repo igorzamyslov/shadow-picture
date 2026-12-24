@@ -17,7 +17,10 @@ const raw = fixtureMask('bird', grid);
 const rho = 0.55;
 const fp = filterParams(scene, grid, raw, rho);
 const filtered = prefilterTarget(grid, raw, fp.filterRadiusMm);
-const profile = buildProfile(grid, filtered, scene.lamp, { filterRadiusMm: 0, mergeGapMm: fp.mergeGapMm });
+const profile = buildProfile(grid, filtered, scene.lamp, {
+  filterRadiusMm: 0,
+  mergeGapMm: fp.mergeGapMm,
+});
 // A coarse pitch keeps this test quick; the pass works the same at any.
 const pitch = 2;
 const samples = 16;
@@ -28,7 +31,12 @@ function run(repair: boolean): ReturnType<typeof solveScatter> {
     grid,
     filtered,
     profile,
-    { clusterSize: rho, pieces: 0.5, gapMm: 1, ...(repair ? { repair: { target: raw, mmPerPx: pitch, samples } } : {}) },
+    {
+      clusterSize: rho,
+      pieces: 0.5,
+      gapMm: 1,
+      ...(repair ? { repair: { target: raw, mmPerPx: pitch, samples } } : {}),
+    },
     mulberry32(1),
   );
 }
@@ -41,12 +49,23 @@ describe('repair pass', () => {
     const lit = (r: ReturnType<typeof solveScatter>): number => {
       const hf = rasterizeAssembly(scene, profile, r.pieces, pitch);
       const field = renderShadow(scene, hf, hf.grid, { samples });
-      const m = computeMetrics({ scene, profile, pieces: r.pieces, hf, field, clusterSize: rho, infeasibleBins: 0, droppedFeatures: 0, target: raw });
+      const m = computeMetrics({
+        scene,
+        profile,
+        pieces: r.pieces,
+        hf,
+        field,
+        clusterSize: rho,
+        infeasibleBins: 0,
+        droppedFeatures: 0,
+        target: raw,
+      });
       return m.litBeyondClusterMm2;
     };
     expect(fixed.notes.some((n) => n.startsWith('repair pass'))).toBe(true);
     expect(lit(fixed)).toBeLessThan(lit(plain));
-    for (const p of fixed.pieces) expect(buildRuleViolations(scene, profile, p), String(p.id)).toEqual([]);
+    for (const p of fixed.pieces)
+      expect(buildRuleViolations(scene, profile, p), String(p.id)).toEqual([]);
     expect(gapViolations(fixed.pieces, 1)).toEqual([]);
   });
 
@@ -57,7 +76,8 @@ describe('repair pass', () => {
     expect(Array.from(shadow.hf.ids)).toEqual(Array.from(hf.ids));
     const field = renderShadow(scene, hf, hf.grid, { samples });
     let worst = 0;
-    for (let i = 0; i < field.data.length; i++) worst = Math.max(worst, Math.abs((field.data[i] ?? 0) - (shadow.field.data[i] ?? 0)));
+    for (let i = 0; i < field.data.length; i++)
+      worst = Math.max(worst, Math.abs((field.data[i] ?? 0) - (shadow.field.data[i] ?? 0)));
     expect(worst).toBe(0);
   });
 

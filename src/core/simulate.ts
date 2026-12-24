@@ -13,7 +13,15 @@
 
 import { type Heightfield } from './heightfield';
 import { pieceTopHeight } from './cone';
-import { type Field, type GridSpec, type Mask, type RasterImage, createField, erode, worldToPixel } from './raster';
+import {
+  type Field,
+  type GridSpec,
+  type Mask,
+  type RasterImage,
+  createField,
+  erode,
+  worldToPixel,
+} from './raster';
 import { emitterSamples } from './scene';
 import { type Piece, type PieceRole, type PolarProfile, type Scene, type Vec3 } from './types';
 
@@ -90,7 +98,8 @@ export function renderShadow(
   for (let si = 0; si < order.length; si++) {
     const s = samples[order[si] ?? 0];
     if (!s) continue;
-    if (adaptive && si === subset) band = settleBySubset(out, outGrid, hf, first, subset, win, weight);
+    if (adaptive && si === subset)
+      band = settleBySubset(out, outGrid, hf, first, subset, win, weight);
     const rSolid = solids.reach + Math.hypot(s.x - scene.lamp.x, s.y - scene.lamp.y) + step;
     // Rays no further apart than a pixel at the cluster's edge, so every
     // solid pixel's square is crossed by at least one.
@@ -108,7 +117,12 @@ export function renderShadow(
 }
 
 /** The solid pixels that can shadow the window (or board), nearest the lamp first; null when there are none. */
-function collectSolids(scene: Scene, hf: Heightfield, outGrid: GridSpec, win: PixelWindow | undefined): SplatSolids | null {
+function collectSolids(
+  scene: Scene,
+  hf: Heightfield,
+  outGrid: GridSpec,
+  win: PixelWindow | undefined,
+): SplatSolids | null {
   const { grid, heights, ids } = hf;
   const W = grid.width;
   const step = grid.board.width / grid.width;
@@ -120,12 +134,18 @@ function collectSolids(scene: Scene, hf: Heightfield, outGrid: GridSpec, win: Pi
   const sx0 = relevant ? Math.max(0, Math.floor((relevant.box.minX - left) / step)) : 0;
   const sx1 = relevant ? Math.min(W - 1, Math.ceil((relevant.box.maxX - left) / step)) : W - 1;
   const sy0 = relevant ? Math.max(0, Math.floor((top - relevant.box.maxY) / step)) : 0;
-  const sy1 = relevant ? Math.min(grid.height - 1, Math.ceil((top - relevant.box.minY) / step)) : grid.height - 1;
+  const sy1 = relevant
+    ? Math.min(grid.height - 1, Math.ceil((top - relevant.box.minY) / step))
+    : grid.height - 1;
   const found: number[] = [];
   for (let y = sy0; y <= sy1; y++) {
     for (let x = sx0, k = y * W + sx0; x <= sx1; x++, k++) {
       if ((ids[k] ?? -1) < 0 || (heights[k] ?? 0) <= 0) continue;
-      if (relevant && !relevant.test(left + (x + 0.5) * step, top - (y + 0.5) * step, heights[k] ?? 0, step)) continue;
+      if (
+        relevant &&
+        !relevant.test(left + (x + 0.5) * step, top - (y + 0.5) * step, heights[k] ?? 0, step)
+      )
+        continue;
       found.push(k);
     }
   }
@@ -135,7 +155,10 @@ function collectSolids(scene: Scene, hf: Heightfield, outGrid: GridSpec, win: Pi
   const yOf = (k: number): number => top - (Math.floor(k / W) + 0.5) * step;
   // Nearest the lamp first, so on each ray a deposit that the nearer solid
   // already outreaches can be skipped (see `splat`).
-  const away = Float64Array.from(found, (k) => (xOf(k) - scene.lamp.x) ** 2 + (yOf(k) - scene.lamp.y) ** 2);
+  const away = Float64Array.from(
+    found,
+    (k) => (xOf(k) - scene.lamp.x) ** 2 + (yOf(k) - scene.lamp.y) ** 2,
+  );
   const qk = Int32Array.from(orderBy(away), (i) => found[i] ?? 0);
   const qx = new Float64Array(n);
   const qy = new Float64Array(n);
@@ -161,11 +184,25 @@ function collectSolids(scene: Scene, hf: Heightfield, outGrid: GridSpec, win: Pi
   let reach = hf.reachMm ?? 0;
   if (hf.reachMm === undefined) {
     for (const x of [minX - step, maxX + step]) {
-      for (const y of [minY - step, maxY + step]) reach = Math.max(reach, Math.hypot(x - scene.lamp.x, y - scene.lamp.y));
+      for (const y of [minY - step, maxY + step])
+        reach = Math.max(reach, Math.hypot(x - scene.lamp.x, y - scene.lamp.y));
     }
   }
   const inside = insidePixels(ids, qk, W, grid.height);
-  return { qx, qy, qh, qk, inside, centreReach: new Float32Array(W * grid.height), heights, width: W, step, left, top, reach };
+  return {
+    qx,
+    qy,
+    qh,
+    qk,
+    inside,
+    centreReach: new Float32Array(W * grid.height),
+    heights,
+    width: W,
+    step,
+    left,
+    top,
+    reach,
+  };
 }
 
 /**
@@ -181,7 +218,16 @@ function settleBySubset(
   win: PixelWindow,
   weight: number,
 ): Int32Array {
-  let band = penumbraBand(first, outGrid.width, win.x0, win.y0, win.x1, win.y1, subset, adaptiveMarginPx(outGrid.board.width / outGrid.width));
+  let band = penumbraBand(
+    first,
+    outGrid.width,
+    win.x0,
+    win.y0,
+    win.x1,
+    win.y1,
+    subset,
+    adaptiveMarginPx(outGrid.board.width / outGrid.width),
+  );
   // Settled pixels take the subset's verdict, all or nothing.
   for (let y = win.y0; y <= win.y1; y++) {
     for (let k = y * outGrid.width + win.x0, e = y * outGrid.width + win.x1; k <= e; k++) {
@@ -296,7 +342,8 @@ function solidFilter(
   const y1 = outGrid.board.height / 2 - win.y0 * opx;
   const y0 = outGrid.board.height / 2 - (win.y1 + 1) * opx;
   // The axis inside (or right by) the window: every bearing is in play.
-  if (cx >= x0 - e - opx && cx <= x1 + e + opx && cy >= y0 - e - opx && cy <= y1 + e + opx) return null;
+  if (cx >= x0 - e - opx && cx <= x1 + e + opx && cy >= y0 - e - opx && cy <= y1 + e + opx)
+    return null;
   const corners = [
     [x0, y0],
     [x0, y1],
@@ -617,7 +664,11 @@ function fastAngle(y: number, x: number): number {
             (0.1999355085 +
               q *
                 (-0.1420889944 +
-                  q * (0.1065626393 + q * (-0.07528964 + q * (0.0429096138 + q * (-0.0161657367 + q * 0.0028662257))))))));
+                  q *
+                    (0.1065626393 +
+                      q *
+                        (-0.07528964 +
+                          q * (0.0429096138 + q * (-0.0161657367 + q * 0.0028662257))))))));
   if (steep) a = Math.PI / 2 - a;
   if (x < 0) a = Math.PI - a;
   return y < 0 ? 2 * Math.PI - a : a;
@@ -668,26 +719,34 @@ function spreadOrder(samples: readonly Vec3[], scene: Scene): number[] {
   const n = samples.length;
   if (n === 0) return [];
   const { x: cx, y: cy, heightMm: cz, emitterLateralMm: lat, emitterAxialMm: ax } = scene.lamp;
-  const norm = samples.map((s) => [
-    lat > 0 ? (s.x - cx) / lat : 0,
-    lat > 0 ? (s.y - cy) / lat : 0,
-    ax > 0 ? (s.z - cz) / ax : 0,
-  ] as const);
+  const norm = samples.map(
+    (s) =>
+      [
+        lat > 0 ? (s.x - cx) / lat : 0,
+        lat > 0 ? (s.y - cy) / lat : 0,
+        ax > 0 ? (s.z - cz) / ax : 0,
+      ] as const,
+  );
   const d2 = (a: readonly number[], b: readonly number[]): number =>
-    ((a[0] ?? 0) - (b[0] ?? 0)) ** 2 + ((a[1] ?? 0) - (b[1] ?? 0)) ** 2 + ((a[2] ?? 0) - (b[2] ?? 0)) ** 2;
+    ((a[0] ?? 0) - (b[0] ?? 0)) ** 2 +
+    ((a[1] ?? 0) - (b[1] ?? 0)) ** 2 +
+    ((a[2] ?? 0) - (b[2] ?? 0)) ** 2;
   const origin = [0, 0, 0] as const;
   let start = 0;
-  for (let i = 1; i < n; i++) if (d2(norm[i] ?? origin, origin) > d2(norm[start] ?? origin, origin)) start = i;
+  for (let i = 1; i < n; i++)
+    if (d2(norm[i] ?? origin, origin) > d2(norm[start] ?? origin, origin)) start = i;
   const order = [start];
   const near = norm.map((p) => d2(p, norm[start] ?? origin));
   const used = new Uint8Array(n);
   used[start] = 1;
   while (order.length < n) {
     let best = -1;
-    for (let i = 0; i < n; i++) if (used[i] !== 1 && (best < 0 || (near[i] ?? 0) > (near[best] ?? 0))) best = i;
+    for (let i = 0; i < n; i++)
+      if (used[i] !== 1 && (best < 0 || (near[i] ?? 0) > (near[best] ?? 0))) best = i;
     order.push(best);
     used[best] = 1;
-    for (let i = 0; i < n; i++) near[i] = Math.min(near[i] ?? 0, d2(norm[i] ?? origin, norm[best] ?? origin));
+    for (let i = 0; i < n; i++)
+      near[i] = Math.min(near[i] ?? 0, d2(norm[i] ?? origin, norm[best] ?? origin));
   }
   return order;
 }
@@ -869,7 +928,12 @@ function drawPolyline(
     const pb = worldToPixel(grid, b);
     const steps = Math.max(1, Math.ceil(Math.hypot(pb.x - pa.x, pb.y - pa.y) * 2));
     for (let s = 0; s <= steps; s++) {
-      setPx(img, pa.x + ((pb.x - pa.x) * s) / steps - 0.5, pa.y + ((pb.y - pa.y) * s) / steps - 0.5, c);
+      setPx(
+        img,
+        pa.x + ((pb.x - pa.x) * s) / steps - 0.5,
+        pa.y + ((pb.y - pa.y) * s) / steps - 0.5,
+        c,
+      );
     }
   }
 }
@@ -927,7 +991,7 @@ export function renderLitBoard(
         continue;
       }
       const r2 = (wx - scene.lamp.x) ** 2 + (wy - scene.lamp.y) ** 2;
-      const fall = Math.min(1, 3 * (lz * lz / (lz * lz + r2)) ** 0.6);
+      const fall = Math.min(1, 3 * ((lz * lz) / (lz * lz + r2)) ** 0.6);
       const b = AMBIENT + (1 - AMBIENT) * (1 - (field.data[i] ?? 0)) * fall;
       img.data[k] = 255 * b;
       img.data[k + 1] = 205 * b;
@@ -948,7 +1012,13 @@ export function renderLitBoard(
   if (options.outlines ?? true) {
     for (const p of pieces) drawPolyline(img, grid, p.footprint, true, ROLE_COLOURS[p.role]);
   }
-  drawPolyline(img, grid, circle(scene.lamp.x, scene.lamp.y, scene.lamp.glassDiameterMm / 2), true, [200, 200, 200]);
+  drawPolyline(
+    img,
+    grid,
+    circle(scene.lamp.x, scene.lamp.y, scene.lamp.glassDiameterMm / 2),
+    true,
+    [200, 200, 200],
+  );
   return img;
 }
 
@@ -983,6 +1053,12 @@ export function renderHeightMap(
     img.data[i * 4 + 2] = a[2] * (1 - f) + b[2] * f;
   }
   for (const p of pieces) drawPolyline(img, grid, p.footprint, true, [0, 0, 0]);
-  drawPolyline(img, grid, circle(scene.lamp.x, scene.lamp.y, scene.lamp.glassDiameterMm / 2), true, [120, 120, 120]);
+  drawPolyline(
+    img,
+    grid,
+    circle(scene.lamp.x, scene.lamp.y, scene.lamp.glassDiameterMm / 2),
+    true,
+    [120, 120, 120],
+  );
   return img;
 }

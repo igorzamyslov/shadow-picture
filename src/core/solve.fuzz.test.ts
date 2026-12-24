@@ -28,7 +28,13 @@ describe('termination fuzz', () => {
         return { x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) };
       });
       const target = polygonMask(300, [ring], 1);
-      const a = solve({ ...defaultSolveOptions(scene, target), seed: n, pieces: rng(), solverMmPerPx: 1, metricsMmPerPx: 2 });
+      const a = solve({
+        ...defaultSolveOptions(scene, target),
+        seed: n,
+        pieces: rng(),
+        solverMmPerPx: 1,
+        metricsMmPerPx: 2,
+      });
       if (a.report.lampGate) refused.push(n);
       checkInvariants(a, target, 1);
       expect(a.pieces.length, String(n)).toBeGreaterThan(20);

@@ -138,21 +138,32 @@ function neighbourPairs(pieces: readonly Piece[], gapMm: number): [Piece, Piece]
 function checkRelief(a: Assembly): void {
   const lamp = a.scene.lamp;
   const inner = a.pieces.filter(
-    (p) => p.plane !== null && footprintSamples(p, 2).every((q) => Math.hypot(q.x - lamp.x, q.y - lamp.y) > 1.5 * (lamp.glassDiameterMm / 2) + 4),
+    (p) =>
+      p.plane !== null &&
+      footprintSamples(p, 2).every(
+        (q) => Math.hypot(q.x - lamp.x, q.y - lamp.y) > 1.5 * (lamp.glassDiameterMm / 2) + 4,
+      ),
   );
   expect(inner.length).toBeGreaterThan(10);
-  const tilted = inner.filter((p) => Math.hypot(p.plane?.gx ?? 0, p.plane?.gy ?? 0) > Math.tan((8 * Math.PI) / 180));
+  const tilted = inner.filter(
+    (p) => Math.hypot(p.plane?.gx ?? 0, p.plane?.gy ?? 0) > Math.tan((8 * Math.PI) / 180),
+  );
   expect(tilted.length / inner.length, 'tilted share').toBeGreaterThan(0.1);
   const heights = inner.map((p) => meanTop(a, p));
   // The cone caps what is high enough to vary: mid-radius tiles stand 8–14 mm.
   expect(percentile(heights, 90) - percentile(heights, 10), 'height spread').toBeGreaterThan(3);
   const ids = new Set(inner.map((p) => p.id));
-  const pairs = neighbourPairs(a.pieces, DEFAULT_MOSAIC_GAP_MM).filter(([p, q]) => ids.has(p.id) && ids.has(q.id));
+  const pairs = neighbourPairs(a.pieces, DEFAULT_MOSAIC_GAP_MM).filter(
+    ([p, q]) => ids.has(p.id) && ids.has(q.id),
+  );
   expect(pairs.length).toBeGreaterThan(10);
   let apart = 0;
   for (const [p, q] of pairs) {
     const dh = Math.abs(meanTop(a, p) - meanTop(a, q));
-    const dg = Math.hypot((p.plane?.gx ?? 0) - (q.plane?.gx ?? 0), (p.plane?.gy ?? 0) - (q.plane?.gy ?? 0));
+    const dg = Math.hypot(
+      (p.plane?.gx ?? 0) - (q.plane?.gx ?? 0),
+      (p.plane?.gy ?? 0) - (q.plane?.gy ?? 0),
+    );
     if (dh >= 1.5 - 0.05 || dg >= Math.tan((6 * Math.PI) / 180)) apart++;
   }
   expect(apart / pairs.length, 'neighbours that differ').toBeGreaterThanOrEqual(0.9);
@@ -223,7 +234,7 @@ describe('mosaic: masonry disc with a trench (photos 5–6)', () => {
     checkRelief(a);
   });
 
-  it('masonry: courses are level and bricks true rectangles, cut only by B\'s edge', () => {
+  it("masonry: courses are level and bricks true rectangles, cut only by B's edge", () => {
     const a = wall();
     const b = placedB(a, disc);
     const dt = distanceTransform(b);
@@ -237,7 +248,10 @@ describe('mosaic: masonry disc with a trench (photos 5–6)', () => {
     // nothing but joints: those must be axis-aligned rectangles.
     const lamp = a.scene.lamp;
     const free = a.pieces.filter((p) =>
-      p.footprint.every((v) => nearB(v.x, v.y) > 3 && Math.hypot(v.x - lamp.x, v.y - lamp.y) > SOCKET_KEEP_OUT_MM + 4),
+      p.footprint.every(
+        (v) =>
+          nearB(v.x, v.y) > 3 && Math.hypot(v.x - lamp.x, v.y - lamp.y) > SOCKET_KEEP_OUT_MM + 4,
+      ),
     );
     expect(free.length).toBeGreaterThan(15);
     const square = (ring: Piece['footprint']): boolean =>
@@ -247,7 +261,9 @@ describe('mosaic: masonry disc with a trench (photos 5–6)', () => {
         const ang = Math.abs(Math.atan2(w.y - v.y, w.x - v.x)) % (Math.PI / 2);
         return Math.min(ang, Math.PI / 2 - ang) < (1 * Math.PI) / 180;
       });
-    expect(free.filter((p) => square(p.footprint)).length / free.length).toBeGreaterThanOrEqual(0.9);
+    expect(free.filter((p) => square(p.footprint)).length / free.length).toBeGreaterThanOrEqual(
+      0.9,
+    );
   });
 });
 

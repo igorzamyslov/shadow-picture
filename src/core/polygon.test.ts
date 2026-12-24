@@ -52,7 +52,12 @@ describe('area and winding', () => {
   });
 
   it('is zero for degenerate rings', () => {
-    expect(signedArea([{ x: 0, y: 0 }, { x: 1, y: 1 }])).toBe(0);
+    expect(
+      signedArea([
+        { x: 0, y: 0 },
+        { x: 1, y: 1 },
+      ]),
+    ).toBe(0);
     expect(area([])).toBe(0);
   });
 
@@ -76,7 +81,11 @@ describe('centroid', () => {
   });
 
   it('falls back to the vertex mean for a zero-area ring', () => {
-    const c = centroid([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 4, y: 0 }]);
+    const c = centroid([
+      { x: 0, y: 0 },
+      { x: 2, y: 0 },
+      { x: 4, y: 0 },
+    ]);
     expect(c.x).toBeCloseTo(2, 9);
     expect(c.y).toBeCloseTo(0, 9);
   });
@@ -129,8 +138,15 @@ describe('pointInRing', () => {
 describe('simplify', () => {
   it('removes collinear filler vertices', () => {
     const dense: Ring = [
-      { x: 0, y: 0 }, { x: 2, y: 0 }, { x: 4, y: 0 }, { x: 6, y: 0 }, { x: 8, y: 0 },
-      { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 5, y: 10 }, { x: 0, y: 10 },
+      { x: 0, y: 0 },
+      { x: 2, y: 0 },
+      { x: 4, y: 0 },
+      { x: 6, y: 0 },
+      { x: 8, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+      { x: 5, y: 10 },
+      { x: 0, y: 10 },
     ];
     const out = simplify(dense, 0.01);
     expect(out.length).toBeLessThan(dense.length);
@@ -147,7 +163,11 @@ describe('simplify', () => {
   });
 
   it('is a no-op below four vertices or at zero tolerance', () => {
-    const tri: Ring = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }];
+    const tri: Ring = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 0, y: 1 },
+    ];
     expect(simplify(tri, 1)).toBe(tri);
     expect(simplify(square, 0)).toBe(square);
   });
@@ -190,7 +210,10 @@ describe('what holds for any polygon', () => {
   const failing = (ok: (seed: number) => boolean): number[] => seeds.filter((s) => !ok(s));
   const points = (seed: number, n = 12): Vec2[] => {
     const rng = mulberry32(seed);
-    return Array.from({ length: n }, () => ({ x: uniform(rng, -30, 30), y: uniform(rng, -20, 40) }));
+    return Array.from({ length: n }, () => ({
+      x: uniform(rng, -30, 30),
+      y: uniform(rng, -20, 40),
+    }));
   };
   const hull = (seed: number): Ring => convexHull(points(seed));
   /** Star-shaped, so simple, and mostly not convex. */
@@ -204,13 +227,29 @@ describe('what holds for any polygon', () => {
   };
 
   it('reversing flips the sign of the area and keeps its size, and moves no width', () => {
-    expect(failing((s) => Math.abs(signedArea(star(s)) + signedArea(reverse(star(s)))) < 1e-9 && signedArea(star(s)) > 0)).toEqual([]);
-    expect(failing((s) => Math.abs(minWidth(hull(s)) - minWidth(reverse(hull(s)))) < 1e-9)).toEqual([]);
+    expect(
+      failing(
+        (s) =>
+          Math.abs(signedArea(star(s)) + signedArea(reverse(star(s)))) < 1e-9 &&
+          signedArea(star(s)) > 0,
+      ),
+    ).toEqual([]);
+    expect(failing((s) => Math.abs(minWidth(hull(s)) - minWidth(reverse(hull(s)))) < 1e-9)).toEqual(
+      [],
+    );
   });
 
   it('a hull is convex, counter-clockwise and holds every point', () => {
-    const inside = (h: Ring, p: Vec2): boolean => pointInRing(h, p) || ringDistance(h, [p, p, p]) < 1e-9;
-    expect(failing((s) => isConvex(hull(s)) && signedArea(hull(s)) > 0 && points(s).every((p) => inside(hull(s), p)))).toEqual([]);
+    const inside = (h: Ring, p: Vec2): boolean =>
+      pointInRing(h, p) || ringDistance(h, [p, p, p]) < 1e-9;
+    expect(
+      failing(
+        (s) =>
+          isConvex(hull(s)) &&
+          signedArea(hull(s)) > 0 &&
+          points(s).every((p) => inside(hull(s), p)),
+      ),
+    ).toEqual([]);
   });
 
   /** The inscribed radius, by halving on the inset that still leaves something. */
@@ -227,13 +266,17 @@ describe('what holds for any polygon', () => {
   it('an inset ring lies inside, no nearer the edge than asked', () => {
     let kept = 0;
     const nearest = (h: Ring, inner: Ring): number =>
-      Math.min(...inner.flatMap((p) => h.map((a, i) => segmentDistance(p, a, h[(i + 1) % h.length] ?? a))));
+      Math.min(
+        ...inner.flatMap((p) => h.map((a, i) => segmentDistance(p, a, h[(i + 1) % h.length] ?? a))),
+      );
     const holds = (s: number): boolean => {
       const h = hull(s);
       const inner = insetConvex(h, 2);
       if (inner.length > 0) kept++;
       return inner.length > 0
-        ? area(inner) < area(h) && inner.every((p) => pointInRing(h, p)) && nearest(h, inner) > 2 - 1e-6
+        ? area(inner) < area(h) &&
+            inner.every((p) => pointInRing(h, p)) &&
+            nearest(h, inner) > 2 - 1e-6
         : minWidth(h) < 8;
     };
     expect(failing(holds)).toEqual([]);
@@ -251,6 +294,9 @@ describe('what holds for any polygon', () => {
 
 function segmentDistance(p: Vec2, a: Vec2, b: Vec2): number {
   const l2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
-  const t = l2 > 0 ? Math.min(1, Math.max(0, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l2)) : 0;
+  const t =
+    l2 > 0
+      ? Math.min(1, Math.max(0, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l2))
+      : 0;
   return Math.hypot(p.x - a.x - t * (b.x - a.x), p.y - a.y - t * (b.y - a.y));
 }

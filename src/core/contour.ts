@@ -67,7 +67,8 @@ export function traceRings(mask: Mask, toWorld: (x: number, y: number) => Vec2):
   const points = new Map<number, Crossing>();
   for (let cy = 0; cy <= height; cy++) {
     for (let cx = 0; cx <= width; cx++) {
-      const code = at(cx - 1, cy - 1) | (at(cx, cy - 1) << 1) | (at(cx, cy) << 2) | (at(cx - 1, cy) << 3);
+      const code =
+        at(cx - 1, cy - 1) | (at(cx, cy - 1) << 1) | (at(cx, cy) << 2) | (at(cx - 1, cy) << 3);
       const edges = CASE_EDGES[code];
       if (!edges || edges.length === 0) continue;
       const corner = (which: Side): Crossing => {

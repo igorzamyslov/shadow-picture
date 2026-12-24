@@ -24,7 +24,13 @@ const RIM_STAGGER_SHRINK = 0.8;
  * pointing roughly at the lamp: the last resort for a sliver of outline
  * squeezed between two placed chips, where nothing wider fits.
  */
-function rimCandidates(s: Cluster, theta: number, shrink: number, depth?: number, stick = false): Candidate[] {
+function rimCandidates(
+  s: Cluster,
+  theta: number,
+  shrink: number,
+  depth?: number,
+  stick = false,
+): Candidate[] {
   const out: Candidate[] = [];
   const unit = s.unit(s.chip);
   for (let i = 0; i < RIM_CANDIDATES; i++) {
@@ -73,7 +79,10 @@ function tooTall(s: Cluster, ring: Ring): boolean {
   const limit = Math.min(s.hCap, MAX_HEIGHT_TO_WIDTH * minWidth(ring));
   return ring.some((p) => {
     const hit = runAt(s.profile, p.x, p.y);
-    return hit !== null && Math.min(s.lz * (1 - hit.r / hit.run.b), glassClearHeight(s.scene, hit.r)) > limit;
+    return (
+      hit !== null &&
+      Math.min(s.lz * (1 - hit.r / hit.run.b), glassClearHeight(s.scene, hit.r)) > limit
+    );
   });
 }
 
@@ -135,7 +144,11 @@ export function coverRim(s: Cluster): void {
 }
 
 /** The better scoring of two chips; the first when level. */
-function better(a: Candidate | null, b: Candidate | null, wanted: (bin: number) => boolean): Candidate | null {
+function better(
+  a: Candidate | null,
+  b: Candidate | null,
+  wanted: (bin: number) => boolean,
+): Candidate | null {
   if (!a || !b) return a ?? b;
   return score(b, wanted).score > score(a, wanted).score ? b : a;
 }
@@ -146,11 +159,16 @@ function better(a: Candidate | null, b: Candidate | null, wanted: (bin: number) 
  * further out clears them); only then smaller ones. Trying the sizes first
  * filled every sliver with a 7–10 mm crumb.
  */
-function largeRimChip(s: Cluster, theta: number, wanted: (bin: number) => boolean): Candidate | null {
+function largeRimChip(
+  s: Cluster,
+  theta: number,
+  wanted: (bin: number) => boolean,
+): Candidate | null {
   for (const shrink of RIM_SHRINKS) {
     let best = pickBest(rimCandidates(s, theta, shrink), wanted);
     if (!best && shrink >= RIM_STAGGER_SHRINK) {
-      for (const depth of RIM_SWEEP) best = better(best, pickBest(rimCandidates(s, theta, shrink, depth), wanted), wanted);
+      for (const depth of RIM_SWEEP)
+        best = better(best, pickBest(rimCandidates(s, theta, shrink, depth), wanted), wanted);
     }
     if (best) return best;
   }
@@ -158,7 +176,11 @@ function largeRimChip(s: Cluster, theta: number, wanted: (bin: number) => boolea
 }
 
 /** The smaller sizes at staggered depths, once none fits at the nominal one. */
-function smallRimChip(s: Cluster, theta: number, wanted: (bin: number) => boolean): Candidate | null {
+function smallRimChip(
+  s: Cluster,
+  theta: number,
+  wanted: (bin: number) => boolean,
+): Candidate | null {
   let best: Candidate | null = null;
   for (const depth of RIM_SWEEP) {
     for (const shrink of RIM_SHRINKS) {
@@ -173,10 +195,15 @@ function smallRimChip(s: Cluster, theta: number, wanted: (bin: number) => boolea
  * A slim chip pointing at the lamp, only when nothing else fits: several of
  * those read as the spokes of a rosette.
  */
-function slimRimChip(s: Cluster, theta: number, wanted: (bin: number) => boolean): Candidate | null {
+function slimRimChip(
+  s: Cluster,
+  theta: number,
+  wanted: (bin: number) => boolean,
+): Candidate | null {
   const smallest = RIM_SHRINKS[RIM_SHRINKS.length - 1] ?? 0.4;
   let best: Candidate | null = null;
-  for (const depth of RIM_SWEEP) best = better(best, pickBest(rimCandidates(s, theta, smallest, depth, true), wanted), wanted);
+  for (const depth of RIM_SWEEP)
+    best = better(best, pickBest(rimCandidates(s, theta, smallest, depth, true), wanted), wanted);
   return best;
 }
 

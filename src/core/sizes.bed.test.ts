@@ -39,7 +39,10 @@ describe('maxPieceMm', () => {
     expect(r.bedHeightMm).toBe(60);
     expect(r.neededBedHeightMm).toBeGreaterThan(60);
     expect(r.maxLampHeightMm).toBeLessThan(200);
-    const taller = run(sceneOf(1200, 200), 'head', { ...quick, maxPieceMm: { ...BED, height: r.neededBedHeightMm + 1 } });
+    const taller = run(sceneOf(1200, 200), 'head', {
+      ...quick,
+      maxPieceMm: { ...BED, height: r.neededBedHeightMm + 1 },
+    });
     const lower = run(sceneOf(1200, r.maxLampHeightMm), 'head', { ...quick, maxPieceMm: limit });
     for (const fixed of [taller, lower]) {
       expect(fixed.reasons.map((x) => x.code)).not.toContain('printer-too-low');
@@ -48,6 +51,8 @@ describe('maxPieceMm', () => {
   });
 
   it('must have a size', () => {
-    expect(() => run(sceneOf(400), 'head', { maxPieceMm: { ...BED, width: 0 } })).toThrow('must have a size');
+    expect(() => run(sceneOf(400), 'head', { maxPieceMm: { ...BED, width: 0 } })).toThrow(
+      'must have a size',
+    );
   });
 });

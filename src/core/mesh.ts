@@ -629,7 +629,9 @@ export function heightfieldPrism(
   const pitch = Math.max(0.05, options.pitchMm ?? PRINT_PITCH_MM);
   const pts = cleanRing(ring);
   if (pts.length < 3 || Math.abs(signedArea(pts)) < 1e-9) return new MeshBuilder().build();
-  const cut = (options.radial ? planRays(pts, options.radial, pitch, heightAt) : undefined) ?? planSlabs(pts, pitch, heightAt);
+  const cut =
+    (options.radial ? planRays(pts, options.radial, pitch, heightAt) : undefined) ??
+    planSlabs(pts, pitch, heightAt);
   const slabs = cutSlabs(cut.frame, cut.edges);
   const lattice = new PostLattice(cut.frame, slabs, pitch, heightAt);
   const top = topFacets(slabs.trapezoids, lattice);
@@ -854,7 +856,10 @@ function wallQuads(edges: readonly Edge[], lattice: PostLattice): [Post, Post][]
 }
 
 /** Top, walls, and the base as the top's mirror image at z = 0. */
-function closeSolid(top: readonly [Post, Post, Post][], walls: readonly [Post, Post][]): TriangleMesh {
+function closeSolid(
+  top: readonly [Post, Post, Post][],
+  walls: readonly [Post, Post][],
+): TriangleMesh {
   const builder = new MeshBuilder();
   for (const [a, b, c] of top) {
     // Top faces +z (counter-clockwise from above); the base mirrors it facing −z.

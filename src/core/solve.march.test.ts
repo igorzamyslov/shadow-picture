@@ -13,7 +13,13 @@ const scene400 = defaultScene(1, 400);
 const grid400 = gridAtResolution(scene400.board, 0.5);
 
 /** Parameter intervals of the ray `c + s·u` inside the ring (even–odd). */
-function rayInterval(ring: Ring, cx: number, cy: number, ux: number, uy: number): [number, number][] {
+function rayInterval(
+  ring: Ring,
+  cx: number,
+  cy: number,
+  ux: number,
+  uy: number,
+): [number, number][] {
   const ss: number[] = [];
   for (let i = 0; i < ring.length; i++) {
     const p = ring[i];
@@ -46,7 +52,8 @@ function bruteEdge(a: Assembly, theta: number, ez: number): number {
   const uy = Math.sin(theta);
   const spans: { piece: Assembly['pieces'][number]; s0: number; s1: number }[] = [];
   for (const piece of a.pieces) {
-    for (const [s0, s1] of rayInterval(piece.footprint, cx, cy, ux, uy)) spans.push({ piece, s0, s1 });
+    for (const [s0, s1] of rayInterval(piece.footprint, cx, cy, ux, uy))
+      spans.push({ piece, s0, s1 });
   }
   if (spans.length === 0) return 0;
   const dark = (rho: number): boolean => {
@@ -79,7 +86,11 @@ describe('independent check: brute-force ray march on a solved disc', () => {
   let a: Assembly;
   let edges: number[] = [];
   beforeAll(() => {
-    a = solve({ ...defaultSolveOptions(scene, polygonMask(300, [circle(0, 0, R, 720)])), seed: 4, autoLamp: false });
+    a = solve({
+      ...defaultSolveOptions(scene, polygonMask(300, [circle(0, 0, R, 720)])),
+      seed: 4,
+      autoLamp: false,
+    });
     edges = dirs.map((t) => bruteEdge(a, t, scene.lamp.heightMm));
   });
 
@@ -121,7 +132,10 @@ describe('simulator bias', () => {
         const iy = Math.floor((200 - pr.center.y - r * Math.sin(th)) / 0.5);
         const i = iy * W + ix;
         if ((hf.ids[i] ?? -1) >= 0) continue;
-        const rc = Math.hypot(-200 + (ix + 0.5) * 0.5 - pr.center.x, 200 - (iy + 0.5) * 0.5 - pr.center.y);
+        const rc = Math.hypot(
+          -200 + (ix + 0.5) * 0.5 - pr.center.x,
+          200 - (iy + 0.5) * 0.5 - pr.center.y,
+        );
         if ((f.data[i] ?? 0) >= 0.5) {
           lastDark = rc;
           firstLit = -1;

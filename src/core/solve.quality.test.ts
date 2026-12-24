@@ -8,7 +8,9 @@ describe('quality over several seeds', () => {
   const scene = defaultScene(1, 400);
   const grid = gridAtResolution(scene.board, 0.5);
   /** Means over seeds 1–8, at the default pitches: one seed's luck swings each number by a sixth or more. */
-  const means = (name: 'bird' | 'star'): { lit: number; wing: number; iou: number; p95: number } => {
+  const means = (
+    name: 'bird' | 'star',
+  ): { lit: number; wing: number; iou: number; p95: number } => {
     const target = fixtureMask(name, grid);
     const sum = { lit: 0, wing: 0, iou: 0, p95: 0 };
     for (let seed = 1; seed <= 8; seed++) {

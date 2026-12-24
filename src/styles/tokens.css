@@ -12,9 +12,9 @@
   color-scheme: light;
 
   /* Faces, with system fallbacks. The reference self-hosts Bricolage Grotesque and Figtree from @fontsource. */
-  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --font-ui: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: 'Bricolage Grotesque', 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+  --font-ui: 'Figtree', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   /* Surfaces. */
   --page: #f4f3ef;
@@ -183,7 +183,7 @@
 }
 
 /* Dark. Only what differs from light; sizes, spacing and type are shared. */
-:root[data-theme="dark"] {
+:root[data-theme='dark'] {
   color-scheme: dark;
 
   --page: #1b1a17;

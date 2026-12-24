@@ -5,7 +5,15 @@
 
 import { chipLength, isNearRotationallySymmetric, makeChip } from './chips';
 import { type Candidate, type Cluster } from './cluster';
-import { area, bounds, boundsOverlap, centroid, closestPair, distanceToSegment, pointInRing } from './polygon';
+import {
+  area,
+  bounds,
+  boundsOverlap,
+  centroid,
+  closestPair,
+  distanceToSegment,
+  pointInRing,
+} from './polygon';
 import { binOfDirection } from './profile';
 import { uniform } from './random';
 import {
@@ -93,7 +101,8 @@ class Holes {
         this.tops[y * this.perRow + k] = top;
       }
       let rowTop = 0;
-      for (let s = y * this.perRow; s < (y + 1) * this.perRow; s++) rowTop = Math.max(rowTop, this.tops[s] ?? 0);
+      for (let s = y * this.perRow; s < (y + 1) * this.perRow; s++)
+        rowTop = Math.max(rowTop, this.tops[s] ?? 0);
       this.rowTops[y] = rowTop;
     }
   }
@@ -128,7 +137,8 @@ class Holes {
       for (let k = 0; k < this.perRow; k++) {
         if ((this.tops[y * this.perRow + k] ?? 0) < depth) continue;
         const end = y * width + Math.min(width, (k + 1) * SEGMENT_PX);
-        for (let i = y * width + k * SEGMENT_PX; i < end; i++) if ((data[i] ?? 0) >= depth && !f(i)) return;
+        for (let i = y * width + k * SEGMENT_PX; i < end; i++)
+          if ((data[i] ?? 0) >= depth && !f(i)) return;
       }
     }
   }
@@ -165,7 +175,13 @@ export function fillCluster(s: Cluster, budget: number): void {
     const r1 = s.run(b, 0);
     if (r1 && s.needsRim(b)) reach = Math.max(reach, s.rho * r1.b);
   }
-  const fg = subGrid(board, s.cx - reach - 2 * unit, s.cy - reach - 2 * unit, s.cx + reach + 2 * unit, s.cy + reach + 2 * unit);
+  const fg = subGrid(
+    board,
+    s.cx - reach - 2 * unit,
+    s.cy - reach - 2 * unit,
+    s.cx + reach + 2 * unit,
+    s.cy + reach + 2 * unit,
+  );
   const pitch = mmPerPixel(board);
   const socket = socketRadius(s.scene);
   const free = createMask(fg.width, fg.height);
@@ -204,9 +220,19 @@ export function fillCluster(s: Cluster, budget: number): void {
       // Big first; the hole's width caps the chip's, its length is free so a
       // long chip can lie along an elongated hole.
       const len = chipLength(s.rng, s.chip, s.size * 0.92 ** Math.floor(k / 3));
-      const width = Math.min(len / (1.5 + 1.5 * s.rng() ** 2), 2 * (radius - s.gap) - uniform(s.rng, 0, 1.5) * unit);
+      const width = Math.min(
+        len / (1.5 + 1.5 * s.rng() ** 2),
+        2 * (radius - s.gap) - uniform(s.rng, 0, 1.5) * unit,
+      );
       if (width < (2 * MIN_INRADIUS_MM + 0.5) * unit) continue;
-      const ring = makeChip(s.rng, centre, uniform(s.rng, 0, Math.PI), Math.max(len, width * 1.5), width, unit);
+      const ring = makeChip(
+        s.rng,
+        centre,
+        uniform(s.rng, 0, Math.PI),
+        Math.max(len, width * 1.5),
+        width,
+        unit,
+      );
       if (isNearRotationallySymmetric(ring)) continue;
       if (isCore(s, ring) && core >= coreCap) continue;
       const c = s.evaluate(ring, 'inner', innerPlane(s, ring), 0);
@@ -219,7 +245,9 @@ export function fillCluster(s: Cluster, budget: number): void {
     }
     const moved = nestle(s, best.ring);
     if (moved !== best.ring) {
-      const c = best.plane ? s.evaluate(moved, 'inner', shiftPlane(best.plane, best.ring, moved), 0) : null;
+      const c = best.plane
+        ? s.evaluate(moved, 'inner', shiftPlane(best.plane, best.ring, moved), 0)
+        : null;
       if (c) best = c;
     }
     if (isCore(s, best.ring)) core++;

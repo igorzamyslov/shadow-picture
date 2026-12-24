@@ -27,24 +27,45 @@ function box(r0: number, r1: number, w: number): Ring {
 
 describe('cone', () => {
   it('is Lz·(1 − r/b) inside the target and 0 outside', () => {
-    expect(coneHeight(scene, profile, 40, 0.01)).toBeCloseTo(40 * (1 - Math.hypot(40, 0.01) / b), 9);
+    expect(coneHeight(scene, profile, 40, 0.01)).toBeCloseTo(
+      40 * (1 - Math.hypot(40, 0.01) / b),
+      9,
+    );
     expect(coneHeight(scene, profile, 90, 0)).toBe(0);
   });
 
   it('caps a piece by the cone, its plane and the glass, never below h_min', () => {
-    const rim: Piece = { id: 0, footprint: box(40, 50, 8), role: 'rim', plane: null, minHeightMm: 1.5 };
-    expect(pieceHeight(scene, profile, rim, 45, 0.01)).toBeCloseTo(40 * (1 - Math.hypot(45, 0.01) / b), 9);
+    const rim: Piece = {
+      id: 0,
+      footprint: box(40, 50, 8),
+      role: 'rim',
+      plane: null,
+      minHeightMm: 1.5,
+    };
+    expect(pieceHeight(scene, profile, rim, 45, 0.01)).toBeCloseTo(
+      40 * (1 - Math.hypot(45, 0.01) / b),
+      9,
+    );
     expect(pieceHeight(scene, profile, rim, 60, 0)).toBe(0);
     const inner: Piece = { ...rim, role: 'inner', plane: { z0: 5, gx: 0, gy: 0 } };
     expect(pieceHeight(scene, profile, inner, 45, 0.01)).toBe(5);
     const low: Piece = { ...rim, plane: { z0: -3, gx: 0, gy: 0 } };
     expect(pieceHeight(scene, profile, low, 45, 0.01)).toBe(1.5);
     const near: Piece = { ...rim, footprint: box(16, 24, 8) };
-    expect(pieceHeight(scene, profile, near, 17, 0.01)).toBeCloseTo(glassClearHeight(scene, Math.hypot(17, 0.01)), 9);
+    expect(pieceHeight(scene, profile, near, 17, 0.01)).toBeCloseTo(
+      glassClearHeight(scene, Math.hypot(17, 0.01)),
+      9,
+    );
   });
 
   it('a rim piece on the cone peaks innermost', () => {
-    const rim: Piece = { id: 0, footprint: box(40, 50, 4), role: 'rim', plane: null, minHeightMm: 1.5 };
+    const rim: Piece = {
+      id: 0,
+      footprint: box(40, 50, 4),
+      role: 'rim',
+      plane: null,
+      minHeightMm: 1.5,
+    };
     expect(pieceMaxHeight(scene, profile, rim)).toBeGreaterThan(40 * (1 - 40.2 / b));
   });
 });
@@ -56,7 +77,8 @@ describe('pieceMaxHeight', () => {
     const ys = piece.footprint.map((p) => p.y);
     let best = 0;
     for (let y = Math.min(...ys); y <= Math.max(...ys); y += step) {
-      for (let x = Math.min(...xs); x <= Math.max(...xs); x += step) best = Math.max(best, pieceHeight(scene, profile, piece, x, y));
+      for (let x = Math.min(...xs); x <= Math.max(...xs); x += step)
+        best = Math.max(best, pieceHeight(scene, profile, piece, x, y));
     }
     return best;
   }
@@ -70,7 +92,16 @@ describe('pieceMaxHeight', () => {
   ];
   const cases: [string, Piece][] = [
     ['cone and glass', { id: 1, footprint: skew, role: 'rim', plane: null, minHeightMm: 1.5 }],
-    ['tilted plane too', { id: 2, footprint: skew, role: 'inner', plane: { z0: 30, gx: -0.25, gy: 0.4 }, minHeightMm: 1.5 }],
+    [
+      'tilted plane too',
+      {
+        id: 2,
+        footprint: skew,
+        role: 'inner',
+        plane: { z0: 30, gx: -0.25, gy: 0.4 },
+        minHeightMm: 1.5,
+      },
+    ],
   ];
   it.each(cases)('%s: never below the true peak, within 0.02 mm of it', (_, piece) => {
     const exact = pieceMaxHeight(scene, profile, piece);

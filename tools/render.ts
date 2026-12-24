@@ -9,7 +9,12 @@
  */
 import { mkdirSync } from 'node:fs';
 import { PanelStrip } from './png';
-import { type FixtureName, type SilhouetteName, fixtureMask, silhouetteMask } from '../src/core/fixtures';
+import {
+  type FixtureName,
+  type SilhouetteName,
+  fixtureMask,
+  silhouetteMask,
+} from '../src/core/fixtures';
 import { rasterizeAssembly } from '../src/core/heightfield';
 import { type TileStyle } from '../src/core/mosaic';
 import { type RasterImage, gridAtResolution } from '../src/core/raster';
@@ -19,7 +24,12 @@ import { CLUSTER_ZONE_FACTOR } from '../src/core/metrics';
 import { bounds } from '../src/core/polygon';
 import { binOfDirection } from '../src/core/profile';
 import { coarseScale, solverPitchFor } from '../src/core/scale';
-import { USUAL_CLUSTER_POSITION, clusterRange, mosaicClusterFor, suggestLampHeight } from '../src/core/sizes';
+import {
+  USUAL_CLUSTER_POSITION,
+  clusterRange,
+  mosaicClusterFor,
+  suggestLampHeight,
+} from '../src/core/sizes';
 import { defaultSolveOptions, solve } from '../src/core/solve';
 import { type PieceLimit, type Scene } from '../src/core/types';
 
@@ -102,7 +112,12 @@ function run(c: Case): void {
   const redMm = 0.75 * heightMm;
 
   // The preview is re-simulated finer than the solver's own scoring pass.
-  const hf = rasterizeAssembly(assembly.scene, assembly.profile, assembly.pieces, grid.board.width / grid.width);
+  const hf = rasterizeAssembly(
+    assembly.scene,
+    assembly.profile,
+    assembly.pieces,
+    grid.board.width / grid.width,
+  );
   const field = renderShadow(assembly.scene, hf, hf.grid, { samples: 48 });
   const lit = renderLitBoard(assembly.scene, field, hf, assembly.pieces, { outline: target });
   const heights = renderHeightMap(assembly.scene, hf, assembly.pieces, redMm);
@@ -127,7 +142,11 @@ function run(c: Case): void {
     // Scatter: where the shadow is wrong. Red: picture left lit beyond the
     // cluster; blue: shadow where the picture is light; pale red: lit inside
     // the cluster zone (the intended inner leak); yellow: footprints.
-    const leak: RasterImage = { width: hf.grid.width, height: hf.grid.height, data: new Uint8ClampedArray(hf.grid.width * hf.grid.height * 4) };
+    const leak: RasterImage = {
+      width: hf.grid.width,
+      height: hf.grid.height,
+      data: new Uint8ClampedArray(hf.grid.width * hf.grid.height * 4),
+    };
     const px = hf.grid.board.width / hf.grid.width;
     const prof = assembly.profile;
     for (let i = 0; i < hf.ids.length; i++) {
@@ -136,10 +155,19 @@ function run(c: Case): void {
       const dx = x - prof.center.x;
       const dy = y - prof.center.y;
       const b1 = prof.runs[binOfDirection(prof.bins, dx, dy)]?.[0]?.b;
-      const zone = b1 !== undefined && Math.hypot(dx, dy) <= assembly.clusterSize * b1 * CLUSTER_ZONE_FACTOR;
+      const zone =
+        b1 !== undefined && Math.hypot(dx, dy) <= assembly.clusterSize * b1 * CLUSTER_ZONE_FACTOR;
       const inT = target.data[i] === 1;
       const dark = (field.data[i] ?? 0) >= 0.5;
-      let rgb: [number, number, number] = inT ? (dark ? [70, 70, 70] : zone ? [240, 170, 170] : [230, 0, 0]) : dark ? [0, 90, 255] : [245, 245, 245];
+      let rgb: [number, number, number] = inT
+        ? dark
+          ? [70, 70, 70]
+          : zone
+            ? [240, 170, 170]
+            : [230, 0, 0]
+        : dark
+          ? [0, 90, 255]
+          : [245, 245, 245];
       if ((hf.ids[i] ?? -1) >= 0) rgb = [230, 200, 60];
       leak.data.set([...rgb, 255], i * 4);
     }
@@ -175,7 +203,14 @@ function run(c: Case): void {
         const sy = y0 + y * ((200 * unit * px) / PANEL);
         const k = (Math.floor(sy) * zoom.width + Math.floor(sx)) * 4;
         const inside = sx >= 0 && sy >= 0 && sx < zoom.width && sy < zoom.height;
-        strip.set(3, x, y, inside ? (zoom.data[k] ?? 0) : 0, inside ? (zoom.data[k + 1] ?? 0) : 0, inside ? (zoom.data[k + 2] ?? 0) : 0);
+        strip.set(
+          3,
+          x,
+          y,
+          inside ? (zoom.data[k] ?? 0) : 0,
+          inside ? (zoom.data[k + 1] ?? 0) : 0,
+          inside ? (zoom.data[k + 2] ?? 0) : 0,
+        );
       }
     }
   }
@@ -184,7 +219,10 @@ function run(c: Case): void {
   const roles = { rim: 0, inner: 0, stray: 0, tile: 0 };
   for (const p of assembly.pieces) roles[p.role]++;
   const runs = m.runCoverage
-    .map((r) => `run${String(r.run)} ${String(r.binsCovered)}/${String(r.bins)} bins, ${fmt(100 * r.darkFraction, 0)}% dark`)
+    .map(
+      (r) =>
+        `run${String(r.run)} ${String(r.binsCovered)}/${String(r.bins)} bins, ${fmt(100 * r.darkFraction, 0)}% dark`,
+    )
     .join('; ');
   const rep = assembly.report;
   let largest = 0;
@@ -221,8 +259,20 @@ const cases: Case[] = [
   ...[1200, 3000, 10_000].flatMap((longMm): Case[] => [
     { file: `bird-${String(longMm)}`, target: 'bird', longMm },
     { file: `bird-spread-${String(longMm)}`, target: 'bird', longMm, clusterPosition: 1 },
-    { file: `heart-face-${String(longMm)}`, target: 'head', silhouette: 'heart', style: 'shards', longMm },
-    { file: `disc-face-masonry-${String(longMm)}`, target: 'head', silhouette: 'trench-disc', style: 'masonry', longMm },
+    {
+      file: `heart-face-${String(longMm)}`,
+      target: 'head',
+      silhouette: 'heart',
+      style: 'shards',
+      longMm,
+    },
+    {
+      file: `disc-face-masonry-${String(longMm)}`,
+      target: 'head',
+      silhouette: 'trench-disc',
+      style: 'masonry',
+      longMm,
+    },
   ]),
   { file: 'bird-3000-small-bed', target: 'bird', longMm: 3000, bed: SMALL_BED },
 ];

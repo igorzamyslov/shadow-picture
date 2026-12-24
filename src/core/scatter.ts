@@ -19,7 +19,13 @@ import { type Field, type GridSpec, type Mask } from './raster';
 import { repairShadow } from './repair';
 import { MAX_BLOCKS } from './sizes';
 import { dropStrays, missedForBudget, placeStrays, strayCap } from './strays';
-import { type DroppedFeature, type Piece, type PieceLimit, type PolarProfile, type Scene } from './types';
+import {
+  type DroppedFeature,
+  type Piece,
+  type PieceLimit,
+  type PolarProfile,
+  type Scene,
+} from './types';
 
 export interface ScatterResult {
   readonly pieces: Piece[];
@@ -120,7 +126,10 @@ export function solveScatter(
   // The rim takes what it needs: without it there is no main shape.
   dropStrays(s, s.placed.length - budget);
   // Nor may its seams push it over a budget separate parts were given up for.
-  coverSeams(s, s.overBudget.length > 0 ? budget : Math.max(budget, Math.round(rim * 1.25) + before));
+  coverSeams(
+    s,
+    s.overBudget.length > 0 ? budget : Math.max(budget, Math.round(rim * 1.25) + before),
+  );
   // Chunkier rim and stray chips, near-touching their neighbours, before the
   // fill packs the holes that are left.
   s.growAll();
@@ -131,21 +140,33 @@ export function solveScatter(
   // A picture that already spent the budget gets no chips on top of it, and
   // none goes over the most there may be.
   const spare = Math.round((REPAIR_MAX_ADDS * budget) / pieceBudget(options.pieces));
-  const maxAdds = Math.min(MAX_BLOCKS - s.placed.length, s.overBudget.length > 0 ? budget - s.placed.length : spare);
+  const maxAdds = Math.min(
+    MAX_BLOCKS - s.placed.length,
+    s.overBudget.length > 0 ? budget - s.placed.length : spare,
+  );
   const ledger = options.repair ? repairShadow(s, options.repair, maxAdds) : null;
   const ruleDrops = s.dropRuleBreakers();
-  if (ruleDrops > 0) s.notes.push(`${String(ruleDrops)} chips broke a build rule and were left out`);
+  if (ruleDrops > 0)
+    s.notes.push(`${String(ruleDrops)} chips broke a build rule and were left out`);
   s.reportDropped();
   const straysOverBudget = missedForBudget(s);
   if (straysOverBudget > 0) {
-    s.notes.push(`${String(straysOverBudget)} chips for the smallest separate parts were left out to stay within ${String(budget)} pieces`);
+    s.notes.push(
+      `${String(straysOverBudget)} chips for the smallest separate parts were left out to stay within ${String(budget)} pieces`,
+    );
   }
   let infeasibleBins = 0;
   for (const v of s.infeasible) infeasibleBins += v;
-  if (infeasibleBins > 0) s.notes.push(`${String(infeasibleBins)} outline bins could not be covered`);
-  if (s.repairs > 0) s.notes.push(`repair pass: ${String(s.repairs)} fixes where the simulated shadow left the picture lit`);
+  if (infeasibleBins > 0)
+    s.notes.push(`${String(infeasibleBins)} outline bins could not be covered`);
+  if (s.repairs > 0)
+    s.notes.push(
+      `repair pass: ${String(s.repairs)} fixes where the simulated shadow left the picture lit`,
+    );
   if (s.sticks > 0) {
-    s.notes.push(`${String(s.sticks)} slim chips pointing at the lamp close gaps nothing else fitted`);
+    s.notes.push(
+      `${String(s.sticks)} slim chips pointing at the lamp close gaps nothing else fitted`,
+    );
   }
   return {
     pieces: s.placed.map((p) => p.piece),
@@ -160,7 +181,15 @@ export function solveScatter(
     repairBoards: ledger ? ledger.workPx / (ledger.grid.width * ledger.grid.height) : 0,
     // The ledger's shadow is of the pieces before the check.
     ...(ledger && options.repair && ruleDrops === 0
-      ? { shadow: { hf: ledger.hf, view: ledger.view, field: ledger.field, mmPerPx: options.repair.mmPerPx, samples: options.repair.samples } }
+      ? {
+          shadow: {
+            hf: ledger.hf,
+            view: ledger.view,
+            field: ledger.field,
+            mmPerPx: options.repair.mmPerPx,
+            samples: options.repair.samples,
+          },
+        }
       : {}),
   };
 }

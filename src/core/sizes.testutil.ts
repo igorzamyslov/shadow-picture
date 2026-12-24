@@ -7,7 +7,13 @@ import { gridAtResolution } from './raster';
 import { buildRuleViolations, gapViolations } from './rules';
 import { solverPitchFor } from './scale';
 import { defaultScene } from './scene';
-import { USUAL_CLUSTER_POSITION, clusterRange, defaultGapFor, mosaicClusterFor, suggestLampHeight } from './sizes';
+import {
+  USUAL_CLUSTER_POSITION,
+  clusterRange,
+  defaultGapFor,
+  mosaicClusterFor,
+  suggestLampHeight,
+} from './sizes';
 import { type SolveOptions, defaultSolveOptions, solve } from './solve';
 import { type TileStyle } from './tiling';
 import { type Assembly, type PieceLimit, type Scene } from './types';
@@ -24,7 +30,10 @@ export function sceneOf(long: number, lampMm = suggestLampHeight(long, BED.heigh
 
 /** What the app makes of a picture this size: its gap, its cluster, its printer. */
 export function run(scene: Scene, name: FixtureName, over: Partial<SolveOptions> = {}): Assembly {
-  const target = fixtureMask(name, gridAtResolution(scene.board, over.solverMmPerPx ?? solverPitchFor(scene.board)));
+  const target = fixtureMask(
+    name,
+    gridAtResolution(scene.board, over.solverMmPerPx ?? solverPitchFor(scene.board)),
+  );
   return solve({
     ...defaultSolveOptions(scene, target),
     maxPieceMm: BED,
@@ -49,11 +58,22 @@ export function checkPrintable(a: Assembly, limit: PieceLimit = BED): void {
   expect(gapViolations(a.pieces, defaultGapFor(a.scene.board.width))).toEqual([]);
   const tooLarge = a.pieces.filter((p) => {
     const b = bounds(p.footprint);
-    return b.maxX - b.minX > limit.width || b.maxY - b.minY > limit.depth || pieceMaxHeight(a.scene, a.profile, p) > limit.height;
+    return (
+      b.maxX - b.minX > limit.width ||
+      b.maxY - b.minY > limit.depth ||
+      pieceMaxHeight(a.scene, a.profile, p) > limit.height
+    );
   });
   expect(tooLarge).toEqual([]);
   // The solver has run the same check on every piece; a sample of a thousand
   // tiles shows it did.
   const sample = a.pieces.filter((_, i) => a.pieces.length <= 100 || i % 10 === 0);
-  expect(sample.flatMap((p) => buildRuleViolations(a.scene, a.profile, p, { allowOverhang: p.role === 'tile', maxPieceMm: limit }))).toEqual([]);
+  expect(
+    sample.flatMap((p) =>
+      buildRuleViolations(a.scene, a.profile, p, {
+        allowOverhang: p.role === 'tile',
+        maxPieceMm: limit,
+      }),
+    ),
+  ).toEqual([]);
 }

@@ -132,7 +132,14 @@ describe('rasterizeRing', () => {
   });
 
   it('ignores degenerate rings', () => {
-    expect(countTrue(ringToMask(spec, [{ x: 0, y: 0 }, { x: 1, y: 1 }]))).toBe(0);
+    expect(
+      countTrue(
+        ringToMask(spec, [
+          { x: 0, y: 0 },
+          { x: 1, y: 1 },
+        ]),
+      ),
+    ).toBe(0);
   });
 });
 
@@ -232,8 +239,15 @@ describe('shrinkDistance', () => {
       for (let y = box.y0; y <= box.y1; y++) {
         for (let x = box.x0; x <= box.x1; x++) if (rnd(3) > 0) mask.data[y * 60 + x] = 0;
       }
-      shrinkDistance(dt, mask, box, dt.data.reduce((m, v) => Math.max(m, v), 0));
-      expect(Array.from(dt.data), `round ${String(round)}`).toEqual(Array.from(distanceTransform(mask).data));
+      shrinkDistance(
+        dt,
+        mask,
+        box,
+        dt.data.reduce((m, v) => Math.max(m, v), 0),
+      );
+      expect(Array.from(dt.data), `round ${String(round)}`).toEqual(
+        Array.from(distanceTransform(mask).data),
+      );
     }
   });
 });

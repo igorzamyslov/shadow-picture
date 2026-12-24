@@ -166,7 +166,11 @@ export function buildProfile(
   options: ProfileOptions = {},
 ): PolarProfile {
   const bins = options.bins ?? PROFILE_BINS;
-  const filtered = prefilterTarget(grid, target, options.filterRadiusMm ?? 1.5 * coarseScale(grid.board));
+  const filtered = prefilterTarget(
+    grid,
+    target,
+    options.filterRadiusMm ?? 1.5 * coarseScale(grid.board),
+  );
   const coarse = coarseScale(grid.board);
   const step = options.rStepMm ?? Math.min(0.25 * coarse, mmPerPixel(grid) / 2);
   const gap = options.mergeGapMm ?? 10 * coarse;
@@ -174,7 +178,13 @@ export function buildProfile(
   const clear = filtered === target ? options.clear : undefined;
   const runs: Run[][] = [];
   for (let i = 0; i < bins; i++) {
-    runs.push(mergeRuns(marchRay(grid, filtered, axis.x, axis.y, binAngle(bins, i), step, undefined, clear), gap, shortest));
+    runs.push(
+      mergeRuns(
+        marchRay(grid, filtered, axis.x, axis.y, binAngle(bins, i), step, undefined, clear),
+        gap,
+        shortest,
+      ),
+    );
   }
   lowerLaterRuns(grid, filtered, axis, runs, step, gap, shortest, clear);
   return { bins, center: axis, runs };
@@ -194,14 +204,27 @@ export function buildProfile(
  * the picture itself (pieces stand only on it) is the limit. Only inner
  * edges of later runs move: the outline every cone casts to, b, does not.
  */
-function lowerLaterRuns(grid: GridSpec, target: Mask, axis: Vec2, runs: Run[][], step: number, gap: number, shortest: number, clear?: Float32Array): void {
+function lowerLaterRuns(
+  grid: GridSpec,
+  target: Mask,
+  axis: Vec2,
+  runs: Run[][],
+  step: number,
+  gap: number,
+  shortest: number,
+  clear?: Float32Array,
+): void {
   const bins = runs.length;
   const edges = new Map<number, Run[]>();
   const edge = (i: number): Run[] => {
     const k = ((i % bins) + bins) % bins;
     let e = edges.get(k);
     if (!e) {
-      e = mergeRuns(marchRay(grid, target, axis.x, axis.y, (k * 2 * Math.PI) / bins, step, undefined, clear), gap, shortest);
+      e = mergeRuns(
+        marchRay(grid, target, axis.x, axis.y, (k * 2 * Math.PI) / bins, step, undefined, clear),
+        gap,
+        shortest,
+      );
       edges.set(k, e);
     }
     return e;
@@ -312,7 +335,15 @@ interface LampScore {
 
 const LAMP_BINS = 180;
 
-function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, step: number, rLimit: number, clear: Float32Array): LampScore | null {
+function scoreLamp(
+  grid: GridSpec,
+  mask: Mask,
+  x: number,
+  y: number,
+  step: number,
+  rLimit: number,
+  clear: Float32Array,
+): LampScore | null {
   const dth = (2 * Math.PI) / LAMP_BINS;
   let total = 0;
   let first = 0;
@@ -407,7 +438,8 @@ class LampSearch {
   spots(edgeMm: number): { ix: number; iy: number }[] {
     const out: { ix: number; iy: number }[] = [];
     for (let iy = 0; iy < this.grid.height; iy++) {
-      for (let ix = 0; ix < this.grid.width; ix++) if (this.fits(ix, iy, edgeMm)) out.push({ ix, iy });
+      for (let ix = 0; ix < this.grid.width; ix++)
+        if (this.fits(ix, iy, edgeMm)) out.push({ ix, iy });
     }
     return out;
   }
@@ -417,7 +449,9 @@ class LampSearch {
     const { px, grid, box } = this;
     this.candidates++;
     const reach =
-      px * Math.hypot(Math.max(ix - box.minX, box.maxX - ix), Math.max(iy - box.minY, box.maxY - iy)) + 2 * coarseScale(grid.board);
+      px *
+        Math.hypot(Math.max(ix - box.minX, box.maxX - ix), Math.max(iy - box.minY, box.maxY - iy)) +
+      2 * coarseScale(grid.board);
     const at = this.world(ix, iy);
     const s = scoreLamp(grid, this.mask, at.x, at.y, this.stepMm, reach, this.clear);
     if (!s) this.rejected++;
@@ -431,14 +465,18 @@ class LampSearch {
     for (let dy = -reach; dy <= reach; dy++) {
       for (let dx = -reach; dx <= reach; dx++) {
         if ((dx === 0 && dy === 0) || (dx + dy) % 2 !== 0) continue;
-        if (this.fits(from.ix + dx, from.iy + dy, edgeMm)) this.consider(from.ix + dx, from.iy + dy);
+        if (this.fits(from.ix + dx, from.iy + dy, edgeMm))
+          this.consider(from.ix + dx, from.iy + dy);
       }
     }
   }
 
   private world(ix: number, iy: number): { x: number; y: number } {
     const { board } = this.grid;
-    return { x: (ix + 0.5) * this.px - board.width / 2, y: board.height / 2 - (iy + 0.5) * this.px };
+    return {
+      x: (ix + 0.5) * this.px - board.width / 2,
+      y: board.height / 2 - (iy + 0.5) * this.px,
+    };
   }
 
   result(): LampChoice | null {
@@ -469,12 +507,18 @@ function chooseCoarse(grid: GridSpec, target: Mask, scene: Scene): LampChoice | 
   // On a big board a pixel is as wide as the glass, so up to one more of them
   // makes sure of the room.
   const need = keepOutRadius(scene) / mmPerPixel(coarse) + Math.min(1, unit - 1);
-  const search = new LampSearch(coarse, resampleMask(target, coarse.width, coarse.height), need, unit);
+  const search = new LampSearch(
+    coarse,
+    resampleMask(target, coarse.width, coarse.height),
+    need,
+    unit,
+  );
   const margin = lampEdgeMargin(scene);
   let edge = margin;
   const lattice = Math.max(1, Math.round((10 * unit) / search.px));
   for (let iy = lattice >> 1; iy < coarse.height; iy += lattice) {
-    for (let ix = lattice >> 1; ix < coarse.width; ix += lattice) if (search.fits(ix, iy, edge)) search.consider(ix, iy);
+    for (let ix = lattice >> 1; ix < coarse.width; ix += lattice)
+      if (search.fits(ix, iy, edge)) search.consider(ix, iy);
   }
   // A thin target may have qualifying pixels the lattice stepped over.
   // One dark only along the board's edge has no better place than there.
@@ -494,7 +538,12 @@ function chooseCoarse(grid: GridSpec, target: Mask, scene: Scene): LampChoice | 
  * for is the keep-out and nothing more: what `solve` reports when this fails.
  */
 function chooseFine(grid: GridSpec, target: Mask, scene: Scene): LampChoice | null {
-  const search = new LampSearch(grid, target, keepOutRadius(scene) / mmPerPixel(grid), mmPerPixel(grid) / 2);
+  const search = new LampSearch(
+    grid,
+    target,
+    keepOutRadius(scene) / mmPerPixel(grid),
+    mmPerPixel(grid) / 2,
+  );
   let edge = lampEdgeMargin(scene);
   let spots = search.spots(edge);
   if (spots.length === 0) {

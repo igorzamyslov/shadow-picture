@@ -141,7 +141,8 @@ export function computeMetrics(input: MetricsInput): ScoredMetrics {
     for (let b = 0; b < profile.bins; b++) {
       if (!profile.runs[b]?.[k]) continue;
       present++;
-      if (input.coverage && (input.coverage.counts[b * input.coverage.runStride + k] ?? 0) > 0) covered++;
+      if (input.coverage && (input.coverage.counts[b * input.coverage.runStride + k] ?? 0) > 0)
+        covered++;
     }
     const area = runArea[k] ?? 0;
     runCoverage.push({
@@ -225,7 +226,8 @@ function signedEdgeDistance(target: Mask): Float64Array {
       // The board's rim bounds the picture too: a picture running off the
       // board ends there, as if the pixels beyond were light.
       const rim = Math.min(x + 1, w - x, y + 1, h - y);
-      sd[i] = target.data[i] === 1 ? -(Math.min(din.data[i] ?? 0, rim) - 0.5) : (dout.data[i] ?? 0) - 0.5;
+      sd[i] =
+        target.data[i] === 1 ? -(Math.min(din.data[i] ?? 0, rim) - 0.5) : (dout.data[i] ?? 0) - 0.5;
     }
   }
   return sd;
@@ -238,7 +240,12 @@ function signedEdgeDistance(target: Mask): Float64Array {
  * of the profile. The march starts just past the outermost footprint so a
  * lit gap inside the cluster does not count as the outline.
  */
-export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Field, target?: Mask): number[] {
+export function outlineErrors(
+  profile: PolarProfile,
+  hf: Heightfield,
+  field: Field,
+  target?: Mask,
+): number[] {
   const { grid } = hf;
   const px = grid.board.width / grid.width;
   const step = px / 2;
@@ -247,7 +254,8 @@ export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Fie
   const look = (x: number, y: number): { inb: boolean; dark: boolean; foot: boolean } => {
     const ix = Math.floor((x + hw) / px);
     const iy = Math.floor((hh - y) / px);
-    if (ix < 0 || iy < 0 || ix >= grid.width || iy >= grid.height) return { inb: false, dark: false, foot: false };
+    if (ix < 0 || iy < 0 || ix >= grid.width || iy >= grid.height)
+      return { inb: false, dark: false, foot: false };
     const i = iy * grid.width + ix;
     return { inb: true, dark: (field.data[i] ?? 0) >= 0.5, foot: (hf.ids[i] ?? -1) >= 0 };
   };
@@ -263,7 +271,8 @@ export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Fie
     const ty = fy - y0;
     const v = (ix: number, iy: number): number => sd[iy * grid.width + ix] ?? 0;
     const d =
-      (1 - ty) * ((1 - tx) * v(x0, y0) + tx * v(x0 + 1, y0)) + ty * ((1 - tx) * v(x0, y0 + 1) + tx * v(x0 + 1, y0 + 1));
+      (1 - ty) * ((1 - tx) * v(x0, y0) + tx * v(x0 + 1, y0)) +
+      ty * ((1 - tx) * v(x0, y0 + 1) + tx * v(x0 + 1, y0 + 1));
     return Math.abs(d) * px;
   };
   const errs: number[] = [];
@@ -289,7 +298,9 @@ export function outlineErrors(profile: PolarProfile, hf: Heightfield, field: Fie
       }
       R = r;
     }
-    errs.push(sd ? edgeDistance(profile.center.x + R * ux, profile.center.y + R * uy) : Math.abs(R - run.b));
+    errs.push(
+      sd ? edgeDistance(profile.center.x + R * ux, profile.center.y + R * uy) : Math.abs(R - run.b),
+    );
   }
   return errs;
 }

@@ -23,7 +23,11 @@ function ask(id: number, options: SolveOptions): WorkerMessage {
 
 const scene = defaultScene(1, 200);
 const target = fixtureMask('disc', gridAtResolution(scene.board, 1));
-const options: SolveOptions = { ...defaultSolveOptions(scene, target), solverMmPerPx: 1, metricsMmPerPx: 2 };
+const options: SolveOptions = {
+  ...defaultSolveOptions(scene, target),
+  solverMmPerPx: 1,
+  metricsMmPerPx: 2,
+};
 
 describe('solve worker', () => {
   beforeAll(async () => {
@@ -69,9 +73,18 @@ describe('solve worker', () => {
 
   it('turns a failure into an error reply that names the input, and keeps serving', () => {
     const empty = ask(7, { ...options, target: createMask(target.width, target.height) });
-    expect(empty).toMatchObject({ kind: 'error', id: 7, code: 'picture-empty', message: expect.stringContaining('empty') as string });
+    expect(empty).toMatchObject({
+      kind: 'error',
+      id: 7,
+      code: 'picture-empty',
+      message: expect.stringContaining('empty') as string,
+    });
     const lamp = { ...scene.lamp, heightMm: 5 };
-    expect(ask(8, { ...options, scene: { ...scene, lamp } })).toMatchObject({ kind: 'error', id: 8, code: 'scene' });
+    expect(ask(8, { ...options, scene: { ...scene, lamp } })).toMatchObject({
+      kind: 'error',
+      id: 8,
+      code: 'scene',
+    });
     const blank = { ...options, silhouette: createMask(20, 20) };
     expect(ask(9, blank)).toMatchObject({ kind: 'error', id: 9, code: 'silhouette-empty' });
     expect(ask(10, options)).toMatchObject({ kind: 'solved', id: 10 });

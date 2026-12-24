@@ -60,7 +60,9 @@ export function binarize(image: RasterImage, threshold: number): Mask {
     const luminance =
       a === 0
         ? 255
-        : REC_709_R * (data[k] ?? 0) + REC_709_G * (data[k + 1] ?? 0) + REC_709_B * (data[k + 2] ?? 0);
+        : REC_709_R * (data[k] ?? 0) +
+          REC_709_G * (data[k + 1] ?? 0) +
+          REC_709_B * (data[k + 2] ?? 0);
     out[i] = luminance < threshold ? 1 : 0;
   }
   return { width, height, data: out };
@@ -409,12 +411,7 @@ export interface PixelBox {
  * `dt`; a pixel further than that from the box has something nearer already.
  * Returns that neighbourhood, the only part of `dt` that can have changed.
  */
-export function shrinkDistance(
-  dt: Field,
-  mask: Mask,
-  box: PixelBox,
-  maxDist: number,
-): PixelBox {
+export function shrinkDistance(dt: Field, mask: Mask, box: PixelBox, maxDist: number): PixelBox {
   const pad = Math.ceil(maxDist) + 1;
   const x0 = Math.max(0, box.x0 - pad);
   const y0 = Math.max(0, box.y0 - pad);
@@ -444,7 +441,8 @@ export function erode(mask: Mask, radiusPx: number): Mask {
   const ww = box.x1 - box.x0 + 1;
   for (let y = box.y0; y <= box.y1; y++) {
     const row = (y - box.y0) * ww - box.x0;
-    for (let x = box.x0; x <= box.x1; x++) out.data[y * mask.width + x] = (sq[row + x] ?? 0) > r2 ? 1 : 0;
+    for (let x = box.x0; x <= box.x1; x++)
+      out.data[y * mask.width + x] = (sq[row + x] ?? 0) > r2 ? 1 : 0;
   }
   return out;
 }
@@ -464,7 +462,8 @@ export function dilate(mask: Mask, radiusPx: number): Mask {
   const ww = box.x1 - box.x0 + 1;
   for (let y = box.y0; y <= box.y1; y++) {
     const row = (y - box.y0) * ww - box.x0;
-    for (let x = box.x0; x <= box.x1; x++) out.data[y * mask.width + x] = (sq[row + x] ?? 0) <= r2 ? 1 : 0;
+    for (let x = box.x0; x <= box.x1; x++)
+      out.data[y * mask.width + x] = (sq[row + x] ?? 0) <= r2 ? 1 : 0;
   }
   return out;
 }

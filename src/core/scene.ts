@@ -67,7 +67,11 @@ export type SceneProblem =
  * h_min term matters: without it the glass itself just cleared the board, and
  * every block by the socket stood up to 1.5 mm inside the clearance.
  */
-export function minLampHeight(glassDiameterMm: number, emitterAxialMm: number, socketMm = SOCKET_KEEP_OUT_MM): number {
+export function minLampHeight(
+  glassDiameterMm: number,
+  emitterAxialMm: number,
+  socketMm = SOCKET_KEEP_OUT_MM,
+): number {
   const rg = glassDiameterMm / 2 + GLASS_CLEARANCE_MM;
   const overGlass = Math.sqrt(Math.max(0, rg * rg - socketMm * socketMm));
   return MIN_PIECE_HEIGHT_MM + Math.max(LAMP_HEADROOM_MM, overGlass, emitterAxialMm / 2);
@@ -84,18 +88,30 @@ function maxGlass(heightMm: number, emitterAxialMm: number, socketMm: number): n
 export function sceneProblems(scene: Scene): SceneProblem[] {
   const out: SceneProblem[] = [];
   const { board, lamp } = scene;
-  const boardOk = board.width > 0 && board.height > 0 && Number.isFinite(board.width) && Number.isFinite(board.height);
+  const boardOk =
+    board.width > 0 &&
+    board.height > 0 &&
+    Number.isFinite(board.width) &&
+    Number.isFinite(board.height);
   if (!boardOk) out.push({ code: 'board-size' });
   else if (!(Math.abs(lamp.x) <= board.width / 2 && Math.abs(lamp.y) <= board.height / 2)) {
-    const clamp = (v: number, half: number): number => (Number.isFinite(v) ? Math.min(half, Math.max(-half, v)) : 0);
-    out.push({ code: 'lamp-off-board', x: clamp(lamp.x, board.width / 2), y: clamp(lamp.y, board.height / 2) });
+    const clamp = (v: number, half: number): number =>
+      Number.isFinite(v) ? Math.min(half, Math.max(-half, v)) : 0;
+    out.push({
+      code: 'lamp-off-board',
+      x: clamp(lamp.x, board.width / 2),
+      y: clamp(lamp.y, board.height / 2),
+    });
   }
   const glassOk = lamp.glassDiameterMm > 0 && Number.isFinite(lamp.glassDiameterMm);
   if (!glassOk) out.push({ code: 'glass-size' });
   const glowOk = lamp.emitterLateralMm >= 0 && lamp.emitterAxialMm >= 0;
   if (!glowOk) out.push({ code: 'glow-negative' });
   if (glassOk) {
-    if (lamp.emitterLateralMm > lamp.glassDiameterMm || lamp.emitterAxialMm > lamp.glassDiameterMm) {
+    if (
+      lamp.emitterLateralMm > lamp.glassDiameterMm ||
+      lamp.emitterAxialMm > lamp.glassDiameterMm
+    ) {
       out.push({ code: 'glow-too-big', maxMm: lamp.glassDiameterMm });
     }
     // A glow already reported as too big must not also raise the height asked for.

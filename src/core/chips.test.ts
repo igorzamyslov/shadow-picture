@@ -35,12 +35,17 @@ describe('chips', () => {
 
   it('draw lognormal sizes within 12–45 mm at a 400 mm board, scaled with it', () => {
     const rng = mulberry32(9);
-    const sizes = Array.from({ length: 2000 }, () => chipLength(rng, chipSize(1))).sort((a, b) => a - b);
+    const sizes = Array.from({ length: 2000 }, () => chipLength(rng, chipSize(1))).sort(
+      (a, b) => a - b,
+    );
     expect(sizes[0]).toBeGreaterThanOrEqual(12);
     expect(sizes[sizes.length - 1]).toBeLessThanOrEqual(45);
     expect(sizes[1000]).toBeGreaterThan(22);
     expect(sizes[1000]).toBeLessThan(28);
-    expect(chipLength(mulberry32(1), chipSize(0.5))).toBeCloseTo(chipLength(mulberry32(1), chipSize(1)) / 2, 9);
+    expect(chipLength(mulberry32(1), chipSize(0.5))).toBeCloseTo(
+      chipLength(mulberry32(1), chipSize(1)) / 2,
+      9,
+    );
   });
 
   it('are deterministic per seed', () => {

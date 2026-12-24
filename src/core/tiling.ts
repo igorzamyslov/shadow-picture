@@ -210,8 +210,10 @@ function pixelInradius(r: Raster, pix: readonly number[]): number {
     const half = createMask(w, h);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        const at = (xx: number, yy: number): number => (xx < mask.width && yy < mask.height ? mask.data[yy * mask.width + xx] ?? 0 : 0);
-        half.data[y * w + x] = at(2 * x, 2 * y) & at(2 * x + 1, 2 * y) & at(2 * x, 2 * y + 1) & at(2 * x + 1, 2 * y + 1);
+        const at = (xx: number, yy: number): number =>
+          xx < mask.width && yy < mask.height ? (mask.data[yy * mask.width + xx] ?? 0) : 0;
+        half.data[y * w + x] =
+          at(2 * x, 2 * y) & at(2 * x + 1, 2 * y) & at(2 * x, 2 * y + 1) & at(2 * x + 1, 2 * y + 1);
       }
     }
     const dt = distanceTransform(half);
@@ -254,7 +256,12 @@ function solidity(r: Raster, pix: readonly number[]): number {
     const lo = los[k] ?? 0;
     const hi = his[k] ?? -1;
     if (hi < 0) continue;
-    pts.push({ x: lo, y: row - 0.5 }, { x: lo, y: row + 0.5 }, { x: hi + 1, y: row - 0.5 }, { x: hi + 1, y: row + 0.5 });
+    pts.push(
+      { x: lo, y: row - 0.5 },
+      { x: lo, y: row + 0.5 },
+      { x: hi + 1, y: row - 0.5 },
+      { x: hi + 1, y: row + 0.5 },
+    );
   }
   const hull = area(convexHull(pts));
   return hull > 0 ? Math.min(1, pix.length / hull) : 1;
@@ -411,7 +418,13 @@ class Cutter {
    * chunky, balanced, few triangles).
    * `beat` is the score to improve on; a cut that cannot gives null too.
    */
-  trySplit(cell: Cell, p: Vec2, nrm: Vec2, minPx: number, beat: number): { cells: [Cell, Cell]; score: number } | null {
+  trySplit(
+    cell: Cell,
+    p: Vec2,
+    nrm: Vec2,
+    minPx: number,
+    beat: number,
+  ): { cells: [Cell, Cell]; score: number } | null {
     const [{ poly: pa, pix: a }, { poly: pb, pix: b }] = this.split(cell, p, nrm);
     if (a.length < minPx || b.length < minPx) return null;
     const d = { x: -nrm.y, y: nrm.x };
@@ -431,7 +444,11 @@ class Cutter {
     const compact = (inr: number, n: number): number => (Math.PI * inr * inr) / (n * mm2);
     const cost = 0.3 * triangles + 0.1 * Math.abs(Math.log(a.length / b.length)) + 2 * (1 - full);
     // By the same bound, a cut that cannot beat the best so far.
-    if (Math.min(compact(wa + this.r.mm, a.length), compact(wb + this.r.mm, b.length)) - cost <= beat) return null;
+    if (
+      Math.min(compact(wa + this.r.mm, a.length), compact(wb + this.r.mm, b.length)) - cost <=
+      beat
+    )
+      return null;
     const ia = pixelInradius(this.r, a);
     if (ia < this.needInradius(a)) return null;
     const ib = pixelInradius(this.r, b);
@@ -596,7 +613,10 @@ class Cutter {
       if (y > y1) y1 = y;
     }
     // The pixels' own width, and one more for what tracing may add.
-    const over = { x: ((x1 - x0 + 2) * this.r.mm) / max.width, y: ((y1 - y0 + 2) * this.r.mm) / max.depth };
+    const over = {
+      x: ((x1 - x0 + 2) * this.r.mm) / max.width,
+      y: ((y1 - y0 + 2) * this.r.mm) / max.depth,
+    };
     this.oversizes.set(cell, over);
     return over;
   }
@@ -644,7 +664,9 @@ class Cutter {
     // Pixel stairs: a short running mean along the traced outline (±2 of its
     // half-pixel steps) irons them out while rounding a corner by under a
     // millimetre; straight cuts come back exact from the clip below.
-    let ring = toCounterClockwise(simplify(runningMean(toCounterClockwise(outer), 2), TRACE_TOLERANCE_MM * this.coarse));
+    let ring = toCounterClockwise(
+      simplify(runningMean(toCounterClockwise(outer), 2), TRACE_TOLERANCE_MM * this.coarse),
+    );
     if (clip) ring = clipToConvex(ring, clip);
     ring = dedupe(ring);
     if (ring.length < 3 || area(ring) < MIN_AREA_MM2 || !isSimple(ring)) {
@@ -682,7 +704,8 @@ function dedupe(ring: Ring): Ring {
   }
   const first = out[0];
   const last = out[out.length - 1];
-  if (out.length > 1 && first && last && Math.hypot(first.x - last.x, first.y - last.y) <= 0.05) out.pop();
+  if (out.length > 1 && first && last && Math.hypot(first.x - last.x, first.y - last.y) <= 0.05)
+    out.pop();
   return out;
 }
 
@@ -767,7 +790,10 @@ function shardCells(cut: Cutter, input: TilingInput): Cell[] {
         if (k < SPLIT_CANDIDATES / 4) {
           const along = uniform(rng, -0.3, 0.3) * m.s1;
           const across = uniform(rng, -0.2, 0.2) * m.s2;
-          p = { x: m.c.x + m.e1.x * along - m.e1.y * across, y: m.c.y + m.e1.y * along + m.e1.x * across };
+          p = {
+            x: m.c.x + m.e1.x * along - m.e1.y * across,
+            y: m.c.y + m.e1.y * along + m.e1.x * across,
+          };
         } else {
           const i = cell.pix[Math.floor(rng() * cell.pix.length)] ?? 0;
           p = { x: cut.r.x(i), y: cut.r.y(i) };
@@ -847,7 +873,9 @@ function masonryCells(cut: Cutter, input: TilingInput): Cell[] {
   // A brick is about 2.3 courses long on average: course height from the area per tile.
   const nominal = Math.min(24 * input.scale, Math.max(9.6 * input.scale, Math.sqrt(target / 2)));
   // Courses vary up to 1.3 times the nominal height, bricks are longer still.
-  const course = input.maxSize ? Math.min(nominal, input.maxSize.depth / 1.35, input.maxSize.width / 1.7) : nominal;
+  const course = input.maxSize
+    ? Math.min(nominal, input.maxSize.depth / 1.35, input.maxSize.width / 1.7)
+    : nominal;
   const cells: Cell[] = [];
   // Courses laid separately on each piece of B, so each starts with a whole
   // course against its own straight edge (the trench), not a sliver.
@@ -928,9 +956,14 @@ function bands<T>(
   }
 }
 
-
 /** Where a line leaves or enters B, walking it across `span` in steps of half a pixel. */
-function crossings(cut: Cutter, p: Vec2, d: Vec2, t0: number, t1: number): { q: Vec2; t: number; entering: boolean }[] {
+function crossings(
+  cut: Cutter,
+  p: Vec2,
+  d: Vec2,
+  t0: number,
+  t1: number,
+): { q: Vec2; t: number; entering: boolean }[] {
   const out: { q: Vec2; t: number; entering: boolean }[] = [];
   const step = cut.r.mm / 2;
   let prev: boolean | null = null;
@@ -951,10 +984,11 @@ function alongRay(lamp: Vec2, q: Vec2, d: Vec2): boolean {
   return rr > 1e-9 && Math.abs(d.x * dy - d.y * dx) / rr < SIN_RIM;
 }
 
-
 /** A line a crack runs along at `p` in direction `d`: does it meet B's outer edge along a lamp ray? */
 function unsafeLine(cut: Cutter, lamp: Vec2, p: Vec2, d: Vec2, length: number): boolean {
-  return crossings(cut, p, d, 0, length).some((c) => cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d));
+  return crossings(cut, p, d, 0, length).some(
+    (c) => cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d),
+  );
 }
 
 /**
@@ -1070,7 +1104,8 @@ function endBricks(w: Wall): EndBrick[] {
   for (let k = 1; k < lines.length - 1; k++) {
     const d = { x: 1, y: 0 };
     for (const c of crossings(cut, { x: 0, y: line(k) }, d, minX - 6 * pad, maxX + 6 * pad)) {
-      if (cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d)) hits.push({ line: k, left: c.entering, edge: c.q.x });
+      if (cut.isOuterEdge(c.q) && alongRay(lamp, c.q, d))
+        hits.push({ line: k, left: c.entering, edge: c.q.x });
     }
   }
   const joined = (left: boolean, run: { first: number; last: number; edge: number }): EndBrick => {
@@ -1110,12 +1145,17 @@ function endBricks(w: Wall): EndBrick[] {
  * that would meet its opposite number, is given up: its courses keep their
  * lines to the edge.
  */
-function claimEnds(w: Wall, ends: readonly EndBrick[]): { cells: Cell[]; live: EndBrick[]; rows: number[][] } {
+function claimEnds(
+  w: Wall,
+  ends: readonly EndBrick[],
+): { cells: Cell[]; live: EndBrick[]; rows: number[][] } {
   const { cut, pix, course, lines, minX, maxX } = w;
   const { r } = cut;
   const pad = cut.coarse;
   const inEnd = (e: EndBrick, c: number, x: number): boolean =>
-    e.ca <= c && c <= e.cb && (e.left ? x < e.x0 && x >= e.edge - 3 * pad : x >= e.x0 && x <= e.edge + 3 * pad);
+    e.ca <= c &&
+    c <= e.cb &&
+    (e.left ? x < e.x0 && x >= e.edge - 3 * pad : x >= e.x0 && x <= e.edge + 3 * pad);
   const claims = new Map<EndBrick, number[]>(ends.map((e) => [e, []]));
   for (const i of pix) {
     const x = r.x(i);
@@ -1124,12 +1164,21 @@ function claimEnds(w: Wall, ends: readonly EndBrick[]): { cells: Cell[]; live: E
   }
   const live = ends.filter((e) => {
     const own = claims.get(e) ?? [];
-    const clash = ends.some((o) => o !== e && o.left !== e.left && o.ca <= e.cb && e.ca <= o.cb && (e.left ? e.x0 + course > o.x0 : o.x0 + course > e.x0));
+    const clash = ends.some(
+      (o) =>
+        o !== e &&
+        o.left !== e.left &&
+        o.ca <= e.cb &&
+        e.ca <= o.cb &&
+        (e.left ? e.x0 + course > o.x0 : o.x0 + course > e.x0),
+    );
     return own.length > 0 && !clash && pixelInradius(r, own) >= cut.needInradius(own);
   });
   const cells = live.map((e): Cell => {
     const [y0, y1] = [lines[e.ca] ?? 0, lines[e.cb + 1] ?? 0];
-    const poly = e.left ? boxRing(minX - 5 * pad, y0, e.x0, y1) : boxRing(e.x0, y0, maxX + 5 * pad, y1);
+    const poly = e.left
+      ? boxRing(minX - 5 * pad, y0, e.x0, y1)
+      : boxRing(e.x0, y0, maxX + 5 * pad, y1);
     return { poly, pix: claims.get(e) ?? [] };
   });
   const rows: number[][] = lines.slice(1).map(() => []);
@@ -1142,7 +1191,11 @@ function claimEnds(w: Wall, ends: readonly EndBrick[]): { cells: Cell[]; live: E
 }
 
 /** The bricks of every course, `rows` being the pixels each still owns beside the end bricks. */
-function layBricks(w: Wall, live: readonly EndBrick[], rows: readonly (readonly number[])[]): Cell[] {
+function layBricks(
+  w: Wall,
+  live: readonly EndBrick[],
+  rows: readonly (readonly number[])[],
+): Cell[] {
   const { cut, lines } = w;
   const pad = cut.coarse;
   const lo = w.minX - 5 * pad;
@@ -1175,7 +1228,13 @@ function layBricks(w: Wall, live: readonly EndBrick[], rows: readonly (readonly 
 }
 
 /** Joints of the course between `y0` and `y1`, clear of the `fixed` ones and staggered against those of the course before. */
-function jointsOf(w: Wall, y0: number, y1: number, fixed: readonly number[], before: readonly number[]): number[] {
+function jointsOf(
+  w: Wall,
+  y0: number,
+  y1: number,
+  fixed: readonly number[],
+  before: readonly number[],
+): number[] {
   const { cut, course } = w;
   const { rng, lamp, maxSize } = w.input;
   const most = maxSize?.width ?? Number.POSITIVE_INFINITY;
@@ -1231,7 +1290,14 @@ function cutToSize(cut: Cutter, cells: readonly Cell[], input: TilingInput): Cel
     const tilt = input.style === 'shards' ? 0.25 : 0;
     let halves: [Cell, Cell] | null = null;
     for (let k = 0; k < 12 && !halves; k++) {
-      halves = cut.trySplit(cell, lineAt(uniform(rng, 0.36, 0.64)), rot(across, uniform(rng, -tilt, tilt)), 1, Number.NEGATIVE_INFINITY)?.cells ?? null;
+      halves =
+        cut.trySplit(
+          cell,
+          lineAt(uniform(rng, 0.36, 0.64)),
+          rot(across, uniform(rng, -tilt, tilt)),
+          1,
+          Number.NEGATIVE_INFINITY,
+        )?.cells ?? null;
     }
     halves ??= cut.split(cell, lineAt(uniform(rng, 0.42, 0.58)), across);
     todo.push(...halves);
@@ -1276,7 +1342,11 @@ function edgeToEdge(poly: Ring, axis: Vec2, rng: Rng): { p: Vec2; n: Vec2 } | nu
  * smaller tile of such a pair a pixel at a time and re-trace it; drop it only
  * if that does not open the gap.
  */
-function enforceGaps(cut: Cutter, drafts: Draft[], gap: number): { rings: Ring[]; dropped: number } {
+function enforceGaps(
+  cut: Cutter,
+  drafts: Draft[],
+  gap: number,
+): { rings: Ring[]; dropped: number } {
   const tiles = drafts.map((d) => ({ ...d, box: bounds(d.ring), alive: true }));
   let dropped = 0;
   const close = (i: number, j: number): boolean => {
@@ -1316,8 +1386,18 @@ function enforceGaps(cut: Cutter, drafts: Draft[], gap: number): { rings: Ring[]
 /** Cut B into tiles. Deterministic for a given `rng` state. */
 export function tileSilhouette(input: TilingInput): Tiling {
   const cut = new Cutter(input);
-  const cells = cutToSize(cut, input.style === 'masonry' ? masonryCells(cut, input) : shardCells(cut, input), input);
+  const cells = cutToSize(
+    cut,
+    input.style === 'masonry' ? masonryCells(cut, input) : shardCells(cut, input),
+    input,
+  );
   const raw = cut.tiles(cells);
   const { rings, dropped } = enforceGaps(cut, raw, input.gapMm);
-  return { rings, avail: cut.avail, inB: cut.inB, dropped: cut.dropped + dropped, keepOutMm: cut.keepOut };
+  return {
+    rings,
+    avail: cut.avail,
+    inB: cut.inB,
+    dropped: cut.dropped + dropped,
+    keepOutMm: cut.keepOut,
+  };
 }

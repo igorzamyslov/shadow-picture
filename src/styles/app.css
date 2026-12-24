@@ -172,7 +172,8 @@
 }
 
 .rail-examples + .rail-examples {
-  margin-top: calc(-1 * var(--s-12)); /* two lines of one thought: their 44 px targets are the gap */
+  /* Two lines of one thought: their 44 px targets are the gap. */
+  margin-top: calc(-1 * var(--s-12));
 }
 
 /* ---- Picture field ---- */
@@ -490,7 +491,7 @@
 }
 
 /* Hidden, not unmounted: it keeps its size and its camera while the flat view is shown. */
-.viewer-hold[data-hidden="true"] {
+.viewer-hold[data-hidden='true'] {
   visibility: hidden;
 }
 
@@ -508,7 +509,7 @@
   border-radius: var(--r-tile);
 }
 
-.flat canvas[data-places-lamp="true"] {
+.flat canvas[data-places-lamp='true'] {
   cursor: crosshair;
 }
 
@@ -539,11 +540,11 @@
   border-radius: var(--s-3);
 }
 
-.legend__swatch[data-mark="leak"] {
+.legend__swatch[data-mark='leak'] {
   background: var(--scene-flat-leak);
 }
 
-.legend__swatch[data-mark="spill"] {
+.legend__swatch[data-mark='spill'] {
   background: repeating-linear-gradient(
     135deg,
     var(--scene-flat-spill) 0 3px,
@@ -836,11 +837,11 @@
   }
 
   /* Open, the sheet leaves room for the heading, the view switch and the board. */
-  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .ws-stage {
+  .ws[data-sheet]:has(.k-sheet[data-open='true']) .ws-stage {
     padding-bottom: calc(var(--sheet-open) + var(--s-16));
   }
 
-  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .frame {
+  .ws[data-sheet]:has(.k-sheet[data-open='true']) .frame {
     height: max(
       150px,
       calc(48dvh - var(--header-h-phone) - 140px)
@@ -848,12 +849,12 @@
     min-height: 0;
   }
 
-  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .k-status__line,
-  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .k-status__icon {
+  .ws[data-sheet]:has(.k-sheet[data-open='true']) .k-status__line,
+  .ws[data-sheet]:has(.k-sheet[data-open='true']) .k-status__icon {
     display: none;
   }
 
-  .ws[data-sheet]:has(.k-sheet[data-open="true"]) .k-status__text {
+  .ws[data-sheet]:has(.k-sheet[data-open='true']) .k-status__text {
     min-height: 0;
   }
 

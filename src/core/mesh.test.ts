@@ -16,13 +16,7 @@ import {
 import { checkPieceMesh, loweringAwayFromCliffs } from './mesh.testutil';
 import { area, centroid } from './polygon';
 import { defaultScene } from './scene';
-import {
-  type Piece,
-  type PolarProfile,
-  type Ring,
-  type Scene,
-  type Vec2,
-} from './types';
+import { type Piece, type PolarProfile, type Ring, type Scene, type Vec2 } from './types';
 
 const square: Ring = [
   { x: -10, y: -10 },
@@ -314,7 +308,6 @@ describe('pieceMesh', () => {
     expect(meshOpenEdges(preview)).toBe(0);
     expect(triangleCount(preview)).toBeLessThan(triangleCount(full) / 4);
   });
-
 });
 
 describe('pieceMesh cliffs', () => {
@@ -355,7 +348,6 @@ describe('pieceMesh cliffs', () => {
     const r = loweringAwayFromCliffs(scene, profile, piece);
     expect(r.max).toBeLessThan(0.02);
   });
-
 });
 
 describe('mergeMeshes and translateMesh', () => {

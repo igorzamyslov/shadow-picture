@@ -5,7 +5,12 @@
 
 import { firstRunRadii, percentile } from './profile';
 import { REFERENCE_BOARD_MM } from './scale';
-import { DEFAULT_EMITTER_AXIAL_MM, DEFAULT_GLASS_DIAMETER_MM, LAMP_HEADROOM_MM, minLampHeight } from './scene';
+import {
+  DEFAULT_EMITTER_AXIAL_MM,
+  DEFAULT_GLASS_DIAMETER_MM,
+  LAMP_HEADROOM_MM,
+  minLampHeight,
+} from './scene';
 import { type PieceLimit, type PolarProfile, type Scene } from './types';
 
 /**
@@ -23,7 +28,10 @@ export function pictureRadius(profile: PolarProfile): number {
 /** Tallest block that may be made here, mm: under the lamp by its headroom, and inside the printer. */
 export function maxPieceHeight(scene: Scene, limit?: PieceLimit): number {
   // The hair keeps a block cut to exactly the limit from failing on rounding.
-  return Math.min(scene.lamp.heightMm - LAMP_HEADROOM_MM, (limit?.height ?? Number.POSITIVE_INFINITY) - 0.05);
+  return Math.min(
+    scene.lamp.heightMm - LAMP_HEADROOM_MM,
+    (limit?.height ?? Number.POSITIVE_INFINITY) - 0.05,
+  );
 }
 
 /** Narrowest gap the solver will cut: below this, neighbours fuse when printed and placed. */
@@ -50,7 +58,10 @@ export function defaultGapFor(boardLongMm: number): number {
 
 /** The gaps that work on a board this long, mm: what can be printed apart, to where the picture starts to suffer. */
 export function gapRange(boardLongMm: number): { min: number; max: number } {
-  return { min: MIN_SOLVE_GAP_MM, max: Math.round(WIDEST_GAP_MM * Math.sqrt(defaultGapFor(boardLongMm) / DEFAULT_GAP_MM)) };
+  return {
+    min: MIN_SOLVE_GAP_MM,
+    max: Math.round(WIDEST_GAP_MM * Math.sqrt(defaultGapFor(boardLongMm) / DEFAULT_GAP_MM)),
+  };
 }
 
 /**
@@ -108,18 +119,26 @@ export function clusterForHeight(lampHeightMm: number, heightMm: number): number
  * or in the printer. Only the last can push it above 0.45 (and `max` with it).
  * `solve` brings a cluster size outside the range to its nearer end.
  */
-export function clusterRange(scene: Scene, pictureRadiusMm: number, maxPieceMm?: PieceLimit): { min: number; max: number } {
+export function clusterRange(
+  scene: Scene,
+  pictureRadiusMm: number,
+  maxPieceMm?: PieceLimit,
+): { min: number; max: number } {
   const { heightMm: lz, glassDiameterMm, emitterLateralMm, emitterAxialMm } = scene.lamp;
   const b = pictureRadiusMm;
   let min = REFERENCE_CLUSTER_MIN;
   if (b > 0) {
-    const blur = 1 / (1 + MAX_RELATIVE_BLUR / Math.max(emitterLateralMm / b + emitterAxialMm / lz, 1e-9));
+    const blur =
+      1 / (1 + MAX_RELATIVE_BLUR / Math.max(emitterLateralMm / b + emitterAxialMm / lz, 1e-9));
     const slender = lz / (lz + HEIGHT_PER_RADIUS * b);
     // The room `lampGate` asks for round the glass.
     const glass = (glassDiameterMm / 2 + 14) / b;
     min = Math.min(min, Math.max(blur, slender, glass));
   }
-  min = Math.min(CLUSTER_CEILING, Math.max(min, clusterForHeight(lz, maxPieceHeight(scene, maxPieceMm))));
+  min = Math.min(
+    CLUSTER_CEILING,
+    Math.max(min, clusterForHeight(lz, maxPieceHeight(scene, maxPieceMm))),
+  );
   return { min, max: Math.max(REFERENCE_CLUSTER_MAX, min) };
 }
 
@@ -167,7 +186,10 @@ const LEAST_MOSAIC = 0.35;
 export function mosaicClusterFor(leastCluster: number): number {
   const size = DEFAULT_MOSAIC_CLUSTER_SIZE * (leastCluster / REFERENCE_CLUSTER_MIN);
   // To three places: the range is worked out, and 0.65 must not become 0.64999.
-  return Math.min(DEFAULT_MOSAIC_CLUSTER_SIZE, Math.max(LEAST_MOSAIC, Math.round(size * 1000) / 1000));
+  return Math.min(
+    DEFAULT_MOSAIC_CLUSTER_SIZE,
+    Math.max(LEAST_MOSAIC, Math.round(size * 1000) / 1000),
+  );
 }
 
 /**
@@ -204,7 +226,10 @@ export const TALLEST_SHARE = 0.83;
  * ({@link clusterRange}) meet at a height that grows with the square root of
  * the size, which is this one.
  */
-export function suggestLampHeight(boardLongMm: number, bedHeightMm = Number.POSITIVE_INFINITY): number {
+export function suggestLampHeight(
+  boardLongMm: number,
+  bedHeightMm = Number.POSITIVE_INFINITY,
+): number {
   const lowest = Math.ceil(minLampHeight(DEFAULT_GLASS_DIAMETER_MM, DEFAULT_EMITTER_AXIAL_MM));
   const best = REFERENCE_LAMP_MM * Math.sqrt(Math.max(0, boardLongMm) / REFERENCE_BOARD_MM);
   return Math.max(lowest, Math.floor(Math.min(Math.round(best), bedHeightMm / TALLEST_SHARE)));

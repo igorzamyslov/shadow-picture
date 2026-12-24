@@ -43,7 +43,11 @@ export function checkPieceMesh(
  * Worst excess of any top facet's centroid or edge midpoint over the analytic
  * top, and its least clearance from the glass keep-out sphere.
  */
-export function facetChecks(sc: Scene, pr: PolarProfile, piece: Piece): { above: number; glass: number } {
+export function facetChecks(
+  sc: Scene,
+  pr: PolarProfile,
+  piece: Piece,
+): { above: number; glass: number } {
   const p = pieceMesh(sc, pr, piece).positions;
   const lz = sc.lamp.heightMm;
   const rg = keepOutRadius(sc);

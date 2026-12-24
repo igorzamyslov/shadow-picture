@@ -17,7 +17,10 @@ if (!lamp) throw new Error('the bird has room for a lamp');
 const scene = { ...flat, lamp: { ...flat.lamp, x: lamp.x, y: lamp.y } };
 const fp = filterParams(scene, grid, picture, RHO);
 const target = prefilterTarget(grid, picture, fp.filterRadiusMm);
-const profile = buildProfile(grid, target, scene.lamp, { filterRadiusMm: 0, mergeGapMm: fp.mergeGapMm });
+const profile = buildProfile(grid, target, scene.lamp, {
+  filterRadiusMm: 0,
+  mergeGapMm: fp.mergeGapMm,
+});
 
 /** A cluster on which only the first `starts` tries at the strays find room for any. */
 class Crowded extends Cluster {

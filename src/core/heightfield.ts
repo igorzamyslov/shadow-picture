@@ -27,7 +27,6 @@ export interface Heightfield {
   readonly reachMm?: number;
 }
 
-
 export function rasterizeAssembly(
   scene: Scene,
   profile: PolarProfile,
@@ -47,7 +46,8 @@ export function rasterizeOnto(
   let reachMm = 0;
   for (const runs of profile.runs) reachMm = Math.max(reachMm, runs[runs.length - 1]?.b ?? 0);
   for (const p of pieces) {
-    for (const v of p.footprint) reachMm = Math.max(reachMm, Math.hypot(v.x - profile.center.x, v.y - profile.center.y));
+    for (const v of p.footprint)
+      reachMm = Math.max(reachMm, Math.hypot(v.x - profile.center.x, v.y - profile.center.y));
   }
   const hf: Heightfield = {
     grid,

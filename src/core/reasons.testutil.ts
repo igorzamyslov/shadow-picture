@@ -10,10 +10,18 @@ export const grid = gridAtResolution(scene.board, 1);
 
 /** A quick solve: the verdicts do not need the fine scoring pitch. */
 export function run(target: Mask, over: Partial<SolveOptions> = {}, s: Scene = scene): Assembly {
-  return solve({ ...defaultSolveOptions(s, target), solverMmPerPx: s.board.width / grid.width, metricsMmPerPx: 2, ...over });
+  return solve({
+    ...defaultSolveOptions(s, target),
+    solverMmPerPx: s.board.width / grid.width,
+    metricsMmPerPx: 2,
+    ...over,
+  });
 }
 
-export function reason<C extends SolveReason['code']>(a: Assembly, code: C): Extract<SolveReason, { code: C }> {
+export function reason<C extends SolveReason['code']>(
+  a: Assembly,
+  code: C,
+): Extract<SolveReason, { code: C }> {
   const r = a.reasons.find((x): x is Extract<SolveReason, { code: C }> => x.code === code);
   if (!r) throw new Error(`no ${code} in ${JSON.stringify(a.reasons)}`);
   return r;

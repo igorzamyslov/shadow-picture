@@ -40,7 +40,13 @@ export function strayCap(s: Cluster, budget: Budget): number {
  * on a_k. One in four is placed as amendment 2 describes, at
  * a_k + U(0.25, 0.6)·min(L, b_k − a_k).
  */
-function strayCandidates(s: Cluster, bin: number, k: number, shrink: number, spread: number): Candidate[] {
+function strayCandidates(
+  s: Cluster,
+  bin: number,
+  k: number,
+  shrink: number,
+  spread: number,
+): Candidate[] {
   const out: Candidate[] = [];
   const unit = s.unit(s.strayChip);
   for (let i = 0; i < STRAY_CANDIDATES; i++) {
@@ -54,14 +60,24 @@ function strayCandidates(s: Cluster, bin: number, k: number, shrink: number, spr
       // Along the ray, its inner end on a_k: where the run's inner edge runs
       // nearly radially (it starts beside the main run) a chord-hugging chip
       // cannot fit, but a chip lying along the ray can.
-      const chip = makeChip(s.rng, { x: 0, y: 0 }, t + uniform(s.rng, -0.2, 0.2), len, undefined, unit);
+      const chip = makeChip(
+        s.rng,
+        { x: 0, y: 0 },
+        t + uniform(s.rng, -0.2, 0.2),
+        len,
+        undefined,
+        unit,
+      );
       let dMin = Number.POSITIVE_INFINITY;
       for (const v of chip) dMin = Math.min(dMin, v.x * Math.cos(t) + v.y * Math.sin(t));
       // Half of them slide out along the ray: a run that starts beside the
       // main one is a wedge, too narrow for any chip at a_k but not further out.
       const slide = s.rng() < 0.5 ? uniform(s.rng, 0, Math.max(0, r.b - r.a - len)) : 0;
       const rc = r.a + uniform(s.rng, 0.2, 1) * s.coarse + slide - dMin;
-      ring = chip.map((v) => ({ x: v.x + s.cx + rc * Math.cos(t), y: v.y + s.cy + rc * Math.sin(t) }));
+      ring = chip.map((v) => ({
+        x: v.x + s.cx + rc * Math.cos(t),
+        y: v.y + s.cy + rc * Math.sin(t),
+      }));
     } else if (kind !== 2) {
       const half = len / 2 / Math.max(r.a, len);
       const a1 = s.run(s.binOf(t - half), k)?.a ?? r.a;
@@ -154,7 +170,8 @@ function coverRuns(s: Cluster, cap: number): void {
       for (const shrink of STRAY_SHRINKS) {
         for (const c of strayCandidates(s, bin, k, shrink, Math.max(1, span.length / 4))) {
           let gain = 0;
-          for (const b of c.bins) if (unc[b] === true) gain += Math.max(0, darkShare(s, c, b, k) - (dark[b] ?? 0));
+          for (const b of c.bins)
+            if (unc[b] === true) gain += Math.max(0, darkShare(s, c, b, k) - (dark[b] ?? 0));
           if (gain > bestGain) {
             bestGain = gain;
             best = c;
@@ -194,7 +211,8 @@ export function placeStrays(s: Cluster, cap: number): void {
     // A start that places nothing says nothing of the ones before it.
     if (s.placed.length === 0) continue;
     const worth = s.placed.reduce((t, p) => t + p.worth, 0);
-    if (!best || worth > best.worth) best = { pieces: [...s.placed], worth, over: [...s.overBudget] };
+    if (!best || worth > best.worth)
+      best = { pieces: [...s.placed], worth, over: [...s.overBudget] };
   }
   if (!best) return;
   s.keepOnly(() => false);

@@ -20,7 +20,9 @@ const grid = gridAtResolution(scene.board, 0.5);
 /** "mean ± sd" of the values. */
 function spread(values: readonly number[], digits: number): string {
   const mean = values.reduce((s, v) => s + v, 0) / values.length;
-  const sd = Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, values.length - 1));
+  const sd = Math.sqrt(
+    values.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, values.length - 1),
+  );
   return `${mean.toFixed(digits)} ± ${sd.toFixed(digits)}`;
 }
 
@@ -43,13 +45,34 @@ for (const name of names) {
     return { m: a.metrics, ms, run2: 100 * (a.metrics.runCoverage[1]?.darkFraction ?? 1), broken };
   });
   const cols = [
-    `lit ${spread(got.map((g) => g.m.litBeyondClusterPct), 2)} %`,
-    `spill ${spread(got.map((g) => 100 * g.m.spill), 2)} %`,
-    `run2 dark ${spread(got.map((g) => g.run2), 1)} %`,
-    `IoU ${spread(got.map((g) => g.m.iouBeyondCluster), 3)}`,
-    `p95 ${spread(got.map((g) => g.m.outlineErrorP95Mm), 1)} mm`,
-    `pieces ${spread(got.map((g) => g.m.pieces), 0)}`,
-    `${spread(got.map((g) => g.ms), 0)} ms`,
+    `lit ${spread(
+      got.map((g) => g.m.litBeyondClusterPct),
+      2,
+    )} %`,
+    `spill ${spread(
+      got.map((g) => 100 * g.m.spill),
+      2,
+    )} %`,
+    `run2 dark ${spread(
+      got.map((g) => g.run2),
+      1,
+    )} %`,
+    `IoU ${spread(
+      got.map((g) => g.m.iouBeyondCluster),
+      3,
+    )}`,
+    `p95 ${spread(
+      got.map((g) => g.m.outlineErrorP95Mm),
+      1,
+    )} mm`,
+    `pieces ${spread(
+      got.map((g) => g.m.pieces),
+      0,
+    )}`,
+    `${spread(
+      got.map((g) => g.ms),
+      0,
+    )} ms`,
     `broken rules ${String(got.reduce((s, g) => s + g.broken, 0))}`,
   ];
   console.warn(`${name.padEnd(10)} ${cols.join('  ')}`);

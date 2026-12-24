@@ -66,7 +66,8 @@ describe('verdicts: pictures that cannot work', () => {
   it('6 mm stripes: no spot is wide enough for the lamp', () => {
     const stripes = createMask(grid.width, grid.height);
     for (let y = 0; y < grid.height; y++) {
-      for (let x = 0; x < grid.width; x++) if (Math.floor(x / 6) % 2 === 0) stripes.data[y * grid.width + x] = 1;
+      for (let x = 0; x < grid.width; x++)
+        if (Math.floor(x / 6) % 2 === 0) stripes.data[y * grid.width + x] = 1;
     }
     const a = run(stripes);
     expect(a.status).toBe('unsuitable');
@@ -104,8 +105,15 @@ describe('verdicts: pictures that cannot work', () => {
       for (let k = 0; k < 24; k++) {
         const t = (k * Math.PI) / 12;
         const [c, s] = [Math.cos(t), Math.sin(t)];
-        const at = (r: number, w: number): { x: number; y: number } => ({ x: r * c - w * s, y: r * s + w * c });
-        rasterizeRing(grid, [at(60, -width / 2), at(150, -width / 2), at(150, width / 2), at(60, width / 2)], m);
+        const at = (r: number, w: number): { x: number; y: number } => ({
+          x: r * c - w * s,
+          y: r * s + w * c,
+        });
+        rasterizeRing(
+          grid,
+          [at(60, -width / 2), at(150, -width / 2), at(150, width / 2), at(60, width / 2)],
+          m,
+        );
       }
       return m;
     };
@@ -136,10 +144,19 @@ describe('verdicts: pictures that cannot work', () => {
     const cases: readonly (readonly [Assembly, SolveStatus, SolveReason['code']])[] = [
       [run(disc(12.5)), 'unsuitable', 'no-lamp-room'],
       [run(disc(12.5), { autoLamp: false }), 'unsuitable', 'picture-too-small'],
-      [run(fixtureMask('head', grid), { maxPieceMm: LOW_PRINTER }, withLamp({ heightMm: 400 })), 'not-scorable', 'cluster-covers-picture'],
-      [run(fixtureMask('bird', grid), {}, withLamp({ heightMm: 300 })), 'unsuitable', 'lamp-too-high'],
+      [
+        run(fixtureMask('head', grid), { maxPieceMm: LOW_PRINTER }, withLamp({ heightMm: 400 })),
+        'not-scorable',
+        'cluster-covers-picture',
+      ],
+      [
+        run(fixtureMask('bird', grid), {}, withLamp({ heightMm: 300 })),
+        'unsuitable',
+        'lamp-too-high',
+      ],
     ];
-    for (const [a, status, first] of cases) expect([a.status, a.reasons[0]?.code]).toEqual([status, first]);
+    for (const [a, status, first] of cases)
+      expect([a.status, a.reasons[0]?.code]).toEqual([status, first]);
   });
 });
 
@@ -150,8 +167,17 @@ describe('verdicts: blocks left out', () => {
     // scatter.test.ts, and what is said about it here.
     const good: JudgeInput = {
       scene,
-      profile: { bins: 720, center: { x: 0, y: 0 }, runs: Array.from({ length: 720 }, () => [{ a: 0, b: 120 }]) },
-      metrics: { ...run(disc(120), { autoLamp: false }).metrics, visibleShare: 0.6, lostShare: 0, filledShare: 0 },
+      profile: {
+        bins: 720,
+        center: { x: 0, y: 0 },
+        runs: Array.from({ length: 720 }, () => [{ a: 0, b: 120 }]),
+      },
+      metrics: {
+        ...run(disc(120), { autoLamp: false }).metrics,
+        visibleShare: 0.6,
+        lostShare: 0,
+        filledShare: 0,
+      },
       infeasibleBins: 0,
       clusterSize: 0.55,
       clusterAsked: 0.55,
@@ -165,7 +191,10 @@ describe('verdicts: blocks left out', () => {
       ruleDrops: 0,
     };
     expect(judge(good)).toEqual({ status: 'ok', reasons: [] });
-    expect(judge({ ...good, ruleDrops: 3 })).toEqual({ status: 'ok', reasons: [{ code: 'pieces-broke-rules', pieces: 3 }] });
+    expect(judge({ ...good, ruleDrops: 3 })).toEqual({
+      status: 'ok',
+      reasons: [{ code: 'pieces-broke-rules', pieces: 3 }],
+    });
   });
 });
 
@@ -174,7 +203,11 @@ describe('verdicts: a result too hidden to score', () => {
     // The zone left out of the scores is ρ·b₁·1.15: at the largest ρ nothing
     // is left, and "0 % lit, 100 % match" was reported for it. Only a printer
     // far too low for the lamp still drives ρ there.
-    const a = run(fixtureMask('head', grid), { maxPieceMm: LOW_PRINTER }, withLamp({ heightMm: 400 }));
+    const a = run(
+      fixtureMask('head', grid),
+      { maxPieceMm: LOW_PRINTER },
+      withLamp({ heightMm: 400 }),
+    );
     expect(a.clusterSize).toBeGreaterThan(0.93);
     expect(a.status).toBe('not-scorable');
     expect(reason(a, 'cluster-covers-picture').visibleShare).toBeLessThan(0.05);
@@ -193,7 +226,10 @@ describe('verdicts: the lamp', () => {
       expect(sceneProblems(s)).toEqual([]);
       const a = run(target, {}, s);
       expect(a.status, String(heightMm)).toBe('ok');
-      expect(a.reasons.some((x) => x.code === 'lamp-too-high'), String(heightMm)).toBe(false);
+      expect(
+        a.reasons.some((x) => x.code === 'lamp-too-high'),
+        String(heightMm),
+      ).toBe(false);
       expect(a.metrics.iouBeyondCluster).toBeGreaterThan(high.metrics.iouBeyondCluster);
     }
   });
@@ -204,16 +240,26 @@ describe('verdicts: the lamp', () => {
     const r = reason(run(target, {}, withLamp(tall)), 'glow-too-large');
     expect(r.penumbraMm).toBeGreaterThan(80);
     const { maxGlowHeightMm, minLampHeightMm } = r;
-    if (maxGlowHeightMm === undefined || minLampHeightMm === undefined) throw new Error('no way out offered');
-    for (const lamp of [{ emitterAxialMm: maxGlowHeightMm }, { ...tall, heightMm: minLampHeightMm }]) {
+    if (maxGlowHeightMm === undefined || minLampHeightMm === undefined)
+      throw new Error('no way out offered');
+    for (const lamp of [
+      { emitterAxialMm: maxGlowHeightMm },
+      { ...tall, heightMm: minLampHeightMm },
+    ]) {
       const a = run(target, {}, withLamp(lamp));
-      expect(a.reasons.some((x) => x.code === 'glow-too-large'), JSON.stringify(lamp)).toBe(false);
+      expect(
+        a.reasons.some((x) => x.code === 'glow-too-large'),
+        JSON.stringify(lamp),
+      ).toBe(false);
       expect(a.status).toBe('ok');
     }
   });
 
   it('a glow too wide offers a width, not a height that would not help', () => {
-    const r = reason(run(fixtureMask('bird', grid), {}, withLamp({ emitterLateralMm: 45 })), 'glow-too-large');
+    const r = reason(
+      run(fixtureMask('bird', grid), {}, withLamp({ emitterLateralMm: 45 })),
+      'glow-too-large',
+    );
     expect(r.maxGlowHeightMm).toBeUndefined();
     expect(r.minLampHeightMm).toBeUndefined();
     expect(r.maxGlowWidthMm).toBeGreaterThan(5);

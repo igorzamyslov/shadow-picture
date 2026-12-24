@@ -79,7 +79,9 @@ export function heartExample(): RasterImage {
     const t = (i * 2 * Math.PI) / k;
     ring.push({
       x: scale * 16 * Math.sin(t) ** 3,
-      y: scale * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) + 10,
+      y:
+        scale * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) +
+        10,
     });
   }
   const mask = createMask(grid.width, grid.height);

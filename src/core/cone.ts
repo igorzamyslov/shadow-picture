@@ -11,7 +11,14 @@
 import { bounds, pointInRing } from './polygon';
 import { binOfDirection, runAt } from './profile';
 import { glassClearHeight, keepOutRadius } from './scene';
-import { type Piece, type PolarProfile, type Ring, type Scene, type TopPlane, type Vec2 } from './types';
+import {
+  type Piece,
+  type PolarProfile,
+  type Ring,
+  type Scene,
+  type TopPlane,
+  type Vec2,
+} from './types';
 
 /** Cone height at a board point; 0 outside the target. */
 export function coneHeight(scene: Scene, profile: PolarProfile, x: number, y: number): number {
@@ -174,7 +181,15 @@ function circleCrossings(o: Vec2, d: Vec2, c: Vec2, rad: number): number[] {
  * segment's nearest point to the axis bounds it, and settles most segments of
  * a piece once its peak has been found.
  */
-function segmentMax(scene: Scene, profile: PolarProfile, piece: Piece, bin: number, o: Vec2, d: Vec2, floor: number): number {
+function segmentMax(
+  scene: Scene,
+  profile: PolarProfile,
+  piece: Piece,
+  bin: number,
+  o: Vec2,
+  d: Vec2,
+  floor: number,
+): number {
   const lamp = scene.lamp;
   const rg = keepOutRadius(scene);
   const runs = profile.runs[bin] ?? [];
@@ -182,17 +197,26 @@ function segmentMax(scene: Scene, profile: PolarProfile, piece: Piece, bin: numb
   /** Where the line `o + t·d` passes nearest the axis. */
   const tFoot = dd > 0 ? ((profile.center.x - o.x) * d.x + (profile.center.y - o.y) * d.y) / dd : 0;
   const tNear = Math.min(1, Math.max(0, tFoot));
-  const rNear = Math.sqrt((o.x + tNear * d.x - profile.center.x) ** 2 + (o.y + tNear * d.y - profile.center.y) ** 2);
+  const rNear = Math.sqrt(
+    (o.x + tNear * d.x - profile.center.x) ** 2 + (o.y + tNear * d.y - profile.center.y) ** 2,
+  );
   let bound = 0;
-  for (const run of runs) bound = Math.max(bound, lamp.heightMm * (1 - Math.max(rNear, run.a) / run.b));
+  for (const run of runs)
+    bound = Math.max(bound, lamp.heightMm * (1 - Math.max(rNear, run.a) / run.b));
   if (bound <= floor) return floor;
   const cuts = [0, 1];
-  for (const run of runs) cuts.push(...circleCrossings(o, d, profile.center, run.a), ...circleCrossings(o, d, profile.center, run.b));
+  for (const run of runs)
+    cuts.push(
+      ...circleCrossings(o, d, profile.center, run.a),
+      ...circleCrossings(o, d, profile.center, run.b),
+    );
   cuts.push(...circleCrossings(o, d, lamp, rg));
   cuts.sort((p, q) => p - q);
   const pt = (t: number): Vec2 => ({ x: o.x + t * d.x, y: o.y + t * d.y });
-  const rc = (t: number): number => Math.sqrt((o.x + t * d.x - profile.center.x) ** 2 + (o.y + t * d.y - profile.center.y) ** 2);
-  const rl = (t: number): number => Math.sqrt((o.x + t * d.x - lamp.x) ** 2 + (o.y + t * d.y - lamp.y) ** 2);
+  const rc = (t: number): number =>
+    Math.sqrt((o.x + t * d.x - profile.center.x) ** 2 + (o.y + t * d.y - profile.center.y) ** 2);
+  const rl = (t: number): number =>
+    Math.sqrt((o.x + t * d.x - lamp.x) ** 2 + (o.y + t * d.y - lamp.y) ** 2);
   const lz = lamp.heightMm;
   let best = floor;
   for (let k = 0; k + 1 < cuts.length; k++) {
@@ -207,7 +231,8 @@ function segmentMax(scene: Scene, profile: PolarProfile, piece: Piece, bin: numb
       return planeHeight(piece.plane, p.x, p.y);
     };
     const glassActive = rl((lo + hi) / 2) < rg;
-    const glass = (t: number): number => (glassActive ? lz - Math.sqrt(Math.max(0, rg * rg - rl(t) ** 2)) : Number.POSITIVE_INFINITY);
+    const glass = (t: number): number =>
+      glassActive ? lz - Math.sqrt(Math.max(0, rg * rg - rl(t) ** 2)) : Number.POSITIVE_INFINITY;
     // Without a plane the peak is simply the point nearest the axis.
     const peak = piece.plane
       ? argmaxUnimodal((t) => Math.min(cone(t), plane(t)), lo, hi)

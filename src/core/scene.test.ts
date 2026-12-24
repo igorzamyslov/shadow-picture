@@ -68,9 +68,14 @@ describe('scene', () => {
     // closer than 6 mm to the glass.
     const s = defaultScene(1);
     const at = (heightMm: number): Scene => ({ ...s, lamp: { ...s.lamp, heightMm } });
-    for (const h of [24.3, 25, 25.5]) expect(sceneProblems(at(h)), String(h)).toMatchObject([{ code: 'lamp-too-low', minHeightMm: 26 }]);
+    for (const h of [24.3, 25, 25.5])
+      expect(sceneProblems(at(h)), String(h)).toMatchObject([
+        { code: 'lamp-too-low', minHeightMm: 26 },
+      ]);
     expect(sceneProblems(at(26))).toEqual([]);
-    expect(glassClearHeight(at(26), SOCKET_KEEP_OUT_MM)).toBeGreaterThanOrEqual(MIN_PIECE_HEIGHT_MM);
+    expect(glassClearHeight(at(26), SOCKET_KEEP_OUT_MM)).toBeGreaterThanOrEqual(
+      MIN_PIECE_HEIGHT_MM,
+    );
   });
 
   it('asks less height where a wide fitting keeps the blocks out from under the glass', () => {
@@ -89,7 +94,13 @@ describe('scene', () => {
     for (const glassDiameterMm of [10, 23, 45, 45.5, 80, 150, 300]) {
       for (const emitterAxialMm of [0, 4, 10]) {
         for (const heightMm of [1, 9.6, 12, 20, 24.3, 40, 79.9]) {
-          const lamp = { ...s.lamp, glassDiameterMm, emitterAxialMm, heightMm, emitterLateralMm: 4 };
+          const lamp = {
+            ...s.lamp,
+            glassDiameterMm,
+            emitterAxialMm,
+            heightMm,
+            emitterLateralMm: 4,
+          };
           for (const p of sceneProblems({ ...s, lamp })) {
             if (p.code !== 'lamp-too-low') throw new Error(p.code);
             fixed++;
@@ -98,7 +109,12 @@ describe('scene', () => {
             // Rounded up, not padded.
             expect(p.minHeightMm - minLampHeight(glassDiameterMm, emitterAxialMm)).toBeLessThan(1);
             if (p.maxGlassMm === undefined) continue;
-            expect(sceneProblems({ ...s, lamp: { ...lamp, glassDiameterMm: p.maxGlassMm, emitterLateralMm: 0 } })).toEqual([]);
+            expect(
+              sceneProblems({
+                ...s,
+                lamp: { ...lamp, glassDiameterMm: p.maxGlassMm, emitterLateralMm: 0 },
+              }),
+            ).toEqual([]);
           }
         }
       }
@@ -109,20 +125,30 @@ describe('scene', () => {
   it('keeps a tall glow out of the board', () => {
     const s = defaultScene(1);
     const lamp = { ...s.lamp, glassDiameterMm: 22, emitterAxialMm: 22, heightMm: 10 };
-    expect(sceneProblems({ ...s, lamp })).toMatchObject([{ code: 'lamp-too-low', minHeightMm: 13 }]);
+    expect(sceneProblems({ ...s, lamp })).toMatchObject([
+      { code: 'lamp-too-low', minHeightMm: 13 },
+    ]);
   });
 
   it('names every other problem, with the value that answers it', () => {
     const s = defaultScene(1);
     const codes = (scene: Scene): string[] => sceneProblems(scene).map((p) => p.code);
-    expect(sceneProblems({ ...s, lamp: { ...s.lamp, x: 500, y: -3 } })).toEqual([{ code: 'lamp-off-board', x: 200, y: -3 }]);
+    expect(sceneProblems({ ...s, lamp: { ...s.lamp, x: 500, y: -3 } })).toEqual([
+      { code: 'lamp-off-board', x: 200, y: -3 },
+    ]);
     expect(codes({ ...s, lamp: { ...s.lamp, x: Number.NaN } })).toEqual(['lamp-off-board']);
     expect(codes({ ...s, board: { width: 0, height: 400 } })).toEqual(['board-size']);
-    expect(codes({ ...s, board: { width: Number.POSITIVE_INFINITY, height: 400 } })).toEqual(['board-size']);
-    expect(codes({ ...s, lamp: { ...s.lamp, glassDiameterMm: Number.NaN } })).toEqual(['glass-size']);
+    expect(codes({ ...s, board: { width: Number.POSITIVE_INFINITY, height: 400 } })).toEqual([
+      'board-size',
+    ]);
+    expect(codes({ ...s, lamp: { ...s.lamp, glassDiameterMm: Number.NaN } })).toEqual([
+      'glass-size',
+    ]);
     expect(codes({ ...s, lamp: { ...s.lamp, heightMm: Number.NaN } })).toEqual(['lamp-too-low']);
     expect(codes({ ...s, lamp: { ...s.lamp, emitterLateralMm: -1 } })).toEqual(['glow-negative']);
-    expect(sceneProblems({ ...s, lamp: { ...s.lamp, emitterAxialMm: 60 } })).toEqual([{ code: 'glow-too-big', maxMm: 45 }]);
+    expect(sceneProblems({ ...s, lamp: { ...s.lamp, emitterAxialMm: 60 } })).toEqual([
+      { code: 'glow-too-big', maxMm: 45 },
+    ]);
     // Every problem has words too.
     expect(validateScene({ ...s, lamp: { ...s.lamp, x: 500, heightMm: 5 } })).toHaveLength(2);
   });

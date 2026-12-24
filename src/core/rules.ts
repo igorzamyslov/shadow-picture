@@ -141,9 +141,11 @@ export function buildRuleViolations(
   // and the socket disc, so they may not be.
   const convex = isConvex(ring);
   if (!convex && piece.role !== 'tile') out.push('footprint is not convex');
-  if (area(ring) < MIN_AREA_MM2) out.push(`area ${area(ring).toFixed(1)} < ${String(MIN_AREA_MM2)} mm²`);
+  if (area(ring) < MIN_AREA_MM2)
+    out.push(`area ${area(ring).toFixed(1)} < ${String(MIN_AREA_MM2)} mm²`);
   const inr = convex ? convexInradius(ring) : inradius(ring);
-  if (inr < MIN_INRADIUS_MM - EPS) out.push(`inradius ${inr.toFixed(2)} < ${String(MIN_INRADIUS_MM)} mm`);
+  if (inr < MIN_INRADIUS_MM - EPS)
+    out.push(`inradius ${inr.toFixed(2)} < ${String(MIN_INRADIUS_MM)} mm`);
   if (piece.minHeightMm < MIN_PIECE_HEIGHT_MM) out.push('h_min below 1.5 mm');
 
   const lz = scene.lamp.heightMm;
@@ -159,7 +161,10 @@ export function buildRuleViolations(
     const hit = runAt(profile, p.x, p.y);
     const cone = hit ? lz * (1 - hit.r / hit.run.b) : 0;
     const r = Math.hypot(p.x - scene.lamp.x, p.y - scene.lamp.y);
-    const h = Math.max(piece.minHeightMm, Math.min(cone, planeHeight(piece.plane, p.x, p.y), glassClearHeight(scene, r)));
+    const h = Math.max(
+      piece.minHeightMm,
+      Math.min(cone, planeHeight(piece.plane, p.x, p.y), glassClearHeight(scene, r)),
+    );
     hMax = Math.max(hMax, h);
     if (r < rs - EPS) tooNearAxis = true;
     if (Math.hypot(r, lz - h) < rg - 1e-3) inGlass = true;
@@ -179,14 +184,17 @@ export function buildRuleViolations(
       out.push(`height ${local.heightMm.toFixed(1)} > 3 × local width ${local.widthMm.toFixed(1)}`);
     }
   }
-  if (hMax > maxSolidHeight(scene) + HEIGHT_SLACK_MM) out.push(`height ${hMax.toFixed(1)} > Lz − 8`);
+  if (hMax > maxSolidHeight(scene) + HEIGHT_SLACK_MM)
+    out.push(`height ${hMax.toFixed(1)} > Lz − 8`);
   const limit = options.maxPieceMm;
   if (limit) {
     const b = bounds(ring);
     const w = b.maxX - b.minX;
     const d = b.maxY - b.minY;
     if (w > limit.width + EPS || d > limit.depth + EPS || hMax > limit.height + EPS) {
-      out.push(`${w.toFixed(1)} × ${d.toFixed(1)} × ${hMax.toFixed(1)} mm is more than the printer takes`);
+      out.push(
+        `${w.toFixed(1)} × ${d.toFixed(1)} × ${hMax.toFixed(1)} mm is more than the printer takes`,
+      );
     }
   }
   if (tooNearAxis) out.push('inside the lamp socket keep-out');

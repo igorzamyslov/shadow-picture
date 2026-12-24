@@ -238,7 +238,12 @@ interface Patch {
 }
 
 /** Repair candidates for one lit patch, most conservative first (see `repairShadow`). */
-function* repairEdits(s: Cluster, region: LitRegion, ledger: ShadowLedger, mayAdd: boolean): Generator<RepairEdit[]> {
+function* repairEdits(
+  s: Cluster,
+  region: LitRegion,
+  ledger: ShadowLedger,
+  mayAdd: boolean,
+): Generator<RepairEdit[]> {
   const patch = readPatch(s, region, ledger);
   if (!patch) return;
   const minServed = Math.max(3, 0.05 * patch.pixels.length);
@@ -277,7 +282,10 @@ function readPatch(s: Cluster, region: LitRegion, ledger: ShadowLedger): Patch |
   const seen = new Set<number>();
   const half = pitch / 2;
   for (const p of pixels) {
-    const start = k === 0 ? Math.max(socketRadius(s.scene) + 1, 0.6 * compactness(s.rho) * p.r) : p.a + 0.2 * s.coarse;
+    const start =
+      k === 0
+        ? Math.max(socketRadius(s.scene) + 1, 0.6 * compactness(s.rho) * p.r)
+        : p.a + 0.2 * s.coarse;
     for (let t = p.r; t >= start; t -= half) {
       const x = s.cx + t * p.ux;
       const y = s.cy + t * p.uy;
@@ -330,7 +338,11 @@ function clearOfPieces(s: Cluster, points: readonly Vec2[], skip: number): Vec2[
   s.placed.forEach((pl, k) => {
     if (k === skip) return;
     byX.someIn(pl.box, clear, (q, i) => {
-      if (blocked[i] === 0 && (pointInRing(pl.piece.footprint, q) || ringPointDistance(pl.piece.footprint, q) < clear)) blocked[i] = 1;
+      if (
+        blocked[i] === 0 &&
+        (pointInRing(pl.piece.footprint, q) || ringPointDistance(pl.piece.footprint, q) < clear)
+      )
+        blocked[i] = 1;
       return false;
     });
   });
@@ -359,7 +371,10 @@ function* stretches(s: Cluster, patch: Patch, minServed: number): Generator<Repa
   const fb = bounds(patch.front);
   const nearby = s.placed
     .map((pl, i) => ({ pl, i }))
-    .filter(({ pl }) => pl.piece.plane === null && pl.run === patch.run && boundsOverlap(pl.box, fb, reach));
+    .filter(
+      ({ pl }) =>
+        pl.piece.plane === null && pl.run === patch.run && boundsOverlap(pl.box, fb, reach),
+    );
   /** By piece, the patch pixels it is the nearest to. */
   const shares = new Map<number, Vec2[]>();
   for (const p of patch.pixels) {
@@ -390,7 +405,11 @@ function* stretches(s: Cluster, patch: Patch, minServed: number): Generator<Repa
     if (!f || !pl) continue;
     fits.push(f);
     saved.push([i, pl]);
-    s.placed[i] = { ...pl, piece: { ...pl.piece, footprint: f.cand.ring }, box: bounds(f.cand.ring) };
+    s.placed[i] = {
+      ...pl,
+      piece: { ...pl.piece, footprint: f.cand.ring },
+      box: bounds(f.cand.ring),
+    };
   }
   for (const [i, pl] of saved) s.placed[i] = pl;
   if (fits.length > 1) yield fits;
@@ -398,7 +417,13 @@ function* stretches(s: Cluster, patch: Patch, minServed: number): Generator<Repa
 }
 
 /** Piece `i` stretched over its `share` of the patch, or back along its own rays, if that serves the patch. */
-function stretchPiece(s: Cluster, patch: Patch, i: number, share: readonly Vec2[], minServed: number): RepairEdit | null {
+function stretchPiece(
+  s: Cluster,
+  patch: Patch,
+  i: number,
+  share: readonly Vec2[],
+  minServed: number,
+): RepairEdit | null {
   const pl = s.placed[i];
   if (!pl) return null;
   const ring = pl.piece.footprint;
@@ -412,7 +437,11 @@ function stretchPiece(s: Cluster, patch: Patch, i: number, share: readonly Vec2[
   // Pixel corners still in the run and clear of the other pieces, nearest
   // first, so a prefix is the part of the patch beside the piece.
   const usable = (pts: readonly Vec2[]): Vec2[] =>
-    clearOfPieces(s, pts.filter((q) => inRunPixel(s, q, patch.run)), i)
+    clearOfPieces(
+      s,
+      pts.filter((q) => inRunPixel(s, q, patch.run)),
+      i,
+    )
       .map((q) => ({ q, d: ringPointDistance(ring, q) }))
       .sort((p, q) => p.d - q.d)
       .map((e) => e.q);
@@ -422,10 +451,19 @@ function stretchPiece(s: Cluster, patch: Patch, i: number, share: readonly Vec2[
     // failing that, the part of it nearest the piece.
     let best: Candidate | null = null;
     for (const part of [1, 0.5, 0.25]) {
-      best = fitHull(s, ring, set.slice(0, Math.ceil(part * set.length)), pl.piece.role, pl.piece.plane, pl.run, i);
+      best = fitHull(
+        s,
+        ring,
+        set.slice(0, Math.ceil(part * set.length)),
+        pl.piece.role,
+        pl.piece.plane,
+        pl.run,
+        i,
+      );
       if (best) break;
     }
-    if (best && served(s, patch, best.ring) - served(s, patch, ring) >= minServed) return { index: i, cand: best };
+    if (best && served(s, patch, best.ring) - served(s, patch, ring) >= minServed)
+      return { index: i, cand: best };
   }
   return null;
 }
@@ -495,8 +533,16 @@ function* newChips(s: Cluster, patch: Patch): Generator<RepairEdit[]> {
     const at = free[Math.floor(s.rng() * free.length)];
     if (!at) continue;
     const th = Math.atan2(at.y - s.cy, at.x - s.cx);
-    const angle = j % 2 === 0 ? th + Math.PI / 2 + uniform(s.rng, -0.3, 0.3) : uniform(s.rng, 0, Math.PI);
-    const ring = makeChip(s.rng, at, angle, wide * uniform(s.rng, 0.8, 1.15), undefined, s.unit(cut));
+    const angle =
+      j % 2 === 0 ? th + Math.PI / 2 + uniform(s.rng, -0.3, 0.3) : uniform(s.rng, 0, Math.PI);
+    const ring = makeChip(
+      s.rng,
+      at,
+      angle,
+      wide * uniform(s.rng, 0.8, 1.15),
+      undefined,
+      s.unit(cut),
+    );
     const c = s.evaluate(ring, role, null, patch.run);
     if (c && !isNearRotationallySymmetric(ring)) cands.push({ c, n: served(s, patch, c.ring) });
   }
