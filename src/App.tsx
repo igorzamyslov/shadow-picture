@@ -220,10 +220,7 @@ export function App(): JSX.Element {
   // current inputs (same request object), with nothing newer in flight and no
   // failure since. Anything else would ship a stale kit.
   const current =
-    solver.result !== null &&
-    solver.result.options === options &&
-    !solver.busy &&
-    solver.failure === null
+    solver.result?.options === options && !solver.busy && solver.failure === null
       ? solver.result.assembly
       : null;
   const kit = useKitBuild(current, work, settings);
@@ -232,8 +229,7 @@ export function App(): JSX.Element {
   const elapsedMs = solver.result?.elapsedMs ?? null;
   const shownInputs = shownOptions ? INPUTS_OF.get(shownOptions) : undefined;
   /** The shown result's plates and pages. */
-  const shownKit =
-    kit.counted !== null && kit.counted.for === lastAssembly ? kit.counted.kit : null;
+  const shownKit = kit.counted?.for === lastAssembly ? kit.counted.kit : null;
   const shownPicture = shownInputs?.picture ?? null;
   const specks = useMemo(
     () =>
@@ -261,7 +257,7 @@ export function App(): JSX.Element {
 
   // A failure is this request's or nothing: while a new one waits, the old one is history.
   const failure =
-    solver.failure !== null && solver.failure.options === options && !solver.busy
+    solver.failure?.options === options && !solver.busy
       ? failureWords(solver.failure.code, {
           hasSilhouette: silhouette !== null,
           ownThreshold: picture !== null && picture.look.threshold !== 'auto',
@@ -409,8 +405,7 @@ export function App(): JSX.Element {
     ({ line, cost } = summary);
   }
 
-  const shownDownload =
-    kit.downloaded !== null && kit.downloaded.for === current ? kit.downloaded : null;
+  const shownDownload = kit.downloaded?.for === current ? kit.downloaded : null;
 
   const announce = ((): string => {
     if (tone === 'info' || tone === 'error') return '';

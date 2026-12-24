@@ -156,7 +156,7 @@ export function NumberField({
   const check = (text: string): NumberCheck =>
     isLength ? checkLength(text, min, max) : checkNumber(text, min, max, unit);
   const words = (v: number): string => (long ? lengthWords(v) : formatNumber(v));
-  const draft = stored !== null && stored.base === value ? stored : null;
+  const draft = stored?.base === value ? stored : null;
   const error = draft?.error ?? null;
   const commit = (): void => {
     if (draft === null) return;
