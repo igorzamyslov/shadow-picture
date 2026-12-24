@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildProfile, chooseLamp, colourDistance, lampGate, runAt } from './profile';
-import { type Mask, createMask, gridAtResolution, rasterizeRing } from './raster';
-import { defaultScene } from './scene';
+import { type GridSpec, type Mask, createMask, gridAtResolution, pixelToWorld, rasterizeRing } from './raster';
+import { solverPitchFor } from './scale';
+import { defaultScene, keepOutRadius } from './scene';
 import { type Ring } from './types';
 
 const grid = gridAtResolution({ width: 200, height: 200 }, 0.5);
@@ -91,6 +92,35 @@ describe('chooseLamp', () => {
 
   it('returns null when nothing clears the glass', () => {
     expect(chooseLamp(grid, mask(circle(0, 0, 20)), scene)).toBeNull();
+  });
+});
+
+describe('chooseLamp in a thin band', () => {
+  /** A band across the board, `half` mm to either side of a line off the raster's own. */
+  function band(long: number, half: number): { grid: GridSpec; target: Mask } {
+    const board = { width: long, height: long };
+    const g = gridAtResolution(board, solverPitchFor(board));
+    const target = createMask(g.width, g.height);
+    for (let y = 0; y < g.height; y++) {
+      for (let x = 0; x < g.width; x++) {
+        const w = pixelToWorld(g, x, y);
+        if (Math.abs(w.y - 7) < half && Math.abs(w.x) < 0.4 * long) target.data[y * g.width + x] = 1;
+      }
+    }
+    return { grid: g, target };
+  }
+
+  // The coarse raster's pixel is 6 mm at 1.2 m and 50 mm at 10 m.
+  it.each([400, 1200, 5000, 10_000])('finds the room there is on a %i mm board, and only that', (long) => {
+    const scene = defaultScene(1, long);
+    const need = keepOutRadius(scene);
+    const pitch = solverPitchFor(scene.board);
+    const wide = band(long, need + pitch);
+    const choice = chooseLamp(wide.grid, wide.target, scene);
+    expect(choice).not.toBeNull();
+    expect(Math.abs((choice?.y ?? Number.NaN) - 7)).toBeLessThanOrEqual(1.5 * pitch);
+    const thin = band(long, need - 1.5 * pitch);
+    expect(chooseLamp(thin.grid, thin.target, scene)).toBeNull();
   });
 });
 

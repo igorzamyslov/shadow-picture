@@ -412,7 +412,11 @@ export function fitSilhouette(
   const cmask = resampleMask(target, coarse.width, coarse.height);
   const clear = colourDistance(cmask);
   const lamps: LampCandidate[] = [];
-  const given = lampCandidate(coarse, cmask, clear, scene.lamp.x, scene.lamp.y);
+  // A band the lamp just fits in can vanish on the coarse copy; the solver's
+  // own raster still has it.
+  const given =
+    lampCandidate(coarse, cmask, clear, scene.lamp.x, scene.lamp.y) ??
+    lampCandidate(grid, target, colourDistance(target), scene.lamp.x, scene.lamp.y);
   if (given) lamps.push(given);
   if (options.moveLamp) {
     const cdt = distanceTransform(cmask);
