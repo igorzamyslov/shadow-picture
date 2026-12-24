@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same PR/branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Require just this check, `verify`, in the repository ruleset.
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Typecheck, lint, tests, build, dist smoke test
+        run: npm run check
+      - name: Blocking - high+ advisories in production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Informational - full tree incl. dev tooling
+        run: npm audit --audit-level=high || echo "::warning::npm audit reports high advisories in dev tooling"
+
+  # Every merge to main is a release, so a pull request must raise package.json's version above
+  # main's. Renovate lock-file-only updates are exempt (see scripts/check-version-bump.mjs). It
+  # must also say what changed: an entry in CHANGELOG.md under "Unreleased" or under the new
+  # version (scripts/check-changelog.mjs).
+  version-bump:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: git show "origin/${{ github.base_ref }}:package.json" > "$RUNNER_TEMP/base-package.json"
+      - id: changed
+        run: |
+          {
+            echo "files<<EOF"
+            git diff --name-only "origin/${{ github.base_ref }}" HEAD
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - run: node scripts/check-version-bump.mjs "$RUNNER_TEMP/base-package.json" package.json
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          CHANGED_FILES: ${{ steps.changed.outputs.files }}
+      - run: node scripts/check-changelog.mjs "$RUNNER_TEMP/base-package.json" package.json CHANGELOG.md
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
