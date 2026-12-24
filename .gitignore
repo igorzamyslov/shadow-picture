@@ -6,3 +6,4 @@ coverage
 .vite
 .eslintcache
 tools/out
+.claude/worktrees

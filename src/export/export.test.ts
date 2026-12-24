@@ -342,13 +342,14 @@ describe('manifest and instructions', () => {
       seed: 42,
       pictures: { target: 'data:,x' },
     };
-    const solved = { ...headAssembly(), reasons: [{ code: 'x' }], shadow: new Float32Array(9) };
+    const reasons = [{ code: 'lamp-off-picture' }] as const;
+    const solved = { ...headAssembly(), reasons };
     const { manifest } = planKit(solved, { project, meshPitchMm: 4 });
     expect(manifest).toMatchObject({
       seed: 42,
       settings: project.settings,
       clusterSize: solved.clusterSize,
-      solve: { reasons: [{ code: 'x' }] },
+      solve: { reasons: [{ code: 'lamp-off-picture' }] },
     });
     // The raster behind the figures is not a solve option.
     expect(JSON.stringify(manifest.solve)).not.toContain('shadow');

@@ -692,7 +692,7 @@ export function App(): JSX.Element {
       key: 'downloaded',
       tone: 'info',
       title: 'Kit downloaded.',
-      text: `${shownDownload.file} has the blocks to print, a template to place them by, the gnomon and a guide. Start with assembly.md.`,
+      text: `${shownDownload.file} has the blocks to print, a template to place them by, the gnomon and a guide. Start with guide.html.`,
       onHide: (): void => {
         setDownloaded(null);
       },

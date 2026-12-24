@@ -235,7 +235,7 @@ describe('from a picture to a kit', () => {
     expect(downloads[0]?.name).toMatch(/-shadow-kit\.zip$/);
     const bytes = new Uint8Array(await (downloads[0]?.blob ?? new Blob()).arrayBuffer());
     expect(String.fromCharCode(...bytes.subarray(0, 2))).toBe('PK');
-    expect(new TextDecoder('latin1').decode(bytes)).toContain('assembly.md');
+    expect(new TextDecoder('latin1').decode(bytes)).toContain('guide.html');
     expect(host.textContent).toContain('Kit downloaded.');
   });
 
