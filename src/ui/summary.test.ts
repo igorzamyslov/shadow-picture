@@ -70,6 +70,8 @@ function assembly(
     },
     pieces,
     mode: 'mosaic',
+    status: 'ok',
+    reasons: [],
     metrics: { ...METRICS, ...metrics },
     report: {
       infeasibleBins: 0,

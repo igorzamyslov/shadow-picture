@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildProfile, chooseLamp, lampGate, runAt } from './profile';
+import { buildProfile, chooseLamp, colourDistance, lampGate, runAt } from './profile';
 import { type Mask, createMask, gridAtResolution, rasterizeRing } from './raster';
 import { defaultScene } from './scene';
 import { type Ring } from './types';
@@ -27,6 +27,17 @@ describe('buildProfile', () => {
       expect(runs).toHaveLength(1);
       expect(runs[0]?.a).toBe(0);
       expect(Math.abs((runs[0]?.b ?? 0) - 60)).toBeLessThan(0.6);
+    }
+  });
+
+  it('finds the same runs when it may skip through one colour', () => {
+    const m = mask(circle(-10, 5, 40), circle(60, 60, 12), circle(-70, -40, 9), circle(75, -20, 3));
+    const clear = colourDistance(m);
+    for (const axis of [{ x: -10, y: 5 }, { x: 10.3, y: -7.7 }, { x: -48, y: 5 }, { x: 60, y: 62 }]) {
+      for (const rStepMm of [0.25, 1]) {
+        const plain = buildProfile(grid, m, axis, { filterRadiusMm: 0, mergeGapMm: 1, rStepMm });
+        expect(buildProfile(grid, m, axis, { filterRadiusMm: 0, mergeGapMm: 1, rStepMm, clear })).toEqual(plain);
+      }
     }
   });
 

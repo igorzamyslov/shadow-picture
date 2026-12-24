@@ -10,6 +10,7 @@
 import {
   type GridSpec,
   type Mask,
+  createMask,
   dilate,
   distanceTransform,
   erode,
@@ -33,6 +34,8 @@ export interface ProfileOptions {
   /** Runs on one ray separated by at most this much are merged (amendment 3). */
   readonly mergeGapMm?: number;
   readonly rStepMm?: number;
+  /** `colourDistance(target)`, to speed up many profiles of one unfiltered raster. */
+  readonly clear?: Float32Array;
 }
 
 /**
@@ -72,6 +75,21 @@ function rayExit(grid: GridSpec, cx: number, cy: number, ux: number, uy: number)
   return Math.max(0, t);
 }
 
+/**
+ * Per pixel, how far (in pixels) it is to the nearest one of the other
+ * colour. A ray may skip that far at once: with it, `marchRay` returns the
+ * same runs from a tenth of the reads. Worth its two distance transforms only
+ * where hundreds of lamp positions are tried on one small raster.
+ */
+export function colourDistance(mask: Mask): Float32Array {
+  const inverse = createMask(mask.width, mask.height);
+  for (let i = 0; i < mask.data.length; i++) inverse.data[i] = mask.data[i] === 1 ? 0 : 1;
+  const out = Float32Array.from(distanceTransform(mask).data);
+  const light = distanceTransform(inverse).data;
+  for (let i = 0; i < out.length; i++) if (mask.data[i] !== 1) out[i] = light[i] ?? 0;
+  return out;
+}
+
 /** Dark runs along one ray, unmerged. Sampled at pixel centres, nearest. */
 function marchRay(
   grid: GridSpec,
@@ -81,30 +99,42 @@ function marchRay(
   theta: number,
   step: number,
   rLimit = Number.POSITIVE_INFINITY,
+  clear?: Float32Array,
 ): Run[] {
   const ux = Math.cos(theta);
   const uy = Math.sin(theta);
   const rEnd = Math.min(rayExit(grid, cx, cy, ux, uy), rLimit);
   const sx = grid.width / grid.board.width;
   const sy = grid.height / grid.board.height;
-  const ox = grid.board.width / 2;
-  const oy = grid.board.height / 2;
+  const { width, height } = grid;
+  const data = target.data;
+  // The ray in pixels.
+  const x0 = (cx + grid.board.width / 2) * sx;
+  const y0 = (grid.board.height / 2 - cy) * sy;
+  const kx = ux * sx;
+  const ky = -uy * sy;
+  const perPx = 1 / (step * Math.max(sx, sy));
   const runs: Run[] = [];
   let start = -1;
   let prevR = 0;
   for (let r = 0; r < rEnd; r += step) {
-    const ix = Math.floor((cx + r * ux + ox) * sx);
-    const iy = Math.floor((oy - (cy + r * uy)) * sy);
-    const inside =
-      ix >= 0 && iy >= 0 && ix < grid.width && iy < grid.height
-        ? target.data[iy * grid.width + ix] === 1
-        : false;
+    const ix = Math.floor(x0 + r * kx);
+    const iy = Math.floor(y0 + r * ky);
+    const inside = ix >= 0 && iy >= 0 && ix < width && iy < height && data[iy * width + ix] === 1;
     if (inside && start < 0) start = r === 0 ? 0 : (prevR + r) / 2;
     else if (!inside && start >= 0) {
       runs.push({ a: start, b: (prevR + r) / 2 });
       start = -1;
     }
     prevR = r;
+    if (clear && ix >= 0 && iy >= 0 && ix < width && iy < height) {
+      // Pixel centres may lie up to 0.71 px from the ray at either end.
+      const skip = Math.floor(((clear[iy * width + ix] ?? 0) - 1.5) * perPx);
+      if (skip > 0) {
+        r += skip * step;
+        prevR = r;
+      }
+    }
   }
   // A run still open at the board edge ends at the edge: the picture cannot
   // extend past the board, so neither should the cone.
@@ -138,11 +168,12 @@ export function buildProfile(
   const filtered = prefilterTarget(grid, target, options.filterRadiusMm ?? 1.5);
   const step = options.rStepMm ?? Math.min(0.25, mmPerPixel(grid) / 2);
   const gap = options.mergeGapMm ?? 10;
+  const clear = filtered === target ? options.clear : undefined;
   const runs: Run[][] = [];
   for (let i = 0; i < bins; i++) {
-    runs.push(mergeRuns(marchRay(grid, filtered, axis.x, axis.y, binAngle(bins, i), step), gap));
+    runs.push(mergeRuns(marchRay(grid, filtered, axis.x, axis.y, binAngle(bins, i), step, undefined, clear), gap));
   }
-  lowerLaterRuns(grid, filtered, axis, runs, step, gap);
+  lowerLaterRuns(grid, filtered, axis, runs, step, gap, clear);
   return { bins, center: axis, runs };
 }
 
@@ -160,14 +191,14 @@ export function buildProfile(
  * the picture itself (pieces stand only on it) is the limit. Only inner
  * edges of later runs move: the outline every cone casts to, b, does not.
  */
-function lowerLaterRuns(grid: GridSpec, target: Mask, axis: Vec2, runs: Run[][], step: number, gap: number): void {
+function lowerLaterRuns(grid: GridSpec, target: Mask, axis: Vec2, runs: Run[][], step: number, gap: number, clear?: Float32Array): void {
   const bins = runs.length;
   const edges = new Map<number, Run[]>();
   const edge = (i: number): Run[] => {
     const k = ((i % bins) + bins) % bins;
     let e = edges.get(k);
     if (!e) {
-      e = mergeRuns(marchRay(grid, target, axis.x, axis.y, (k * 2 * Math.PI) / bins, step), gap);
+      e = mergeRuns(marchRay(grid, target, axis.x, axis.y, (k * 2 * Math.PI) / bins, step, undefined, clear), gap);
       edges.set(k, e);
     }
     return e;
@@ -278,7 +309,7 @@ interface LampScore {
 
 const LAMP_BINS = 180;
 
-function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, rLimit: number): LampScore | null {
+function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, rLimit: number, clear: Float32Array): LampScore | null {
   const dth = (2 * Math.PI) / LAMP_BINS;
   let total = 0;
   let first = 0;
@@ -286,7 +317,7 @@ function scoreLamp(grid: GridSpec, mask: Mask, x: number, y: number, rLimit: num
   let sum = 0;
   let sumSq = 0;
   for (let i = 0; i < LAMP_BINS; i++) {
-    const runs = marchRay(grid, mask, x, y, binAngle(LAMP_BINS, i), 1, rLimit);
+    const runs = marchRay(grid, mask, x, y, binAngle(LAMP_BINS, i), 1, rLimit, clear);
     const r0 = runs[0];
     if (!r0 || r0.a > 0) return null;
     for (const r of runs) total += ((r.b * r.b - r.a * r.a) / 2) * dth;
@@ -319,6 +350,7 @@ export function chooseLamp(grid: GridSpec, target: Mask, scene: Scene): LampChoi
   const mask = resampleMask(target, coarse.width, coarse.height);
   const px = mmPerPixel(coarse);
   const dt = distanceTransform(mask);
+  const clear = colourDistance(mask);
   const need = keepOutRadius(scene) / px;
   const ok = (ix: number, iy: number): boolean =>
     ix >= 0 && iy >= 0 && ix < coarse.width && iy < coarse.height && (dt.data[iy * coarse.width + ix] ?? 0) >= need;
@@ -355,7 +387,7 @@ export function chooseLamp(grid: GridSpec, target: Mask, scene: Scene): LampChoi
   const consider = (ix: number, iy: number): void => {
     if (!ok(ix, iy)) return;
     state.candidates++;
-    const s = scoreLamp(coarse, mask, worldX(ix), worldY(iy), reachOf(ix, iy));
+    const s = scoreLamp(coarse, mask, worldX(ix), worldY(iy), reachOf(ix, iy), clear);
     if (!s) {
       state.rejected++;
       return;

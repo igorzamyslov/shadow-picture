@@ -46,14 +46,16 @@ import {
   gridAtResolution,
   mmPerPixel,
   pixelToWorld,
+  shrinkDistance,
   worldToPixel,
 } from './raster';
 import { type Rng, gaussian, uniform } from './random';
-import { MAX_HEIGHT_TO_WIDTH, MIN_AREA_MM2, MIN_INRADIUS_MM } from './rules';
+import { MAX_HEIGHT_TO_WIDTH, MIN_AREA_MM2, MIN_INRADIUS_MM, buildRuleViolations, gapViolations } from './rules';
 import {
   MIN_PIECE_HEIGHT_MM,
   SOCKET_KEEP_OUT_MM,
   glassClearHeight,
+  keepOutRadius,
   maxSolidHeight,
 } from './scene';
 import {
@@ -95,6 +97,10 @@ export interface ScatterResult {
   readonly infeasible: Uint8Array;
   readonly infeasibleBins: number;
   readonly droppedFeatures: DroppedFeature[];
+  /** Stray chips given up because the piece budget was spent on larger parts. */
+  readonly straysOverBudget: number;
+  /** Pieces the final rule check left out; expected to be 0. */
+  readonly ruleDrops: number;
   readonly notes: string[];
   /** The repair pass's simulation of the final pieces, when it ran. */
   readonly shadow?: { readonly hf: Heightfield; readonly field: Field; readonly mmPerPx: number; readonly samples: number };
@@ -104,6 +110,16 @@ export interface ScatterResult {
 export function pieceBudget(pieces: number): number {
   const p = Math.min(1, Math.max(0, pieces));
   return Math.round(30 + 30 * p);
+}
+
+/**
+ * How many of a budget's pieces may be strays. A picture of many separate
+ * parts wants one chip or more for each, without end (a 20 mm checkerboard
+ * asked for over 200); past this the rim, which draws the main shape, and the
+ * fill would be crowded out.
+ */
+export function strayBudget(budget: number): number {
+  return Math.floor(budget / 2);
 }
 
 /**
@@ -140,13 +156,21 @@ const INNER_TRIES = 12;
 /** Largest enlargement of a placed chip at the default dial. */
 const GROW_MAX = 1.45;
 const CORE_SHARE = 0.3;
+/** Independent tries at the stray chips; the best is kept. */
+const STRAY_STARTS = 3;
 /** Lit patches smaller than this are left to the blur. */
 const REPAIR_MIN_MM2 = 15;
 /** Patches looked at per solve, and fixes tried per patch. */
-const REPAIR_ROUNDS = 14;
+const REPAIR_ROUNDS = 40;
 const REPAIR_TRIALS = 3;
 /** Simulated trials per solve: each costs a few milliseconds. */
-const REPAIR_TRIAL_BUDGET = 16;
+const REPAIR_TRIAL_BUDGET = 60;
+/**
+ * And the pixels those trials may simulate, as a multiple of the whole board's.
+ * A usual solve needs under one board; a tall lamp's long shadows or a picture
+ * all in pieces make every trial large, and this ends the pass in good time.
+ */
+const REPAIR_WORK_BOARDS = 3;
 /** Random chips drawn per patch before the best few are simulated. */
 const REPAIR_CHIPS = 24;
 /** A piece this near a patch's rays may be stretched over them. */
@@ -190,6 +214,8 @@ interface Placed {
   readonly run: number;
   /** (bin, run) cells this piece is counted on, so a grown piece can be re-counted. */
   readonly cells: readonly number[];
+  /** Strays: the picture it darkened when placed, mm², by which they are ranked. */
+  readonly worth: number;
 }
 
 /** Longest circular run of `true`; returns its start and length. */
@@ -281,6 +307,14 @@ function closestPair(a: Ring, b: Ring): { d: number; from: Vec2; to: Vec2 } {
   return best;
 }
 
+/** Inclusive pixel bounds. */
+interface PixelBox {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
 /** A window of a board grid: same pixels, offset, so a small zone costs only its own size. */
 interface SubGrid {
   readonly width: number;
@@ -310,10 +344,13 @@ function subGrid(grid: GridSpec, minX: number, minY: number, maxX: number, maxY:
   };
 }
 
-class ScatterSolver {
+/** Exported for tests; `solveScatter` is the way in. */
+export class ScatterSolver {
   private readonly lz: number;
   private readonly hmin = MIN_PIECE_HEIGHT_MM;
   private readonly hCap: number;
+  /** Radius of the keep-out sphere round the glass. */
+  private readonly rGlass: number;
   private readonly bins: number;
   private readonly dth: number;
   private readonly cx: number;
@@ -325,6 +362,8 @@ class ScatterSolver {
   private readonly size: number;
   /** Slim lamp-pointing chips placed as a last resort (they read as spokes). */
   sticks = 0;
+  /** The cells of each stray dropped to stay within the budget. */
+  private readonly overBudget: (readonly number[])[] = [];
   /** Fixes the repair pass kept. */
   repairs = 0;
   /**
@@ -332,6 +371,8 @@ class ScatterSolver {
    * the rules (null for other failures), so a fit can give way just there.
    */
   failAt: Vec2 | null = null;
+  /** The neighbour it came too near, if that was it; the spot is only worked out when asked for. */
+  private failBy: Ring | null = null;
   readonly runStride: number;
   /** Per pixel: run index (−1 off target), cone height and radius. */
   private readonly pixRun: Int8Array;
@@ -357,6 +398,7 @@ class ScatterSolver {
   ) {
     this.lz = scene.lamp.heightMm;
     this.hCap = maxSolidHeight(scene);
+    this.rGlass = keepOutRadius(scene);
     this.bins = profile.bins;
     this.dth = (2 * Math.PI) / this.bins;
     this.cx = profile.center.x;
@@ -412,12 +454,17 @@ class ScatterSolver {
    */
   evaluate(ring: Ring, role: PieceRole, plane: TopPlane, run: number, gap = this.gap, skip = -1): Candidate | null {
     this.failAt = null;
+    this.failBy = null;
     if (ring.length < 3) return null;
     const box = bounds(ring);
     const hw = this.scene.board.width / 2;
     const hh = this.scene.board.height / 2;
     if (box.minX < -hw || box.maxX > hw || box.minY < -hh || box.maxY > hh) return null;
     if (area(ring) < MIN_AREA_MM2) return null;
+    const w = minWidth(ring);
+    // Tallest this footprint may stand.
+    const limit = Math.min(this.hCap, MAX_HEIGHT_TO_WIDTH * w);
+    if (w < 2 * MIN_INRADIUS_MM) return null;
     const axis = { x: this.cx, y: this.cy };
     if (pointInRing(ring, axis)) return null;
     let rMin = Number.POSITIVE_INFINITY;
@@ -434,12 +481,32 @@ class ScatterSolver {
       const p = this.placed[k];
       if (!p || k === skip || !boundsOverlap(box, p.box, gap)) continue;
       if (ringDistance(ring, p.piece.footprint) < gap) {
-        this.failAt = closestPair(ring, p.piece.footprint).from;
+        this.failBy = p.piece.footprint;
         return null;
       }
     }
 
+    // The boundary first: it is where a cone-topped chip peaks (its innermost
+    // edge) and where most candidates leave the target, and it costs a tenth
+    // of the raster pass below.
+    // Sampling it every half millimetre let corners poke a few thousandths of
+    // a mm² past a bin whose outline steps in between samples, so it is tested
+    // exactly: each edge is split where it crosses a bin boundary, and within
+    // one bin the run is a fixed [a, b] — r along a straight piece is largest
+    // at an end and smallest at the foot of the perpendicular from the axis.
     let hMax = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      if (!a || !b) continue;
+      const h = this.edgeTop(a, b, plane);
+      if (h < 0) return null;
+      hMax = Math.max(hMax, h);
+      if (hMax > limit) {
+        this.failAt = null;
+        return null;
+      }
+    }
     const okPixels = forEachPixelInRing(this.grid, ring, (i) => {
       // In the target, in any run (amendment 1): the run boundary between a
       // main run and a later one on the next bin is no wall for a chip.
@@ -452,25 +519,13 @@ class ScatterSolver {
       if (h > hMax) hMax = h;
       return true;
     });
-    if (!okPixels) return null;
-    // The boundary is where pixels are least exact and where the cone peaks.
-    // Sampling it every half millimetre let corners poke a few thousandths of
-    // a mm² past a bin whose outline steps in between samples, so it is tested
-    // exactly: each edge is split where it crosses a bin boundary, and within
-    // one bin the run is a fixed [a, b] — r along a straight piece is largest
-    // at an end and smallest at the foot of the perpendicular from the axis.
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i];
-      const b = ring[(i + 1) % ring.length];
-      if (!a || !b) continue;
-      const h = this.edgeTop(a, b, plane);
-      if (h < 0) return null;
-      hMax = Math.max(hMax, h);
-    }
-    if (hMax > this.hCap) return null;
-    const w = minWidth(ring);
-    if (hMax > MAX_HEIGHT_TO_WIDTH * w) return null;
-    if (convexInradius(ring) < MIN_INRADIUS_MM) return null;
+    if (!okPixels || hMax > limit) return null;
+    // Neither pass sees the ridge inside the footprint where the falling cone
+    // meets the rising glass clearance; 0.1 mm over the limit slipped by there.
+    if (rMin < this.rGlass && !this.ridgeWithin(ring, plane, limit)) return null;
+    // Last: finding it exactly costs more than everything above. A convex
+    // shape's inradius is at least a third of its width, so most need not ask.
+    if (w < 3 * MIN_INRADIUS_MM && convexInradius(ring) < MIN_INRADIUS_MM) return null;
 
     return {
       ring,
@@ -480,6 +535,56 @@ class ScatterSolver {
       ...this.coveredCells(ring, plane, run),
       radialRatio: rMax / Math.max(rMin, 1e-6),
     };
+  }
+
+  /**
+   * Where the cone of a run ending at `b` meets the glass clearance. The top
+   * rises towards this radius from inside (the glass) and falls beyond it (the
+   * cone), so it is each ray's peak; the ridge's height is `lz·(1 − r/b)`.
+   */
+  private ridgeRadius(b: number): number {
+    return this.rGlass / Math.sqrt(1 + (this.lz / b) ** 2);
+  }
+
+  /**
+   * Whether the ridge inside a footprint stays within `limit`. In one bin the
+   * ridge is an arc at one height: it either crosses the footprint's edge,
+   * where `edgeTop` has measured it, or its middle is inside.
+   */
+  private ridgeWithin(ring: Ring, plane: TopPlane, limit: number): boolean {
+    // A plane only lowers it; one low enough settles the matter.
+    if (plane && ring.every((p) => planeAt(plane, p.x, p.y) <= limit)) return true;
+    for (const bin of this.binsUnder(ring)) {
+      const th = binAngle(this.bins, bin);
+      for (const run of this.profile.runs[bin] ?? []) {
+        const r = this.ridgeRadius(run.b);
+        if (r < run.a || this.lz * (1 - r / run.b) <= limit) continue;
+        const p = { x: this.cx + r * Math.cos(th), y: this.cy + r * Math.sin(th) };
+        if (planeAt(plane, p.x, p.y) > limit && pointInRing(ring, p)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** The bins a footprint clear of the axis reaches into. */
+  private binsUnder(ring: Ring): number[] {
+    const ref = Math.atan2(
+      ring.reduce((s, p) => s + p.y, 0) / ring.length - this.cy,
+      ring.reduce((s, p) => s + p.x, 0) / ring.length - this.cx,
+    );
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
+    for (const p of ring) {
+      let d = Math.atan2(p.y - this.cy, p.x - this.cx) - ref;
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      lo = Math.min(lo, d);
+      hi = Math.max(hi, d);
+    }
+    const out: number[] = [];
+    const end = Math.floor((ref + hi) / this.dth);
+    for (let k = Math.floor((ref + lo) / this.dth); k <= end; k++) out.push(((k % this.bins) + this.bins) % this.bins);
+    return out;
   }
 
   /**
@@ -518,7 +623,8 @@ class ScatterSolver {
       const bin = binOfDirection(this.bins, ax + tm * ex, ay + tm * ey);
       // Foot of the perpendicular from the axis, clamped to this piece.
       const len2 = ex * ex + ey * ey;
-      const tf = len2 > 0 ? Math.min(t1, Math.max(t0, -(ax * ex + ay * ey) / len2)) : t0;
+      const foot = len2 > 0 ? -(ax * ex + ay * ey) / len2 : t0;
+      const tf = Math.min(t1, Math.max(t0, foot));
       const r0 = Math.hypot(ax + t0 * ex, ay + t0 * ey);
       const r1 = Math.hypot(ax + t1 * ex, ay + t1 * ey);
       const rf = Math.hypot(ax + tf * ex, ay + tf * ey);
@@ -534,7 +640,14 @@ class ScatterSolver {
         this.failAt = { x: a.x + t * ex, y: a.y + t * ey };
         return -1;
       }
-      for (const t of [t0, tf, t1]) {
+      const ts = [t0, tf, t1];
+      const ridge = this.ridgeRadius(rr.b);
+      if (rf < ridge && ridge < rHi) {
+        const perp = Math.hypot(ax + foot * ex, ay + foot * ey);
+        const along = Math.sqrt(Math.max(0, ridge * ridge - perp * perp) / Math.max(len2, 1e-12));
+        for (const t of [foot - along, foot + along]) if (t > t0 && t < t1) ts.push(t);
+      }
+      for (const t of ts) {
         const r = Math.hypot(ax + t * ex, ay + t * ey);
         const cone = this.lz * (1 - r / rr.b);
         top = Math.max(top, this.heightAt(plane, cone, r, a.x + t * ex, a.y + t * ey));
@@ -548,25 +661,9 @@ class ScatterSolver {
    * somewhere on that run's cone, and the bins of them on run `run`.
    */
   private coveredCells(ring: Ring, plane: TopPlane, run: number): { bins: number[]; cells: number[] } {
-    const ref = Math.atan2(
-      ring.reduce((s, p) => s + p.y, 0) / ring.length - this.cy,
-      ring.reduce((s, p) => s + p.x, 0) / ring.length - this.cx,
-    );
-    let lo = Number.POSITIVE_INFINITY;
-    let hi = Number.NEGATIVE_INFINITY;
-    for (const p of ring) {
-      let d = Math.atan2(p.y - this.cy, p.x - this.cx) - ref;
-      while (d > Math.PI) d -= 2 * Math.PI;
-      while (d < -Math.PI) d += 2 * Math.PI;
-      lo = Math.min(lo, d);
-      hi = Math.max(hi, d);
-    }
     const bins: number[] = [];
     const cells: number[] = [];
-    const startBin = Math.floor((ref + lo) / this.dth);
-    const endBin = Math.floor((ref + hi) / this.dth);
-    for (let k = startBin; k <= endBin; k++) {
-      const bin = ((k % this.bins) + this.bins) % this.bins;
+    for (const bin of this.binsUnder(ring)) {
       const th = binAngle(this.bins, bin);
       const ux = Math.cos(th);
       const uy = Math.sin(th);
@@ -598,7 +695,7 @@ class ScatterSolver {
     return { bins, cells };
   }
 
-  place(c: Candidate): Piece {
+  place(c: Candidate, worth = 0): Piece {
     const piece: Piece = {
       id: this.placed.length,
       footprint: c.ring,
@@ -606,13 +703,77 @@ class ScatterSolver {
       plane: c.plane,
       minHeightMm: this.hmin,
     };
-    this.placed.push({ piece, box: bounds(c.ring), run: c.run, cells: c.cells });
+    this.placed.push({ piece, box: bounds(c.ring), run: c.run, cells: c.cells, worth });
     for (const cell of c.cells) {
       this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
       const b = Math.floor(cell / this.runStride);
       if (cell % this.runStride === 0 && this.owner[b] === -1) this.owner[b] = piece.id;
     }
     return piece;
+  }
+
+  gaveUpStrays(): boolean {
+    return this.overBudget.length > 0;
+  }
+
+  /** Strays given up for the budget that nothing placed since makes up for. */
+  missedForBudget(): number {
+    return this.overBudget.filter((cells) => cells.some((c) => this.coverage[c] === 0)).length;
+  }
+
+  /**
+   * Most strays to place. Where the lamp stands in a light spot (the middle
+   * of a ring) no ray starts in the picture, so "strays" draw all of it and
+   * may use the whole budget.
+   */
+  strayCap(budget: number): number {
+    let rim = 0;
+    for (let b = 0; b < this.bins; b++) if (this.needsRim(b)) rim++;
+    return rim < this.bins / 2 ? budget : strayBudget(budget);
+  }
+
+  /** Take back every piece `keep` turns down; ids and the cover counts are redone. */
+  private keepOnly(keep: (index: number) => boolean): void {
+    const kept = this.placed.filter((_, i) => keep(i));
+    this.placed.length = 0;
+    this.coverage.fill(0);
+    this.owner.fill(-1);
+    for (const p of kept) {
+      const id = this.placed.length;
+      this.placed.push({ ...p, piece: { ...p.piece, id } });
+      for (const cell of p.cells) {
+        this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
+        const b = Math.floor(cell / this.runStride);
+        if (cell % this.runStride === 0 && this.owner[b] === -1) this.owner[b] = id;
+      }
+    }
+  }
+
+  /**
+   * Check every piece against the build rules once more, independently of the
+   * placement code (`rules.ts`), and leave out any that break one: a chip that
+   * cannot be printed or stands against the glass must not reach a kit. None
+   * should, so the caller reports the number returned.
+   */
+  dropRuleBreakers(): number {
+    const bad = new Set<number>();
+    this.placed.forEach((p, i) => {
+      if (buildRuleViolations(this.scene, this.profile, p.piece).length > 0) bad.add(i);
+    });
+    for (const [a, b] of gapViolations(
+      this.placed.map((p) => p.piece),
+      this.gap,
+    )) {
+      if (!bad.has(a) && !bad.has(b)) bad.add(Math.max(a, b));
+    }
+    if (bad.size > 0) {
+      this.keepOnly((i) => !bad.has(i));
+      // What only they covered is now out of reach, and must be reported so.
+      for (let b = 0; b < this.bins; b++) {
+        if (this.needsRim(b) && this.cov(b, 0) === 0) this.infeasible[b * this.runStride] = 1;
+      }
+    }
+    return bad.size;
   }
 
   /**
@@ -651,12 +812,7 @@ class ScatterSolver {
     if (!best) return false;
     for (const cell of p.cells) this.coverage[cell] = (this.coverage[cell] ?? 1) - 1;
     for (const cell of best.cells) this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
-    this.placed[idx] = {
-      piece: { ...p.piece, footprint: best.ring },
-      box: bounds(best.ring),
-      run: p.run,
-      cells: best.cells,
-    };
+    this.placed[idx] = { ...p, piece: { ...p.piece, footprint: best.ring }, box: bounds(best.ring), cells: best.cells };
     return true;
   }
 
@@ -718,9 +874,8 @@ class ScatterSolver {
             uniform(this.rng, 5, 7),
           )
         : makeChip(this.rng, centre, uniform(this.rng, 0, Math.PI), chipLength(this.rng, this.scale, shrink * this.size));
-      if (isNearRotationallySymmetric(ring)) continue;
       const c = this.evaluate(ring, 'rim', null, 0);
-      if (c) out.push(c);
+      if (c && !isNearRotationallySymmetric(ring)) out.push(c);
     }
     return out;
   }
@@ -907,9 +1062,8 @@ class ScatterSolver {
           len,
         );
       }
-      if (isNearRotationallySymmetric(ring)) continue;
       const c = this.evaluate(ring, 'stray', null, k);
-      if (c) out.push(c);
+      if (c && !isNearRotationallySymmetric(ring)) out.push(c);
     }
     return out;
   }
@@ -953,8 +1107,16 @@ class ScatterSolver {
     return best;
   }
 
-  /** Amendment 2: a greedy chip cover for every later run. */
-  strays(): void {
+  /**
+   * Amendment 2: a greedy chip cover for every later run, at most `cap`
+   * chips. All runs are covered first and the chips that darken least are
+   * then dropped, so what is kept is the largest parts and not whichever
+   * happened to be nearest the lamp.
+   */
+  strays(cap: number): void {
+    // The search itself is bounded too: past a few times the cap, more
+    // candidates only change which small parts lose.
+    const enough = 4 * cap;
     for (let k = 0; k < this.runStride; k++) {
       const has = new Array<boolean>(this.bins).fill(false);
       const fails = new Array<boolean>(this.bins).fill(false);
@@ -973,7 +1135,7 @@ class ScatterSolver {
       // not stop a better one hugging a_k from being placed later.
       const dark = new Float64Array(this.bins);
       const unc = new Array<boolean>(this.bins).fill(false);
-      for (let pass = 0; pass <= 2 * this.bins; pass++) {
+      for (let pass = 0; pass <= 2 * this.bins && this.placed.length < enough; pass++) {
         let any = false;
         for (let b = 0; b < this.bins; b++) {
           const u = has[b] === true && (dark[b] ?? 0) < STRAY_DARK_GOAL && fails[b] !== true;
@@ -998,14 +1160,68 @@ class ScatterSolver {
         }
         if (best) {
           best = this.settle(best);
-          for (const b of best.bins) dark[b] = Math.max(dark[b] ?? 0, this.darkShare(best, b, k));
-          this.place(best);
+          let gained = 0;
+          for (const b of best.bins) {
+            const share = this.darkShare(best, b, k);
+            const was = dark[b] ?? 0;
+            if (share <= was) continue;
+            const r = this.run(b, k);
+            if (r) gained += (share - was) * ((r.b * r.b - r.a * r.a) / 2) * this.dth;
+            dark[b] = share;
+          }
+          this.place(best, gained);
         } else fails[bin] = true;
       }
+    }
+    this.dropStrays(this.placed.length - cap);
+  }
+
+  /**
+   * The best of a few independent `strays`, by the picture they darken. One
+   * start is a matter of luck: a first chip that lies badly across a thin run
+   * leaves strips nothing fits into, and each try costs little.
+   */
+  bestStrays(cap: number): void {
+    let best: { pieces: Placed[]; worth: number; over: (readonly number[])[] } | null = null;
+    for (let i = 0; i < STRAY_STARTS; i++) {
+      this.keepOnly(() => false);
+      this.overBudget.length = 0;
+      this.strays(cap);
+      if (this.placed.length === 0) return;
+      const worth = this.placed.reduce((t, p) => t + p.worth, 0);
+      if (!best || worth > best.worth) best = { pieces: [...this.placed], worth, over: [...this.overBudget] };
+    }
+    if (!best) return;
+    this.keepOnly(() => false);
+    this.overBudget.splice(0, this.overBudget.length, ...best.over);
+    for (const p of best.pieces) {
+      this.placed.push(p);
+      for (const c of p.cells) this.coverage[c] = (this.coverage[c] ?? 0) + 1;
+    }
+  }
+
+  /** Give up the `n` strays that darken least. */
+  dropStrays(n: number): void {
+    if (n <= 0) return;
+    const least = this.placed
+      .map((p, i) => ({ i, role: p.piece.role, worth: p.worth }))
+      .filter((e) => e.role === 'stray')
+      .sort((p, q) => p.worth - q.worth || q.i - p.i)
+      .slice(0, n);
+    const gone = new Set(least.map((e) => e.i));
+    for (const i of gone) this.overBudget.push(this.placed[i]?.cells ?? []);
+    this.keepOnly((i) => !gone.has(i));
+  }
+
+  /** Report every later run (and first run that starts off the lamp) some bins of which no piece draws. */
+  reportDropped(): void {
+    for (let k = 0; k < this.runStride; k++) {
+      let present = 0;
       let uncovered = 0;
       for (let b = 0; b < this.bins; b++) {
-        const r = this.run(b, k);
-        if (r && !(k === 0 && this.needsRim(b)) && this.cov(b, k) === 0) uncovered++;
+        if (!this.run(b, k) || (k === 0 && this.needsRim(b))) continue;
+        present++;
+        if (this.cov(b, k) === 0) uncovered++;
       }
       if (uncovered > 0) {
         this.dropped.push({
@@ -1054,16 +1270,25 @@ class ScatterSolver {
     for (const p of this.placed) this.block(free, fg, p.piece.footprint, this.gap);
     const coreCap = Math.floor(CORE_SHARE * budget);
     let core = this.placed.filter((p) => this.isCore(p.piece.footprint)).length;
+    const field = distanceTransform(free);
+    const dt = field.data;
+    // Distances only ever shrink, so a pixel too shallow to be a spot in the
+    // smallest hole still worth filling stays out for good.
+    const least = 0.85 * ((MIN_INRADIUS_MM + this.gap) / pitch + 0.5);
+    let live: number[] = [];
+    for (let i = 0; i < dt.length; i++) if ((dt[i] ?? 0) >= least) live.push(i);
     for (let guard = 0; guard < 6 * budget + 60 && this.placed.length < budget; guard++) {
-      const dt = distanceTransform(free).data;
       let max = 0;
-      for (const v of dt) if (v > max) max = v;
+      live = live.filter((i) => {
+        const v = dt[i] ?? 0;
+        if (v > max) max = v;
+        return v >= least;
+      });
       // The hole must hold a chip of inradius ≥ 2 mm plus the gap all round.
       const hole = (max - 0.5) * pitch;
       if (hole < MIN_INRADIUS_MM + this.gap) break;
       // Any spot nearly as deep as the deepest, so the fill is not a lattice.
-      const spots: number[] = [];
-      for (let i = 0; i < dt.length; i++) if ((dt[i] ?? 0) >= 0.85 * max) spots.push(i);
+      const spots = live.filter((i) => (dt[i] ?? 0) >= 0.85 * max);
       const spot = spots[Math.floor(this.rng() * spots.length)] ?? 0;
       const radius = ((dt[spot] ?? 0) - 0.5) * pitch;
       const centre = fg.world(spot % fg.width, Math.floor(spot / fg.width));
@@ -1082,7 +1307,7 @@ class ScatterSolver {
       }
       if (!best) {
         // Nothing fits here: close this spot so the next pass looks elsewhere.
-        this.blockDisc(free, fg, centre, Math.max(2 * pitch, 0.5 * radius));
+        shrinkDistance(field, free, this.blockDisc(free, fg, centre, Math.max(2 * pitch, 0.5 * radius)), max);
         continue;
       }
       const moved = this.nestle(best.ring);
@@ -1094,7 +1319,7 @@ class ScatterSolver {
       this.place(best);
       const idx = this.placed.length - 1;
       this.grow(idx, this.growCap(idx), this.nearGap());
-      this.block(free, fg, this.placed[idx]?.piece.footprint ?? best.ring, this.gap);
+      shrinkDistance(field, free, this.block(free, fg, this.placed[idx]?.piece.footprint ?? best.ring, this.gap), max);
     }
   }
 
@@ -1109,15 +1334,19 @@ class ScatterSolver {
     return { z0: h0 - gx * c.x - gy * c.y, gx, gy };
   }
 
-  /** Mark free-space pixels within `pad` of a footprint as taken. */
-  private block(free: Mask, fg: SubGrid, ring: Ring, pad: number): void {
+  /** Mark free-space pixels within `pad` of a footprint as taken; returns the box they lie in. */
+  private block(free: Mask, fg: SubGrid, ring: Ring, pad: number): PixelBox {
     const box = bounds(ring);
     const pitch = fg.pitch;
     const p0 = fg.pixel({ x: box.minX - pad - pitch, y: box.maxY + pad + pitch });
     const p1 = fg.pixel({ x: box.maxX + pad + pitch, y: box.minY - pad - pitch });
     const reach = pad + pitch / 2;
-    for (let py = Math.max(0, Math.floor(p0.y)); py <= Math.min(fg.height - 1, Math.ceil(p1.y)); py++) {
-      for (let px = Math.max(0, Math.floor(p0.x)); px <= Math.min(fg.width - 1, Math.ceil(p1.x)); px++) {
+    const x0 = Math.max(0, Math.floor(p0.x));
+    const y0 = Math.max(0, Math.floor(p0.y));
+    const x1 = Math.min(fg.width - 1, Math.ceil(p1.x));
+    const y1 = Math.min(fg.height - 1, Math.ceil(p1.y));
+    for (let py = y0; py <= y1; py++) {
+      for (let px = x0; px <= x1; px++) {
         const i = py * fg.width + px;
         if (free.data[i] !== 1) continue;
         const w = fg.world(px, py);
@@ -1135,9 +1364,10 @@ class ScatterSolver {
         }
       }
     }
+    return { x0, y0, x1, y1 };
   }
 
-  private blockDisc(free: Mask, fg: SubGrid, c: Vec2, radius: number): void {
+  private blockDisc(free: Mask, fg: SubGrid, c: Vec2, radius: number): PixelBox {
     const n = Math.ceil(radius / fg.pitch) + 1;
     const p = fg.pixel(c);
     for (let dy = -n; dy <= n; dy++) {
@@ -1149,6 +1379,9 @@ class ScatterSolver {
         if (Math.hypot(w.x - c.x, w.y - c.y) <= radius) free.data[y * fg.width + x] = 0;
       }
     }
+    const x = Math.floor(p.x);
+    const y = Math.floor(p.y);
+    return { x0: x - n, y0: y - n, x1: x + n, y1: y + n };
   }
 
   /** Inside half the cluster radius on its own ray — the "core" of spec §5.2. */
@@ -1191,7 +1424,8 @@ class ScatterSolver {
     const tried = new Uint8Array(ledger.grid.width * ledger.grid.height);
     let adds = 0;
     let budget = REPAIR_TRIAL_BUDGET;
-    for (let round = 0; round < REPAIR_ROUNDS && budget > 0; round++) {
+    const maxWork = REPAIR_WORK_BOARDS * tried.length;
+    for (let round = 0; round < REPAIR_ROUNDS && budget > 0 && ledger.workPx < maxWork; round++) {
       const region = ledger.regions(minArea).find((r) => {
         let t = 0;
         for (const i of r.pixels) t += tried[i] ?? 0;
@@ -1270,7 +1504,7 @@ class ScatterSolver {
       if (ring.length < 3) return null;
       const cand = this.evaluate(ring, role, plane, run, this.gap, skip);
       if (cand) return cand;
-      const at = this.failAt;
+      const at = this.failBy ? closestPair(ring, this.failBy).from : this.failAt;
       if (!at) return null;
       // The added points that make the hull's side there: the ends of the
       // side nearest the break, if they are added ones; else those near it.
@@ -1311,12 +1545,7 @@ class ScatterSolver {
     if (!p) return;
     for (const cell of p.cells) this.coverage[cell] = (this.coverage[cell] ?? 1) - 1;
     for (const cell of c.cells) this.coverage[cell] = (this.coverage[cell] ?? 0) + 1;
-    this.placed[idx] = {
-      piece: { ...p.piece, footprint: c.ring, plane: c.plane },
-      box: bounds(c.ring),
-      run: p.run,
-      cells: c.cells,
-    };
+    this.placed[idx] = { ...p, piece: { ...p.piece, footprint: c.ring, plane: c.plane }, box: bounds(c.ring), cells: c.cells };
   }
 
   /** Repair candidates for one lit patch, most conservative first (see `repair`). */
@@ -1540,9 +1769,8 @@ class ScatterSolver {
       const angle = j % 2 === 0 ? th + Math.PI / 2 + uniform(this.rng, -0.3, 0.3) : uniform(this.rng, 0, Math.PI);
       const len = Math.min(CHIP_MAX_MM * this.scale, Math.max(10 * this.scale, span + 4)) * uniform(this.rng, 0.8, 1.15);
       const ring = makeChip(this.rng, at, angle, len);
-      if (isNearRotationallySymmetric(ring)) continue;
       const c = this.evaluate(ring, role, null, k);
-      if (c) cands.push({ c, n: served(c.ring) });
+      if (c && !isNearRotationallySymmetric(ring)) cands.push({ c, n: served(c.ring) });
     }
     cands.sort((p, q) => q.n - p.n);
     for (const { c, n } of cands.slice(0, 3)) {
@@ -1585,11 +1813,14 @@ export function solveScatter(
   // where it starts next to the main run (the bird's wing) the rim chips of
   // that run, placed first, took the only room there was. The rim cover is
   // the more flexible of the two — it can stagger in depth round a stray.
-  s.strays();
+  s.bestStrays(s.strayCap(budget));
   const before = s.placed.length;
   s.rimCover();
   const rim = s.placed.length - before;
-  s.seams(Math.max(budget, Math.round(rim * 1.25) + before));
+  // The rim takes what it needs: without it there is no main shape.
+  s.dropStrays(s.placed.length - budget);
+  // Nor may its seams push it over a budget separate parts were given up for.
+  s.seams(s.gaveUpStrays() ? budget : Math.max(budget, Math.round(rim * 1.25) + before));
   // Chunkier rim and stray chips, near-touching their neighbours, before the
   // fill packs the holes that are left.
   s.growAll();
@@ -1597,7 +1828,16 @@ export function solveScatter(
   // Once the holes are spent, a last round of growth closes what is left to
   // the 1–3 mm near-touching gaps of photo 1.
   s.growAll();
-  const ledger = options.repair ? s.repair(options.repair, REPAIR_MAX_ADDS) : null;
+  // A picture that already spent the budget gets no chips on top of it.
+  const maxAdds = s.gaveUpStrays() ? budget - s.placed.length : REPAIR_MAX_ADDS;
+  const ledger = options.repair ? s.repair(options.repair, maxAdds) : null;
+  const ruleDrops = s.dropRuleBreakers();
+  if (ruleDrops > 0) s.notes.push(`${String(ruleDrops)} chips broke a build rule and were left out`);
+  s.reportDropped();
+  const straysOverBudget = s.missedForBudget();
+  if (straysOverBudget > 0) {
+    s.notes.push(`${String(straysOverBudget)} chips for the smallest separate parts were left out to stay within ${String(budget)} pieces`);
+  }
   let infeasibleBins = 0;
   for (const v of s.infeasible) infeasibleBins += v;
   if (infeasibleBins > 0) s.notes.push(`${String(infeasibleBins)} outline bins could not be covered`);
@@ -1612,8 +1852,11 @@ export function solveScatter(
     infeasible: s.infeasible,
     infeasibleBins,
     droppedFeatures: s.dropped,
+    straysOverBudget,
+    ruleDrops,
     notes: s.notes,
-    ...(ledger && options.repair
+    // The ledger's shadow is of the pieces before the check.
+    ...(ledger && options.repair && ruleDrops === 0
       ? { shadow: { hf: ledger.hf, field: ledger.field, mmPerPx: options.repair.mmPerPx, samples: options.repair.samples } }
       : {}),
   };

@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { coneHeight } from './cone';
-import { type FixtureName, fixtureMask } from './fixtures';
-import { area, centroid } from './polygon';
-import { binOfDirection, percentile, runAt } from './profile';
-import { forEachPixelInRing, gridAtResolution, pixelToWorld } from './raster';
-import { buildRuleViolations, gapViolations } from './rules';
-import { SOCKET_KEEP_OUT_MM, defaultScene } from './scene';
+import { makeChip } from './chips';
+import { coneHeight, pieceMaxHeight } from './cone';
+import { type FixtureName, fixtureMask, fixtureRings } from './fixtures';
+import { area, centroid, minWidth } from './polygon';
+import { binOfDirection, buildProfile, percentile, runAt } from './profile';
+import { createMask, forEachPixelInRing, gridAtResolution, pixelToWorld, rasterizeRing } from './raster';
+import { mulberry32, uniform } from './random';
+import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, gapViolations } from './rules';
+import { ScatterSolver, pieceBudget } from './scatter';
+import { SOCKET_KEEP_OUT_MM, defaultScene, maxSolidHeight } from './scene';
 import { defaultSolveOptions, solve } from './solve';
 import { type Assembly, type Piece } from './types';
 
@@ -94,7 +97,10 @@ describe('scatter: photo 1 clutter', () => {
       const a = scatter(name);
       expect(a.pieces.length, name).toBeGreaterThanOrEqual(35);
       expect(a.pieces.length, name).toBeLessThanOrEqual(60);
-      expect(zoneCoverage(a, 0.55), name).toBeGreaterThanOrEqual(0.55);
+      // The mean of three seeds: single seeds spread 0.50–0.62 either side of
+      // a mean of 0.55–0.60, so one of them says little.
+      const dense = [1, 2, 3].map((seed) => zoneCoverage(scatter(name, 0.5, 0.55, seed), 0.55));
+      expect(dense.reduce((t, v) => t + v, 0) / 3, `${name} ${dense.map((v) => v.toFixed(3)).join(' ')}`).toBeGreaterThanOrEqual(0.55);
       // Chunky: the median chip is ≥ 13 mm across, not gravel.
       expect(
         percentile(
@@ -180,6 +186,78 @@ describe('scatter: photo 1 clutter', () => {
         return Math.hypot(dx, dy) / (a.clusterSize * b);
       });
       expect(cv(depth), `${name} depth`).toBeGreaterThanOrEqual(0.12);
+    }
+  });
+});
+
+describe('scatter: build rules at the edge', () => {
+  const disc = fixtureMask('disc', grid);
+  const profile = buildProfile(grid, disc, scene.lamp);
+  const solver = (): ScatterSolver =>
+    new ScatterSolver(scene, grid, disc, profile, { clusterSize: 0.55, pieces: 0.5, gapMm: 1 }, mulberry32(1));
+
+  it('never accepts a chip whose exact peak is over the limit, on the cone–glass ridge either', () => {
+    // Slim chips right by the lamp: their peak is where the falling cone
+    // meets the rising glass clearance, which samples miss by up to 0.1 mm.
+    const s = solver();
+    const rng = mulberry32(3);
+    let accepted = 0;
+    let nearLimit = 0;
+    for (let i = 0; i < 6000; i++) {
+      const t = uniform(rng, 0, 2 * Math.PI);
+      const r = uniform(rng, 24, 40);
+      const width = uniform(rng, 8.5, 11);
+      const ring = makeChip(rng, { x: r * Math.cos(t), y: r * Math.sin(t) }, uniform(rng, 0, Math.PI), 20, width);
+      const c = s.evaluate(ring, 'rim', null, 0);
+      if (!c) continue;
+      accepted++;
+      const limit = Math.min(maxSolidHeight(scene), MAX_HEIGHT_TO_WIDTH * minWidth(ring));
+      const peak = pieceMaxHeight(scene, profile, { id: 0, footprint: ring, role: 'rim', plane: null, minHeightMm: 1.5 });
+      if (peak > limit - 0.3) nearLimit++;
+      expect(peak, `chip ${String(i)}`).toBeLessThanOrEqual(limit + 1e-6);
+    }
+    expect(accepted).toBeGreaterThan(200);
+    expect(nearLimit).toBeGreaterThan(5);
+  });
+
+  it('leaves out, and counts, a piece that breaks a rule however it got there', () => {
+    const s = solver();
+    const good = [
+      { x: 60, y: -10 },
+      { x: 75, y: -10 },
+      { x: 75, y: 10 },
+      { x: 60, y: 10 },
+    ];
+    const fin = good.map((p) => ({ x: -p.x, y: -p.y * 0.2 }));
+    const c = s.evaluate(good, 'rim', null, 0);
+    if (!c) throw new Error('the good chip was refused');
+    s.place({ ...c, ring: fin });
+    s.place(c);
+    expect(s.dropRuleBreakers()).toBe(1);
+    expect(s.placed.map((p) => p.piece.id)).toEqual([0]);
+    expect(s.placed[0]?.piece.footprint).toEqual(good);
+    expect(s.dropRuleBreakers()).toBe(0);
+  });
+});
+
+describe('scatter: the piece budget', () => {
+  it('holds on a picture of many separate parts, and says what was given up', () => {
+    // 25 mm squares: this asked for 231 pieces against a budget of 60.
+    const board = createMask(grid.width, grid.height);
+    for (let y = 0; y < grid.height; y++) {
+      for (let x = 0; x < grid.width; x++) if ((Math.floor(x / 50) + Math.floor(y / 50)) % 2 === 0) board.data[y * grid.width + x] = 1;
+    }
+    // Room for the lamp in the middle.
+    rasterizeRing(grid, fixtureRings('disc', grid)[0]?.map((p) => ({ x: p.x / 3, y: p.y / 3 })) ?? [], board);
+    for (const pieces of [0, 1]) {
+      const a = solve({ ...defaultSolveOptions(scene, board), pieces, autoLamp: false, metricsMmPerPx: 2 });
+      // The outline's own chips may exceed a very low dial (without them there
+      // is no picture); the separate parts may not add to that.
+      const rim = a.pieces.filter((p) => p.role !== 'stray').length;
+      expect(a.pieces.length, `dial ${String(pieces)}`).toBeLessThanOrEqual(Math.max(pieceBudget(pieces), rim));
+      const given = a.reasons.find((r) => r.code === 'parts-over-budget');
+      expect(given?.code === 'parts-over-budget' ? given.droppedPieces : 0).toBeGreaterThan(5);
+      expect(gapViolations(a.pieces, 1)).toEqual([]);
     }
   });
 });

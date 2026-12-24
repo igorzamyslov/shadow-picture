@@ -16,6 +16,15 @@ export interface Heightfield {
   readonly heights: Float32Array;
   /** Index into the pieces array covering each pixel, −1 on bare board. */
   readonly ids: Int32Array;
+  /**
+   * Radius about the lamp axis that no solid stands beyond: the picture's
+   * farthest dark point, or a footprint's if one stands further out. The
+   * simulator sizes its ray table from it. Taken from the picture rather than
+   * from the solids present, it does not change when a piece is added or
+   * stretched, so a shadow patched up window by window (the repair pass)
+   * equals a fresh render of the final pieces.
+   */
+  readonly reachMm?: number;
 }
 
 /** Default raster pitch; the spec asks for ≤ 0.5 mm. */
@@ -37,7 +46,17 @@ export function rasterizeOnto(
   pieces: readonly Piece[],
   grid: GridSpec,
 ): Heightfield {
-  const hf = { grid, heights: new Float32Array(grid.width * grid.height), ids: new Int32Array(grid.width * grid.height).fill(-1) };
+  let reachMm = 0;
+  for (const runs of profile.runs) reachMm = Math.max(reachMm, runs[runs.length - 1]?.b ?? 0);
+  for (const p of pieces) {
+    for (const v of p.footprint) reachMm = Math.max(reachMm, Math.hypot(v.x - profile.center.x, v.y - profile.center.y));
+  }
+  const hf: Heightfield = {
+    grid,
+    heights: new Float32Array(grid.width * grid.height),
+    ids: new Int32Array(grid.width * grid.height).fill(-1),
+    reachMm,
+  };
   pieces.forEach((piece, index) => {
     rasterizePiece(scene, profile, piece, index, hf);
   });

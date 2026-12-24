@@ -165,6 +165,84 @@ export interface Metrics {
 export type SolveMode = 'scatter' | 'mosaic';
 
 /**
+ * Whether the result is worth showing as a picture.
+ *  - `ok`: the shadow draws the picture; the metrics mean what they say.
+ *  - `unsuitable`: this picture, lamp or silhouette cannot work as given;
+ *    `reasons` says why. The pieces, if any, are still the best attempt.
+ *  - `not-scorable`: the cluster stands on (nearly) the whole picture, so
+ *    there is no shadow left to judge and the shares in the metrics are empty.
+ */
+export type SolveStatus = 'ok' | 'unsuitable' | 'not-scorable';
+
+/**
+ * Why a result is poor, or what was given up for it, with the numbers a fix
+ * needs. Ordered most decisive first. A result can be `ok` and still carry
+ * reasons (a few stray chips dropped, say). Wording is the caller's.
+ */
+export type SolveReason =
+  /** The whole board is dark: there is no outline to draw. */
+  | { readonly code: 'picture-all-dark' }
+  /** No dark part is wide enough to hide the glass. Radii about the best spot. */
+  | { readonly code: 'no-lamp-room'; readonly widestRadiusMm: number; readonly neededRadiusMm: number }
+  /** No ray from the lamp meets anything dark (a hand-placed lamp off the picture). */
+  | { readonly code: 'lamp-off-picture' }
+  /** The outline is so near the lamp that blocks crowd the glass; enlarge by `scaleNeeded`. */
+  | { readonly code: 'picture-too-small'; readonly scaleNeeded: number }
+  /**
+   * The lamp stands so high that blocks tall enough to reach the outline
+   * would be too slender to stand. The range is where this picture works.
+   */
+  | {
+      readonly code: 'lamp-too-high';
+      readonly heightMm: number;
+      readonly minHeightMm: number;
+      readonly maxHeightMm: number;
+    }
+  /**
+   * The glow is large against the lamp height, so the shadow's edge is
+   * `penumbraMm` wide. Any one of the limits alone brings it back to a usable
+   * width; one that cannot is absent.
+   */
+  | {
+      readonly code: 'glow-too-large';
+      readonly penumbraMm: number;
+      readonly maxGlowHeightMm?: number;
+      readonly maxGlowWidthMm?: number;
+      readonly minLampHeightMm?: number;
+    }
+  /** Share of the picture finer than this lamp can draw, and the finest width it can. */
+  | { readonly code: 'detail-too-fine'; readonly lostShare: number; readonly minWidthMm: number }
+  /** Separate parts got no block: the piece budget was spent on larger ones. */
+  | { readonly code: 'parts-over-budget'; readonly droppedPieces: number; readonly keptPieces: number }
+  /** Pieces that broke a build rule in the final check and were left out. */
+  | { readonly code: 'pieces-broke-rules'; readonly pieces: number }
+  /**
+   * Mosaic: the silhouette is too thin where the lamp must stand to clear the
+   * glass and stay inside the picture. `scaleNeeded` enlarges the board.
+   */
+  | {
+      readonly code: 'silhouette-too-thin';
+      readonly depthMm: number;
+      readonly neededMm: number;
+      readonly scaleNeeded: number;
+    }
+  /** Mosaic: share of the silhouette outside the picture (or off the board). */
+  | { readonly code: 'silhouette-overhang'; readonly share: number }
+  /** The cluster hides all but `visibleShare` of the picture, so nothing can be scored. */
+  | { readonly code: 'cluster-covers-picture'; readonly visibleShare: number }
+  /** Most of the picture stays lit (or most of the shadow misses it). */
+  | { readonly code: 'poor-match'; readonly litShare: number; readonly iou: number };
+
+/** The simulated shadow the metrics were scored on. */
+export interface AssemblyShadow {
+  /** Share of the emitter hidden from each board pixel, top row first; covers the whole board. */
+  readonly field: { readonly width: number; readonly height: number; readonly data: Float32Array };
+  readonly mmPerPx: number;
+  /** Emitter samples it was averaged over. */
+  readonly samples: number;
+}
+
+/**
  * Mosaic: where the silhouette B went. Image point `anchor` (continuous pixel
  * coordinates of the silhouette image, y down) sits on the lamp axis `lamp`,
  * and one image pixel is `mmPerPx` on the board. B is never rotated.
@@ -181,6 +259,11 @@ export interface Assembly {
   readonly mode: SolveMode;
   readonly metrics: Metrics;
   readonly report: SolveReport;
+  readonly status: SolveStatus;
+  /** Empty only when `status` is `ok` (which may carry some too). */
+  readonly reasons: readonly SolveReason[];
+  /** The field behind `metrics`; absent when there was nothing to simulate. */
+  readonly shadow?: AssemblyShadow;
   /**
    * The (filtered, merged) profile the pieces were cut against. Needed to
    * evaluate any piece's top surface, so exporters and viewers must keep it.

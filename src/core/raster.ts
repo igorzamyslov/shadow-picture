@@ -300,70 +300,83 @@ function valueBox(
  * Squared distance, in pixels², from every pixel of the window
  * `[x0, x1] × [y0, y1]` of `mask` to the nearest pixel of the window whose
  * value differs from `inside` (`inside` pixels are the ones measured).
+ *
+ * With `maxDist`, distances beyond it may come back as any larger number: a
+ * caller that only compares with a radius saves most of the work.
  */
-function windowDistanceSq(mask: Mask, inside: number, x0: number, y0: number, x1: number, y1: number): Float64Array {
+function windowDistanceSq(
+  mask: Mask,
+  inside: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  maxDist = Number.POSITIVE_INFINITY,
+): Float64Array {
   const width = x1 - x0 + 1;
   const height = y1 - y0 + 1;
   const INF = 1e20;
   const sq = new Float64Array(width * height);
+  // Along the rows the nearest differing pixel is found by a sweep either way.
+  // Kept transposed, so the column pass below reads memory in order.
+  const near = new Int32Array(width * height);
+  const FAR = 1 << 28;
   for (let y = 0; y < height; y++) {
     const src = (y + y0) * mask.width + x0;
-    for (let x = 0; x < width; x++) sq[y * width + x] = mask.data[src + x] === inside ? INF : 0;
+    let run = FAR;
+    for (let x = 0; x < width; x++) {
+      run = mask.data[src + x] === inside ? run + 1 : 0;
+      near[x * height + y] = run;
+    }
+    run = FAR;
+    for (let x = width - 1; x >= 0; x--) {
+      run = mask.data[src + x] === inside ? run + 1 : 0;
+      const i = x * height + y;
+      if (run < (near[i] ?? 0)) near[i] = run;
+    }
   }
-
-  const maxDim = Math.max(width, height);
-  const f = new Float64Array(maxDim);
-  const d = new Float64Array(maxDim);
-  const v = new Int32Array(maxDim);
-  const z = new Float64Array(maxDim + 1);
-
-  const transform1d = (len: number): void => {
-    let k = 0;
-    v[0] = 0;
-    z[0] = -INF;
-    z[1] = INF;
-    for (let q = 1; q < len; q++) {
-      const fq = f[q] ?? 0;
-      let s = 0;
-      for (;;) {
+  // Down the columns, the lower envelope of the parabolas the rows leave
+  // (Felzenszwalb & Huttenlocher). Pixels whose row has nothing near enough
+  // raise no parabola.
+  const cap = Math.min(maxDist, FAR - 1);
+  const v = new Int32Array(height);
+  const fv = new Float64Array(height);
+  const z = new Float64Array(height + 1);
+  for (let x = 0; x < width; x++) {
+    const col = x * height;
+    let k = -1;
+    let zeros = 0;
+    for (let q = 0; q < height; q++) {
+      const g = near[col + q] ?? 0;
+      if (g > cap) continue;
+      if (g === 0) zeros++;
+      const fq = g * g;
+      let from = -INF;
+      while (k >= 0) {
         const vk = v[k] ?? 0;
-        const fvk = f[vk] ?? 0;
-        s = (fq + q * q - (fvk + vk * vk)) / (2 * q - 2 * vk);
-        if (s > (z[k] ?? -INF)) break;
+        from = (fq + q * q - ((fv[k] ?? 0) + vk * vk)) / (2 * (q - vk));
+        if (from > (z[k] ?? 0)) break;
         k--;
-        if (k < 0) {
-          k = 0;
-          break;
-        }
+        from = -INF;
       }
       k++;
       v[k] = q;
-      z[k] = s;
-      z[k + 1] = INF;
+      fv[k] = fq;
+      z[k] = from;
     }
+    if (zeros === height) continue;
+    if (k < 0) {
+      for (let q = 0; q < height; q++) sq[q * width + x] = INF;
+      continue;
+    }
+    const last = k;
+    z[last + 1] = INF;
     k = 0;
-    for (let q = 0; q < len; q++) {
-      while ((z[k + 1] ?? INF) < q) k++;
-      const vk = v[k] ?? 0;
-      d[q] = (q - vk) * (q - vk) + (f[vk] ?? 0);
+    for (let q = 0; q < height; q++) {
+      while (k < last && (z[k + 1] ?? INF) < q) k++;
+      const dq = q - (v[k] ?? 0);
+      sq[q * width + x] = dq * dq + (fv[k] ?? 0);
     }
-  };
-
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    // A row with nothing to measure from is all INF or all 0 already; the
-    // column pass below does the work for it.
-    let zeros = 0;
-    for (let x = 0; x < width; x++) if (sq[row + x] === 0) zeros++;
-    if (zeros === 0 || zeros === width) continue;
-    for (let x = 0; x < width; x++) f[x] = sq[row + x] ?? 0;
-    transform1d(width);
-    for (let x = 0; x < width; x++) sq[row + x] = d[x] ?? 0;
-  }
-  for (let x = 0; x < width; x++) {
-    for (let y = 0; y < height; y++) f[y] = sq[y * width + x] ?? 0;
-    transform1d(height);
-    for (let y = 0; y < height; y++) sq[y * width + x] = d[y] ?? 0;
   }
   return sq;
 }
@@ -392,6 +405,36 @@ export function distanceTransform(mask: Mask): Field {
   return out;
 }
 
+/**
+ * Bring a distance transform up to date after some pixels inside the box
+ * `[x0, x1] × [y0, y1]` turned from `1` to `0`: exactly what
+ * `distanceTransform(mask)` would now give, but only the neighbourhood the
+ * new zeros can reach is worked out again. `maxDist` is the largest value in
+ * `dt`; a pixel further than that from the box has something nearer already.
+ */
+export function shrinkDistance(
+  dt: Field,
+  mask: Mask,
+  box: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number },
+  maxDist: number,
+): void {
+  const pad = Math.ceil(maxDist) + 1;
+  const x0 = Math.max(0, box.x0 - pad);
+  const y0 = Math.max(0, box.y0 - pad);
+  const x1 = Math.min(mask.width - 1, box.x1 + pad);
+  const y1 = Math.min(mask.height - 1, box.y1 + pad);
+  if (x1 < x0 || y1 < y0) return;
+  const sq = windowDistanceSq(mask, 1, x0, y0, x1, y1);
+  const ww = x1 - x0 + 1;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = y * mask.width + x;
+      const d = Math.sqrt(sq[(y - y0) * ww + x - x0] ?? 0);
+      if (d < (dt.data[i] ?? 0)) dt.data[i] = d;
+    }
+  }
+}
+
 /** Morphological erosion by a disc of `radiusPx`, via the distance transform. */
 export function erode(mask: Mask, radiusPx: number): Mask {
   if (radiusPx <= 0) return mask;
@@ -399,7 +442,7 @@ export function erode(mask: Mask, radiusPx: number): Mask {
   const box = valueBox(mask, 1, 1);
   if (!box) return out;
   const r2 = radiusPx * radiusPx;
-  const sq = windowDistanceSq(mask, 1, box.x0, box.y0, box.x1, box.y1);
+  const sq = windowDistanceSq(mask, 1, box.x0, box.y0, box.x1, box.y1, radiusPx);
   const ww = box.x1 - box.x0 + 1;
   for (let y = box.y0; y <= box.y1; y++) {
     const row = (y - box.y0) * ww - box.x0;
@@ -419,7 +462,7 @@ export function dilate(mask: Mask, radiusPx: number): Mask {
   if (!box) return out;
   const r2 = radiusPx * radiusPx;
   // Distance from each light pixel to the nearest dark one.
-  const sq = windowDistanceSq(mask, 0, box.x0, box.y0, box.x1, box.y1);
+  const sq = windowDistanceSq(mask, 0, box.x0, box.y0, box.x1, box.y1, radiusPx);
   const ww = box.x1 - box.x0 + 1;
   for (let y = box.y0; y <= box.y1; y++) {
     const row = (y - box.y0) * ww - box.x0;

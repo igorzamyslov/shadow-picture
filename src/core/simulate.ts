@@ -110,106 +110,41 @@ export function renderShadow(
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
-  if (relevant) {
-    // The ray table is sized from every solid's extent, as in a full
-    // render, so the window's pixels get exactly the same verdicts.
-    for (let y = 0; y < grid.height; y++) {
-      for (let x = 0, k = y * W; x < W; x++, k++) {
-        if ((ids[k] ?? -1) < 0 || (heights[k] ?? 0) <= 0) continue;
-        const wx = left + (x + 0.5) * step;
-        const wy = top - (y + 0.5) * step;
-        if (wx < minX) minX = wx;
-        if (wx > maxX) maxX = wx;
-        if (wy < minY) minY = wy;
-        if (wy > maxY) maxY = wy;
-      }
-    }
-  }
   minX -= step;
   maxX += step;
   minY -= step;
   maxY += step;
+  // How far from the lamp axis a solid may stand; the ray table is sized from
+  // it. A heightfield made by hand carries no such radius: then the solids'
+  // own extent serves (a window of it would see only part of them).
+  let solidReach = hf.reachMm ?? 0;
+  if (hf.reachMm === undefined) {
+    for (const x of [minX, maxX]) for (const y of [minY, maxY]) solidReach = Math.max(solidReach, Math.hypot(x - scene.lamp.x, y - scene.lamp.y));
+  }
   const samples = emitterSamples(scene, options.samples ?? DEFAULT_SHADOW_SAMPLES);
   const weight = 1 / samples.length;
   const opx = outGrid.board.width / outGrid.width;
   const oLeft = -outGrid.board.width / 2 + opx / 2;
   const oTop = outGrid.board.height / 2 - opx / 2;
   const TWO_PI = 2 * Math.PI;
-  /** Float32 stand-in for an infinite reach (a top at or above the emitter). */
-  const BIG = 3.0e38;
   let cosT: Float64Array = new Float64Array(0);
   let sinT: Float64Array = new Float64Array(0);
-  const H = grid.height;
-  const sxs = grid.width / grid.board.width;
-  const sys = grid.height / grid.board.height;
-  const hw = grid.board.width / 2;
-  const hh = grid.board.height / 2;
-  /**
-   * How far the solid at ray point (x, y), radius `r` from emitter point `e`,
-   * throws its shadow (0 on bare board). Inside a piece the height is
-   * bilinear between the four surrounding pixel centres, so a sloped top is
-   * read where the ray actually is; where those centres are not all this
-   * piece's (its rim, a gap), the containing pixel stands in as a solid
-   * point at its own centre. The containing pixel's centre also bounds the
-   * read: where the top steps between angular bins finer than a pixel, the
-   * bilinear mix borrows the taller neighbour.
-   */
-  const reachAt = (x: number, y: number, r: number, e: Vec3): number => {
-    const gx = (x + hw) * sxs;
-    const gy = (hh - y) * sys;
-    const ix = Math.floor(gx);
-    const iy = Math.floor(gy);
-    if (ix < 0 || iy < 0 || ix >= W || iy >= H) return 0;
-    const k = iy * W + ix;
-    const own = ids[k] ?? -1;
-    if (own < 0) return 0;
-    // The containing pixel's own reach this sample, computed in the pass
-    // over solid pixels below.
-    const qc = centreReach[k] ?? 0;
-    const fx = gx - 0.5;
-    const fy = gy - 0.5;
-    const x0 = Math.floor(fx);
-    const y0 = Math.floor(fy);
-    const j = y0 * W + x0;
-    if (
-      x0 < 0 ||
-      y0 < 0 ||
-      x0 + 1 >= W ||
-      y0 + 1 >= H ||
-      ids[j] !== own ||
-      ids[j + 1] !== own ||
-      ids[j + W] !== own ||
-      ids[j + W + 1] !== own
-    ) {
-      return qc;
-    }
-    const tx = fx - x0;
-    const ty = fy - y0;
-    const h =
-      (1 - ty) * ((1 - tx) * (heights[j] ?? 0) + tx * (heights[j + 1] ?? 0)) +
-      ty * ((1 - tx) * (heights[j + W] ?? 0) + tx * (heights[j + W + 1] ?? 0));
-    if (h <= 0) return 0;
-    return Math.min(qc, h >= e.z ? BIG : (r * e.z) / (e.z - h));
-  };
   let table = new Float32Array(0);
-  const centreReach = new Float32Array(W * H);
-  const qr = new Float64Array(nSolid);
-  const qk = new Int32Array(nSolid);
-  qk.set(found);
+  const centreReach = new Float32Array(W * grid.height);
+  const qk = Int32Array.from(found);
+  const inside = insidePixels(ids, qk, W, grid.height);
   {
     // Solid pixels nearest the lamp first, so on each ray a deposit that
     // the nearer solid already outreaches can be skipped (see below).
     const lr = new Float64Array(nSolid);
-    for (let n = 0; n < nSolid; n++) lr[n] = Math.hypot((qx[n] ?? 0) - scene.lamp.x, (qy[n] ?? 0) - scene.lamp.y);
-    const perm = Array.from({ length: nSolid }, (_, n) => n).sort((a, b) => (lr[a] ?? 0) - (lr[b] ?? 0));
-    const sx2 = Float64Array.from(perm, (n) => qx[n] ?? 0);
-    const sy2 = Float64Array.from(perm, (n) => qy[n] ?? 0);
-    const sh2 = Float64Array.from(perm, (n) => qh[n] ?? 0);
-    const sk2 = Int32Array.from(perm, (n) => qk[n] ?? 0);
-    qx.set(sx2);
-    qy.set(sy2);
-    qh.set(sh2);
-    qk.set(sk2);
+    for (let n = 0; n < nSolid; n++) lr[n] = ((qx[n] ?? 0) - scene.lamp.x) ** 2 + ((qy[n] ?? 0) - scene.lamp.y) ** 2;
+    const perm = orderBy(lr);
+    for (const q of [qx, qy, qh]) {
+      const by = q.slice();
+      for (let n = 0; n < nSolid; n++) q[n] = by[perm[n] ?? 0] ?? 0;
+    }
+    const byK = qk.slice();
+    for (let n = 0; n < nSolid; n++) qk[n] = byK[perm[n] ?? 0] ?? 0;
   }
   let rayBest = new Float32Array(0);
   let rayBestJ = new Int32Array(0);
@@ -241,23 +176,22 @@ export function renderShadow(
     if (!s) continue;
     if (adaptive && si === subset) {
       band = penumbraBand(first, outGrid.width, wx0, wy0, wx1, wy1, subset, Math.ceil(ADAPTIVE_MARGIN_MM / opx));
+      // Board under a footprint is never seen: the subset's average will do
+      // there, and in a dense cluster it is a large part of the band.
+      const under = outGrid.width === W && outGrid.height === grid.height ? ids : null;
       // Settled pixels take the subset's verdict, all or nothing.
       for (let y = wy0; y <= wy1; y++) {
         for (let k = y * outGrid.width + wx0, e = y * outGrid.width + wx1; k <= e; k++) {
           out.data[k] = (first[k] ?? 0) === subset ? 1 : 0;
         }
       }
+      if (under) {
+        for (const k of band) if ((under[k] ?? -1) >= 0) out.data[k] = (first[k] ?? 0) / subset;
+        band = band.filter((k) => (under[k] ?? -1) < 0);
+      }
       for (const k of band) out.data[k] = (first[k] ?? 0) * weight;
     }
-    let rSolid = 0;
-    for (const [x, y] of [
-      [minX, minY],
-      [minX, maxY],
-      [maxX, minY],
-      [maxX, maxY],
-    ] as const) {
-      rSolid = Math.max(rSolid, Math.hypot(x - s.x, y - s.y));
-    }
+    const rSolid = solidReach + Math.hypot(s.x - scene.lamp.x, s.y - scene.lamp.y) + step;
     const nR = Math.ceil(rSolid / step) + 2;
     // Rays no further apart than a pixel at the cluster's edge, so every
     // solid pixel's square is crossed by at least one.
@@ -265,7 +199,6 @@ export function renderShadow(
     const tScale = nT / TWO_PI;
     // The table is left all zero by the previous sample (see the end of the loop).
     if (table.length < nT * nR) table = new Float32Array(nT * nR);
-    const sz = s.z;
     ({ cos: cosT, sin: sinT } = rayAngles(nT));
     if (rayBest.length < nT) {
       rayBest = new Float32Array(nT);
@@ -279,55 +212,11 @@ export function renderShadow(
     }
     rayLo.fill(nR, 0, nT);
     rayHi.fill(-1, 0, nT);
-    for (let n = 0; n < nSolid; n++) {
-      const dx = (qx[n] ?? 0) - s.x;
-      const dy = (qy[n] ?? 0) - s.y;
-      const h = qh[n] ?? 0;
-      const rq = Math.sqrt(dx * dx + dy * dy);
-      qr[n] = rq;
-      centreReach[qk[n] ?? 0] = h >= sz ? BIG : (rq * sz) / (sz - h);
-    }
-    for (let n = 0; n < nSolid; n++) {
-      const dx = (qx[n] ?? 0) - s.x;
-      const dy = (qy[n] ?? 0) - s.y;
-      const rq = qr[n] ?? 0;
-      if (rq < 1e-9) continue;
-      const reach = centreReach[qk[n] ?? 0] ?? 0;
-      let th = Math.atan2(dy, dx);
-      if (th < 0) th += TWO_PI;
-      // Half a pixel either side, as an angle: the rays through the middle
-      // of the square. Its full corner-to-corner extent smeared every rim
-      // pixel half a pixel sideways into the next bin and doubled the spill.
-      // (A hair more, so a ray exactly between two pixel centres — the
-      // axis-aligned ones through the lamp — is not lost to rounding.)
-      const half = (0.5005 * step) / rq;
-      const t0 = Math.ceil((th - half) * tScale);
-      const t1 = Math.floor((th + half) * tScale);
-      // A board point reads the solids strictly nearer than itself: this one
-      // counts from the first table radius at or past its centre.
-      const j = Math.ceil(rq / step);
-      if (j >= nR) continue;
-      // Each ray crossing the square reads the top where it crosses.
-      for (let t = t0; t <= t1; t++) {
-        const tt = ((t % nT) + nT) % nT;
-        const idx = tt * nR + j;
-        if (reach <= (table[idx] ?? 0)) continue;
-        // A solid nearer on this ray already throws at least as far: this
-        // one cannot change any board point's verdict. (The pixel's own
-        // centre reach bounds what the ray reads in it.)
-        if (reach <= (rayBest[tt] ?? 0) && (rayBestJ[tt] ?? 0) <= j) continue;
-        const q = reachAt(s.x + rq * (cosT[tt] ?? 0), s.y + rq * (sinT[tt] ?? 0), rq, s);
-        if (q > (table[idx] ?? 0)) {
-          table[idx] = q;
-          if (j < (rayLo[tt] ?? nR)) rayLo[tt] = j;
-          if (j > (rayHi[tt] ?? -1)) rayHi[tt] = j;
-        }
-        if (q > (rayBest[tt] ?? 0) && (rayBestJ[tt] ?? 0) <= j) {
-          rayBest[tt] = q;
-          rayBestJ[tt] = j;
-        }
-      }
-    }
+    splat(
+      { qx, qy, qh, qk, inside, centreReach, heights, width: W, step, left, top },
+      { table, nR, nT, cosT, sinT, best: rayBest, bestJ: rayBestJ, lo: rayLo, hi: rayHi },
+      s,
+    );
     // Running maximum along every ray.
     let globalReach = 0;
     for (let t = 0; t < nT; t++) {
@@ -374,9 +263,7 @@ export function renderShadow(
         const r = Math.sqrt(r2);
         const i = Math.ceil(r / step) - 1;
         if (i < 0) continue;
-        let th = Math.atan2(dy, dx);
-        if (th < 0) th += TWO_PI;
-        const t = Math.round(th * tScale) % nT;
+        const t = Math.round(fastAngle(dy, dx) * tScale) % nT;
         if (reachOn(t, i) >= r) out.data[k] = (out.data[k] ?? 0) + weight;
       }
       clear();
@@ -399,9 +286,7 @@ export function renderShadow(
         const r = Math.sqrt(r2);
         const i = Math.ceil(r / step) - 1;
         if (i < 0) continue;
-        let th = Math.atan2(dy, dx);
-        if (th < 0) th += TWO_PI;
-        const t = Math.round(th * tScale) % nT;
+        const t = Math.round(fastAngle(dy, dx) * tScale) % nT;
         if (reachOn(t, i) < r) continue;
         if (adaptive) first[rowOut + px] = (first[rowOut + px] ?? 0) + 1;
         else out.data[rowOut + px] = (out.data[rowOut + px] ?? 0) + weight;
@@ -474,7 +359,8 @@ function solidFilter(
   };
   // Nearest point of the window to the axis.
   const rNear = Math.hypot(Math.max(x0 - cx, 0, cx - x1), Math.max(y0 - cy, 0, cy - y1));
-  const zTop = scene.lamp.heightMm + scene.lamp.emitterAxialMm / 2;
+  // The emitter's lowest point throws a shadow farthest.
+  const zLow = scene.lamp.heightMm - scene.lamp.emitterAxialMm / 2;
   return {
     box,
     test: (x, y, h, pitch) => {
@@ -483,8 +369,8 @@ function solidFilter(
       // Too low to throw its shadow as far as the window: from an emitter
       // point s, q shadows only out to |q − s|·m, so out to (r + e)·m + e
       // from the axis.
-      if (h < zTop) {
-        const m = zTop / (zTop - h);
+      if (h < zLow) {
+        const m = zLow / (zLow - h);
         if ((r + e + pitch) * m + e < rNear) return false;
       }
       const reach = e + pitch;
@@ -493,6 +379,204 @@ function solidFilter(
       return d >= lo - m && d <= hi + m;
     },
   };
+}
+
+/** Float32 stand-in for an infinite reach (a top at or above the emitter). */
+const BIG = 3.0e38;
+
+/** The solid pixels, nearest the lamp first, and the raster they come from. */
+interface SplatSolids {
+  readonly qx: Float64Array;
+  readonly qy: Float64Array;
+  readonly qh: Float64Array;
+  /** Raster index of each. */
+  readonly qk: Int32Array;
+  readonly inside: Uint8Array;
+  /** Scratch: per raster pixel, its centre's reach from this emitter sample. */
+  readonly centreReach: Float32Array;
+  readonly heights: Float32Array;
+  readonly width: number;
+  readonly step: number;
+  readonly left: number;
+  readonly top: number;
+}
+
+/** The polar table about one emitter sample; see `renderShadow`. */
+interface SplatTable {
+  readonly table: Float32Array;
+  readonly nR: number;
+  readonly nT: number;
+  readonly cosT: Float64Array;
+  readonly sinT: Float64Array;
+  readonly best: Float32Array;
+  readonly bestJ: Int32Array;
+  readonly lo: Int32Array;
+  readonly hi: Int32Array;
+}
+
+/**
+ * Per raster pixel, which corners of a bilinear read about its centre stay on
+ * its own piece: bit 0 the up-left quad, 1 up-right, 2 down-left, 3 down-right
+ * (0 on bare board). Worked out once: every emitter sample asks a dozen
+ * thousand times over.
+ */
+function insidePixels(ids: Int32Array, solid: Int32Array, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h);
+  for (const k of solid) {
+    const own = ids[k];
+    const x = k % w;
+    const y = (k - x) / w;
+    const l = x > 0 && ids[k - 1] === own;
+    const r = x < w - 1 && ids[k + 1] === own;
+    const u = y > 0 && ids[k - w] === own;
+    const d = y < h - 1 && ids[k + w] === own;
+    // Bit 4 marks the pixel solid even where no quad is whole.
+    let bits = 16;
+    if (l && u && ids[k - w - 1] === own) bits |= 1;
+    if (r && u && ids[k - w + 1] === own) bits |= 2;
+    if (l && d && ids[k + w - 1] === own) bits |= 4;
+    if (r && d && ids[k + w + 1] === own) bits |= 8;
+    out[k] = bits;
+  }
+  return out;
+}
+
+/**
+ * Deposit every solid pixel's reach into the table about emitter point `s`.
+ *
+ * Inside a piece the height is bilinear between the four surrounding pixel
+ * centres, so a sloped top is read where the ray actually is; where those
+ * centres are not all this piece's (its rim, a gap), the containing pixel
+ * stands in as a solid point at its own centre. The containing pixel's centre
+ * also bounds the read: where the top steps between angular bins finer than a
+ * pixel, the bilinear mix borrows the taller neighbour.
+ *
+ * A function of its own, on plain locals: this loop is most of a render, and
+ * read through a closure its arrays cost a good part of the time again.
+ */
+function splat(q: SplatSolids, t: SplatTable, s: Vec3): void {
+  const { qx, qy, qh, qk, inside, centreReach, heights, width: w, step, left, top } = q;
+  const { table, nR, nT, cosT, sinT, best, bestJ, lo, hi } = t;
+  const n = qx.length;
+  const sx = s.x;
+  const sy = s.y;
+  const sz = s.z;
+  const inv = 1 / step;
+  const tScale = nT / (2 * Math.PI);
+  for (let i = 0; i < n; i++) {
+    const dx = (qx[i] ?? 0) - sx;
+    const dy = (qy[i] ?? 0) - sy;
+    const h = qh[i] ?? 0;
+    centreReach[qk[i] ?? 0] = h >= sz ? BIG : (Math.sqrt(dx * dx + dy * dy) * sz) / (sz - h);
+  }
+  for (let i = 0; i < n; i++) {
+    const dx = (qx[i] ?? 0) - sx;
+    const dy = (qy[i] ?? 0) - sy;
+    const rq = Math.sqrt(dx * dx + dy * dy);
+    if (rq < 1e-9) continue;
+    const reach = centreReach[qk[i] ?? 0] ?? 0;
+    // A board point reads the solids strictly nearer than itself: this one
+    // counts from the first table radius at or past its centre.
+    const j = Math.ceil(rq * inv);
+    if (j >= nR) continue;
+    const th = fastAngle(dy, dx) * tScale;
+    // Half a pixel either side, as an angle: the rays through the middle of
+    // the square. Its full corner-to-corner extent smeared every rim pixel
+    // half a pixel sideways into the next bin and doubled the spill. (A hair
+    // more, so a ray exactly between two pixel centres — the axis-aligned
+    // ones through the lamp — is not lost to rounding.)
+    const half = ((0.5005 * step) / rq) * tScale;
+    const t0 = Math.ceil(th - half);
+    const t1 = Math.floor(th + half);
+    for (let tr = t0; tr <= t1; tr++) {
+      const tt = tr < 0 ? tr + nT : tr >= nT ? tr - nT : tr;
+      const idx = tt * nR + j;
+      if (reach <= (table[idx] ?? 0)) continue;
+      // A solid nearer on this ray already throws at least as far: this one
+      // cannot change any board point's verdict. (The pixel's own centre
+      // reach bounds what the ray reads in it.)
+      const near = (bestJ[tt] ?? 0) <= j;
+      const b = best[tt] ?? 0;
+      if (near && reach <= b) continue;
+      // Where the ray crosses the square, in pixels.
+      const gx = (sx + rq * (cosT[tt] ?? 0) - left) * inv;
+      const gy = (top - sy - rq * (sinT[tt] ?? 0)) * inv;
+      const ix = Math.floor(gx);
+      const iy = Math.floor(gy);
+      if (ix < 0 || ix >= w) continue;
+      const k = iy * w + ix;
+      const bits = inside[k] ?? 0;
+      if (bits === 0) continue;
+      let v = centreReach[k] ?? 0;
+      const right = gx - ix >= 0.5;
+      const down = gy - iy >= 0.5;
+      if ((bits & (down ? (right ? 8 : 4) : right ? 2 : 1)) !== 0) {
+        const x0 = right ? ix : ix - 1;
+        const y0 = down ? iy : iy - 1;
+        const tx = gx - 0.5 - x0;
+        const ty = gy - 0.5 - y0;
+        const c = y0 * w + x0;
+        const hh =
+          (1 - ty) * ((1 - tx) * (heights[c] ?? 0) + tx * (heights[c + 1] ?? 0)) +
+          ty * ((1 - tx) * (heights[c + w] ?? 0) + tx * (heights[c + w + 1] ?? 0));
+        const bl = hh >= sz ? BIG : (rq * sz) / (sz - hh);
+        if (bl < v) v = bl;
+      }
+      if (v > (table[idx] ?? 0)) {
+        table[idx] = v;
+        if (j < (lo[tt] ?? nR)) lo[tt] = j;
+        if (j > (hi[tt] ?? -1)) hi[tt] = j;
+      }
+      if (near && v > b) {
+        best[tt] = v;
+        bestJ[tt] = j;
+      }
+    }
+  }
+}
+
+/** Indices of `keys` in ascending order, ties by index. */
+function orderBy(keys: Float64Array): Int32Array {
+  // Sorting the keys with their index packed in is several times faster than
+  // a comparator over an index array, and this runs for every small window.
+  const n = keys.length;
+  let max = 0;
+  for (const v of keys) if (v > max) max = v;
+  // 2²⁴ buckets of key above 2²⁴ indices still fit a double exactly.
+  const scale = max > 0 ? (2 ** 24 - 1) / max : 0;
+  const base = 2 ** 24;
+  const packed = new Float64Array(n);
+  for (let i = 0; i < n; i++) packed[i] = Math.floor((keys[i] ?? 0) * scale) * base + i;
+  packed.sort();
+  return Int32Array.from(packed, (v) => v % base);
+}
+
+/**
+ * `atan2` in [0, 2π) to 2·10⁻⁸ (Abramowitz & Stegun 4.4.49): rays are never
+ * nearer than 10⁻⁴ apart, and looking up each board pixel's ray was a third
+ * of the simulation's time with the exact function.
+ */
+function fastAngle(y: number, x: number): number {
+  const ax = x < 0 ? -x : x;
+  const ay = y < 0 ? -y : y;
+  const steep = ay > ax;
+  const hi = steep ? ay : ax;
+  if (hi === 0) return 0;
+  const z = (steep ? ax : ay) / hi;
+  const q = z * z;
+  let a =
+    z *
+    (1 +
+      q *
+        (-0.3333314528 +
+          q *
+            (0.1999355085 +
+              q *
+                (-0.1420889944 +
+                  q * (0.1065626393 + q * (-0.07528964 + q * (0.0429096138 + q * (-0.0161657367 + q * 0.0028662257))))))));
+  if (steep) a = Math.PI / 2 - a;
+  if (x < 0) a = Math.PI - a;
+  return y < 0 ? 2 * Math.PI - a : a;
 }
 
 /**
