@@ -1,10 +1,19 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { licensePlugin } from './licenses.config.ts';
 
+// `base: './'` keeps every asset URL relative, so the built app works from any subpath
+// (GitHub Pages serves it from /shadow-picture/).
 export default defineConfig({
-  plugins: [react()],
+  base: './',
+  plugins: [react(), licensePlugin()],
+  // The solver's worker is started as a module (src/ui/useSolver.ts).
+  worker: { format: 'es' },
   build: {
     sourcemap: true,
+    // The 3D view's chunk (three.js, loaded lazily) is just over the default 500 kB warning,
+    // which would only repeat that on every build.
+    chunkSizeWarningLimit: 650,
   },
   test: {
     environment: 'happy-dom',
@@ -12,11 +21,18 @@ export default defineConfig({
     // trips whenever several heavy files run in parallel, which looks like a
     // correctness failure and is not one.
     testTimeout: 30_000,
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
-      include: ['src/core/**/*.ts', 'src/export/**/*.ts', 'src/io/**/*.ts'],
+      include: ['src/**/*.{ts,tsx}'],
+      // Tests, their helpers, and modules that hold only types.
+      exclude: [
+        'src/**/*.test.{ts,tsx}',
+        'src/core/mosaic.testutil.ts',
+        'src/export/testAssembly.ts',
+        'src/core/types.ts',
+      ],
     },
   },
 });

@@ -44,7 +44,12 @@ export default tseslint.config(
       // Recommended since ESLint 10; src/core/simulate.ts does not meet it yet.
       'no-useless-assignment': 'off',
       'no-console': ['warn', { allow: ['warn', 'error'] }],
-      'eqeqeq': ['error', 'always'],
+      eqeqeq: ['error', 'always'],
     },
+  },
+  {
+    files: ['scripts/**/*.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: { ecmaVersion: 2022, globals: { ...globals.node } },
   },
 );
