@@ -5,12 +5,14 @@
 
 import { chipLength, isNearRotationallySymmetric, makeChip } from './chips';
 import { type Candidate, type Cluster } from './cluster';
-import { area, bounds, centroid, closestPair, distanceToSegment, pointInRing } from './polygon';
+import { area, bounds, boundsOverlap, centroid, closestPair, distanceToSegment, pointInRing } from './polygon';
 import { binOfDirection } from './profile';
 import { uniform } from './random';
 import {
+  type Field,
   type GridSpec,
   type Mask,
+  type PixelBox,
   createMask,
   distanceTransform,
   gridAtResolution,
@@ -28,14 +30,6 @@ const FILL_PITCH_MM = 1;
 /** Chip shapes tried per hole; the largest that fits is kept. */
 const INNER_TRIES = 12;
 const CORE_SHARE = 0.3;
-
-/** Inclusive pixel bounds. */
-interface PixelBox {
-  readonly x0: number;
-  readonly y0: number;
-  readonly x1: number;
-  readonly y1: number;
-}
 
 /** A window of a board grid: same pixels, offset, so a small zone costs only its own size. */
 interface SubGrid {
@@ -64,6 +58,80 @@ function subGrid(grid: GridSpec, minX: number, minY: number, maxX: number, maxY:
       return { x: q.x - x0, y: q.y - y0 };
     },
   };
+}
+
+/** Pixels summed up together, along a row. */
+const SEGMENT_PX = 64;
+
+/**
+ * Where the free space is deepest. Each pass of the fill asks for the deepest
+ * spot anew after changing a small part of it; on a ceiling that is a scan of
+ * two million pixels a thousand times over, so the deepest of each short
+ * stretch of a row, and of each row, is kept and only what changed is read again.
+ */
+class Holes {
+  private readonly perRow: number;
+  private readonly tops: Float32Array;
+  private readonly rowTops: Float32Array;
+
+  constructor(private readonly field: Field) {
+    this.perRow = Math.ceil(field.width / SEGMENT_PX);
+    this.tops = new Float32Array(this.perRow * field.height);
+    this.rowTops = new Float32Array(field.height);
+    this.refresh({ x0: 0, y0: 0, x1: field.width - 1, y1: field.height - 1 });
+  }
+
+  /** Take in a change of the distances within `box`. */
+  refresh(box: PixelBox): void {
+    const { width, data } = this.field;
+    const last = Math.floor(box.x1 / SEGMENT_PX);
+    for (let y = box.y0; y <= box.y1; y++) {
+      for (let k = Math.floor(box.x0 / SEGMENT_PX); k <= last; k++) {
+        const end = y * width + Math.min(width, (k + 1) * SEGMENT_PX);
+        let top = 0;
+        for (let i = y * width + k * SEGMENT_PX; i < end; i++) top = Math.max(top, data[i] ?? 0);
+        this.tops[y * this.perRow + k] = top;
+      }
+      let rowTop = 0;
+      for (let s = y * this.perRow; s < (y + 1) * this.perRow; s++) rowTop = Math.max(rowTop, this.tops[s] ?? 0);
+      this.rowTops[y] = rowTop;
+    }
+  }
+
+  deepest(): number {
+    let top = 0;
+    for (const v of this.rowTops) if (v > top) top = v;
+    return top;
+  }
+
+  /** One of the pixels at least `depth` deep: the one `share` (0–1) of the way through them. */
+  pick(depth: number, share: number): number {
+    let count = 0;
+    this.visit(depth, () => {
+      count++;
+      return true;
+    });
+    let left = Math.floor(share * count);
+    let found = 0;
+    this.visit(depth, (i) => {
+      found = i;
+      return left-- > 0;
+    });
+    return found;
+  }
+
+  /** Call `f` for every pixel at least `depth` deep, row by row, until it returns false. */
+  private visit(depth: number, f: (i: number) => boolean): void {
+    const { width, height, data } = this.field;
+    for (let y = 0; y < height; y++) {
+      if ((this.rowTops[y] ?? 0) < depth) continue;
+      for (let k = 0; k < this.perRow; k++) {
+        if ((this.tops[y * this.perRow + k] ?? 0) < depth) continue;
+        const end = y * width + Math.min(width, (k + 1) * SEGMENT_PX);
+        for (let i = y * width + k * SEGMENT_PX; i < end; i++) if ((data[i] ?? 0) >= depth && !f(i)) return;
+      }
+    }
+  }
 }
 
 /** The same plane moved with a footprint, so the tilt stays put on the chip. */
@@ -115,28 +183,20 @@ export function fillCluster(s: Cluster, budget: number): void {
   const coreCap = Math.floor(CORE_SHARE * budget);
   let core = s.placed.filter((p) => isCore(s, p.piece.footprint)).length;
   const field = distanceTransform(free);
-  const dt = field.data;
-  // Distances only ever shrink, so a pixel too shallow to be a spot in the
-  // smallest hole still worth filling stays out for good.
+  const holes = new Holes(field);
+  const taken = (box: PixelBox, deepest: number): void => {
+    holes.refresh(shrinkDistance(field, free, box, deepest));
+  };
   const smallest = MIN_INRADIUS_MM * unit;
-  const least = 0.85 * ((smallest + s.gap) / pitch + 0.5);
-  let live: number[] = [];
-  for (let i = 0; i < dt.length; i++) if ((dt[i] ?? 0) >= least) live.push(i);
   for (let guard = 0; guard < 6 * budget + 60 && s.placed.length < budget; guard++) {
-    let max = 0;
-    live = live.filter((i) => {
-      const v = dt[i] ?? 0;
-      if (v > max) max = v;
-      return v >= least;
-    });
+    const max = holes.deepest();
     // The hole must hold a chip of inradius ≥ 2 mm (more where chips are
     // large: crumbs between them are only work) plus the gap all round.
     const hole = (max - 0.5) * pitch;
     if (hole < smallest + s.gap) break;
     // Any spot nearly as deep as the deepest, so the fill is not a lattice.
-    const spots = live.filter((i) => (dt[i] ?? 0) >= 0.85 * max);
-    const spot = spots[Math.floor(s.rng() * spots.length)] ?? 0;
-    const radius = ((dt[spot] ?? 0) - 0.5) * pitch;
+    const spot = holes.pick(0.85 * max, s.rng());
+    const radius = ((field.data[spot] ?? 0) - 0.5) * pitch;
     const centre = fg.world(spot % fg.width, Math.floor(spot / fg.width));
     let best: Candidate | null = null;
     for (let k = 0; k < INNER_TRIES; k++) {
@@ -153,7 +213,7 @@ export function fillCluster(s: Cluster, budget: number): void {
     }
     if (!best) {
       // Nothing fits here: close this spot so the next pass looks elsewhere.
-      shrinkDistance(field, free, blockDisc(free, fg, centre, Math.max(2 * pitch, 0.5 * radius)), max);
+      taken(blockDisc(free, fg, centre, Math.max(2 * pitch, 0.5 * radius)), max);
       continue;
     }
     const moved = nestle(s, best.ring);
@@ -165,7 +225,7 @@ export function fillCluster(s: Cluster, budget: number): void {
     s.place(best);
     const idx = s.placed.length - 1;
     s.grow(idx, s.growCap(idx), s.nearGap());
-    shrinkDistance(field, free, blockRing(free, fg, s.placed[idx]?.piece.footprint ?? best.ring, s.gap), max);
+    taken(blockRing(free, fg, s.placed[idx]?.piece.footprint ?? best.ring, s.gap), max);
   }
 }
 
@@ -251,7 +311,9 @@ function isCore(s: Cluster, ring: Ring): boolean {
 /** Slide a chip towards its nearest placed neighbour until 1–3 mm apart. */
 function nestle(s: Cluster, ring: Ring): Ring {
   let nearest: { d: number; from: Vec2; to: Vec2 } | null = null;
+  const box = bounds(ring);
   for (const p of s.placed) {
+    if (nearest && !boundsOverlap(box, p.box, nearest.d)) continue;
     const c = closestPair(ring, p.piece.footprint);
     if (!nearest || c.d < nearest.d) nearest = c;
   }

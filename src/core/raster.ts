@@ -383,25 +383,34 @@ export function distanceTransform(mask: Mask): Field {
   return out;
 }
 
+/** Inclusive pixel bounds. */
+export interface PixelBox {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
 /**
  * Bring a distance transform up to date after some pixels inside the box
  * `[x0, x1] × [y0, y1]` turned from `1` to `0`: exactly what
  * `distanceTransform(mask)` would now give, but only the neighbourhood the
  * new zeros can reach is worked out again. `maxDist` is the largest value in
  * `dt`; a pixel further than that from the box has something nearer already.
+ * Returns that neighbourhood, the only part of `dt` that can have changed.
  */
 export function shrinkDistance(
   dt: Field,
   mask: Mask,
-  box: { readonly x0: number; readonly y0: number; readonly x1: number; readonly y1: number },
+  box: PixelBox,
   maxDist: number,
-): void {
+): PixelBox {
   const pad = Math.ceil(maxDist) + 1;
   const x0 = Math.max(0, box.x0 - pad);
   const y0 = Math.max(0, box.y0 - pad);
   const x1 = Math.min(mask.width - 1, box.x1 + pad);
   const y1 = Math.min(mask.height - 1, box.y1 + pad);
-  if (x1 < x0 || y1 < y0) return;
+  if (x1 < x0 || y1 < y0) return { x0, y0, x1, y1 };
   const sq = windowDistanceSq(mask, 1, x0, y0, x1, y1);
   const ww = x1 - x0 + 1;
   for (let y = y0; y <= y1; y++) {
@@ -411,6 +420,7 @@ export function shrinkDistance(
       if (d < (dt.data[i] ?? 0)) dt.data[i] = d;
     }
   }
+  return { x0, y0, x1, y1 };
 }
 
 /** Morphological erosion by a disc of `radiusPx`, via the distance transform. */
