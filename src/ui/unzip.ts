@@ -21,9 +21,37 @@ export function isZip(bytes: Uint8Array): boolean {
   return bytes[0] === 0x50 && bytes[1] === 0x4b;
 }
 
+/**
+ * The most one entry may unpack to. A project file holds two pictures of at most 2048 px as data
+ * URLs, a few megabytes; the cap keeps a crafted archive from filling the tab's memory.
+ */
+export const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
+
+/** Inflates while counting, so an entry that lies about its size is stopped at the cap. */
 async function inflate(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
-  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = new Blob([data])
+    .stream()
+    .pipeThrough(new DecompressionStream('deflate-raw'))
+    .getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_ENTRY_BYTES) {
+      await reader.cancel();
+      throw new Error('The zip holds a file too big to open here.');
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out;
 }
 
 /**
@@ -51,6 +79,9 @@ export async function readZipEntry(
       const method = view.getUint16(at + 10, true);
       const crc = view.getUint32(at + 16, true);
       const size = view.getUint32(at + 20, true);
+      const unpacked = view.getUint32(at + 24, true);
+      if (size > MAX_ENTRY_BYTES || unpacked > MAX_ENTRY_BYTES)
+        throw new Error('The zip holds a file too big to open here.');
       const local = view.getUint32(at + 42, true);
       if (view.getUint32(local, true) !== LOCAL_ENTRY) throw new Error('The zip is damaged.');
       const from =
