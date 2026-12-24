@@ -30,15 +30,18 @@ import { Disclosure } from './kit/Disclosure';
 import { Segmented } from './kit/Segmented';
 import { lampProblems } from './lampRules';
 import { KitButton } from './KitButton';
+import { type FileKind } from './useFilePickers';
 import { type ThemeChoice } from './persist';
 import { QUICK_SIZES_MM } from './limits';
 import { type Look } from './prepare';
 import {
   BED_MARGIN_MM,
   DEFAULT_SETTINGS,
+  type Design,
   GNOMON_BEST_MM,
   GNOMON_RADIUS_MM,
   PRINTER_PRESETS,
+  type Printer,
   type Settings,
   changedCount,
   lampHeightFromGnomon,
@@ -59,11 +62,11 @@ export interface ControlsProps {
   readonly settings: Settings;
   /** The board, as wide and high as the picture makes it, and the lamp on it. */
   readonly scene: Scene;
-  readonly onChange: (patch: Partial<Settings>) => void;
+  readonly onChange: (patch: Partial<Design>) => void;
+  /** The printer is this browser's, not the picture's: Undo and a kit leave it alone. */
+  readonly onPrinter: (patch: Partial<Printer>) => void;
   readonly picture: PictureView | null;
   readonly silhouette: PictureView | null;
-  readonly pictureError: string | null;
-  readonly silhouetteError: string | null;
   readonly onPicture: (file: File) => void;
   readonly onSilhouette: (file: File) => void;
   /** A file dropped on a field that is not a picture. */
@@ -76,7 +79,8 @@ export interface ControlsProps {
   readonly onLookSilhouette: (look: Look) => void;
   readonly onInvertPicture: (invert: boolean) => void;
   readonly onInvertSilhouette: (invert: boolean) => void;
-  readonly onKit: (file: File) => void;
+  /** Ask for a file of this kind. */
+  readonly onChoose: (kind: FileKind) => void;
   readonly phone: boolean;
   readonly theme: ThemeChoice;
   readonly onTheme: (choice: ThemeChoice) => void;
@@ -159,11 +163,13 @@ export function Controls(props: ControlsProps): JSX.Element {
         kind="picture"
         hint="The shadow you want: a dark shape on a light ground. Drop it here or paste it."
         picture={picture}
+        onChoose={(): void => {
+          props.onChoose('picture');
+        }}
         onFile={props.onPicture}
         onLook={props.onLookPicture}
         onInvert={props.onInvertPicture}
         onReject={props.onPictureReject}
-        error={props.pictureError}
       />
       <p className="rail-examples">
         Or try an example:{' '}
@@ -188,7 +194,13 @@ export function Controls(props: ControlsProps): JSX.Element {
         </button>
       </p>
       <p className="rail-examples">
-        Or go on with one you made: <KitButton link onKit={props.onKit} />
+        Or go on with one you made:{' '}
+        <KitButton
+          link
+          onChoose={(): void => {
+            props.onChoose('kit');
+          }}
+        />
       </p>
     </section>
   );
@@ -202,12 +214,14 @@ export function Controls(props: ControlsProps): JSX.Element {
         kind="silhouette"
         hint="A second picture for the blocks themselves to form, seen with the lamp off."
         picture={silhouette}
+        onChoose={(): void => {
+          props.onChoose('silhouette');
+        }}
         onFile={props.onSilhouette}
         onLook={props.onLookSilhouette}
         onInvert={props.onInvertSilhouette}
         onReject={props.onSilhouetteReject}
         onClear={props.onClearSilhouette}
-        error={props.silhouetteError}
       />
     </section>
   );
@@ -325,7 +339,7 @@ function SizeSection({ settings, scene, onChange }: ControlsProps): JSX.Element 
   );
 }
 
-function PrinterGroup({ settings, onChange }: ControlsProps): JSX.Element {
+function PrinterGroup({ settings, onPrinter }: ControlsProps): JSX.Element {
   const { bedWidthMm, bedDepthMm, bedHeightMm } = settings;
   return (
     <Group title="Printer">
@@ -342,7 +356,7 @@ function PrinterGroup({ settings, onChange }: ControlsProps): JSX.Element {
               aria-label={`${String(side)} mm bed, ${String(height)} mm high`}
               aria-pressed={bedWidthMm === side && bedDepthMm === side && bedHeightMm === height}
               onClick={(): void => {
-                onChange({ bedWidthMm: side, bedDepthMm: side, bedHeightMm: height });
+                onPrinter({ bedWidthMm: side, bedDepthMm: side, bedHeightMm: height });
               }}
             >
               {side}
@@ -355,20 +369,18 @@ function PrinterGroup({ settings, onChange }: ControlsProps): JSX.Element {
           label="Bed width"
           unit="mm"
           value={bedWidthMm}
-          fallback={DEFAULT_SETTINGS.bedWidthMm}
           {...RANGES.bedWidthMm}
           onCommit={(v): void => {
-            onChange({ bedWidthMm: v });
+            onPrinter({ bedWidthMm: v });
           }}
         />
         <NumberField
           label="Bed depth"
           unit="mm"
           value={bedDepthMm}
-          fallback={DEFAULT_SETTINGS.bedDepthMm}
           {...RANGES.bedDepthMm}
           onCommit={(v): void => {
-            onChange({ bedDepthMm: v });
+            onPrinter({ bedDepthMm: v });
           }}
         />
         <NumberField
@@ -376,10 +388,9 @@ function PrinterGroup({ settings, onChange }: ControlsProps): JSX.Element {
           unit="mm"
           id={PRINT_HEIGHT_ID}
           value={bedHeightMm}
-          fallback={DEFAULT_SETTINGS.bedHeightMm}
           {...RANGES.bedHeightMm}
           onCommit={(v): void => {
-            onChange({ bedHeightMm: v });
+            onPrinter({ bedHeightMm: v });
           }}
         />
       </div>
@@ -389,13 +400,12 @@ function PrinterGroup({ settings, onChange }: ControlsProps): JSX.Element {
       <ChoiceSetting
         label="Paper for the template"
         value={settings.paper}
-        fallback={DEFAULT_SETTINGS.paper}
         options={[
           { value: 'a4', label: 'A4' },
           { value: 'letter', label: 'Letter' },
         ]}
         onChange={(paper): void => {
-          onChange({ paper });
+          onPrinter({ paper });
         }}
       />
     </Group>
@@ -436,17 +446,17 @@ function AppearanceChoice(props: ControlsProps): JSX.Element {
   );
 }
 
-/** A segmented setting with the kit's label, its changed dot and its way back. */
+/** A segmented setting with the kit's label and, where it has a default, its changed dot and way back. */
 function ChoiceSetting<T extends string>(props: {
   readonly label: string;
   readonly value: T;
-  readonly fallback: T;
+  readonly fallback?: T;
   readonly options: readonly { readonly value: T; readonly label: string }[];
   readonly blockedReason?: string | undefined;
   readonly onChange: (value: T) => void;
 }): JSX.Element {
-  const changed = props.value !== props.fallback;
-  const back = props.options.find((o) => o.value === props.fallback)?.label ?? props.fallback;
+  const { fallback } = props;
+  const changed = fallback !== undefined && props.value !== fallback;
   return (
     <div className="k-field">
       <span className="k-field__label" aria-hidden="true">
@@ -463,10 +473,10 @@ function ChoiceSetting<T extends string>(props: {
       />
       {changed && props.blockedReason === undefined && (
         <BackTo
-          words={back}
+          words={props.options.find((o) => o.value === fallback)?.label ?? fallback}
           name={props.label}
           onBack={(): void => {
-            props.onChange(props.fallback);
+            props.onChange(fallback);
           }}
         />
       )}

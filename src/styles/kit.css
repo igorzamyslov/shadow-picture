@@ -393,9 +393,9 @@
 .k-status__text {
   display: flex;
   flex-direction: column;
-  gap: var(--s-2);
+  gap: var(--s-6); /* the heading's focus ring reaches 5 px out: clear of the line under it */
   min-width: 0;
-  min-height: calc(var(--h1) * 1.2 + var(--s-2) + 18px);
+  min-height: calc(var(--h1) * 1.2 + var(--s-6) + 18px);
 }
 
 .k-status__title {
@@ -440,6 +440,59 @@
 
 .k-dialog::backdrop {
   background: var(--scrim-see);
+}
+
+.k-dialog__head {
+  display: flex;
+  flex: none;
+  gap: var(--s-12);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.k-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-20);
+}
+
+.k-dialog__foot {
+  flex: none;
+}
+
+/* Under 600 px a dialog is the whole screen: only what is between Close and the button scrolls. */
+@media (width < 600px) {
+  .k-dialog {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 0;
+  }
+
+  .k-dialog[open] {
+    gap: 0;
+  }
+
+  .k-dialog__head {
+    padding: var(--s-8) var(--s-8) var(--s-8) var(--s-20);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .k-dialog__body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--s-20);
+  }
+
+  .k-dialog__foot {
+    padding: var(--s-12) var(--s-20);
+    border-top: 1px solid var(--rule);
+  }
 }
 
 /* The page behind a modal stays where it was. */
@@ -539,10 +592,8 @@ html:has(dialog.k-dialog[open]) {
     height: var(--status-icon-phone);
   }
 
-  /* A phone wraps the heading, so the number in it is never cut off. */
   .k-status__title {
     font-size: var(--h1-phone);
-    white-space: normal;
   }
 
   .k-status__text {

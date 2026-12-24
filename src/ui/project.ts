@@ -5,6 +5,7 @@
  */
 
 import { type KitProject } from '../export/index';
+import { PlainError } from '../io/plainError';
 import { readSettings } from './persist';
 import { THRESHOLD } from './fieldRules';
 import { type Picture } from './picture';
@@ -37,6 +38,7 @@ export interface StoredPicture {
 }
 
 export interface OpenedProject {
+  /** With the printer the kit was made for. */
   readonly settings: Settings;
   readonly picture: StoredPicture;
   readonly silhouette: StoredPicture | null;
@@ -105,20 +107,20 @@ export function parseProject(text: string): OpenedProject {
   try {
     file = objectOf(JSON.parse(text));
   } catch {
-    throw new Error(NOT_A_KIT);
+    throw new PlainError(NOT_A_KIT);
   }
-  if (file?.['app'] !== PROJECT_APP) throw new Error(NOT_A_KIT);
+  if (file?.['app'] !== PROJECT_APP) throw new PlainError(NOT_A_KIT);
   const version = file['version'];
-  if (typeof version !== 'number') throw new Error(NOT_A_KIT);
-  if (version > PROJECT_VERSION) throw new Error(NEWER);
+  if (typeof version !== 'number') throw new PlainError(NOT_A_KIT);
+  if (version > PROJECT_VERSION) throw new PlainError(NEWER);
   const pictures = objectOf(file['pictures']);
   const looks = objectOf(file['looks']);
   const settings = objectOf(file['settings']);
   const picture = storedPicture(pictures?.['target'], looks?.['target']);
-  if (!picture || !settings) throw new Error(DAMAGED);
+  if (!picture || !settings) throw new PlainError(DAMAGED);
   const other = pictures?.['silhouette'];
   const silhouette = other === undefined ? null : storedPicture(other, looks?.['silhouette']);
-  if (other !== undefined && !silhouette) throw new Error(DAMAGED);
+  if (other !== undefined && !silhouette) throw new PlainError(DAMAGED);
   return { settings: readSettings(settings), picture, silhouette };
 }
 
@@ -134,9 +136,9 @@ export async function readProjectFile(file: Blob): Promise<OpenedProject> {
       (path) => /(?:^|\/)project\.json$/.test(path) && !path.startsWith('__MACOSX/'),
     );
   } catch {
-    throw new Error(DAMAGED);
+    throw new PlainError(DAMAGED);
   }
-  if (!entry) throw new Error(NO_PROJECT);
+  if (!entry) throw new PlainError(NO_PROJECT);
   return parseProject(new TextDecoder().decode(entry));
 }
 

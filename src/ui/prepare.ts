@@ -25,6 +25,9 @@ export interface Look {
   readonly keepMargins: boolean;
 }
 
+/** The look of a picture nobody has said anything about. */
+export const AS_GIVEN: Look = { threshold: 'auto', invert: false, keepMargins: false };
+
 export interface Split {
   /** Greys below this are the dark ones. */
   readonly threshold: number;
@@ -123,7 +126,12 @@ function groundOf({ width, height, data }: RasterImage): readonly number[] | nul
  * picture whose colours differ more than their brightness does (yellow on white, red on a green as
  * bright) the colour channel, or the distance from the ground's colour, that parts it best.
  */
-export function toneOf(image: RasterImage): { readonly tone: Tone; readonly threshold: number } {
+export function toneOf(image: RasterImage): {
+  readonly tone: Tone;
+  readonly threshold: number;
+  /** One colour all over, give or take its noise: there is no shape in it to part from a ground. */
+  readonly blank: boolean;
+} {
   const { width, height, data } = image;
   const size = width * height;
   const toneBy = (grey: (k: number) => number): Uint8Array => {
@@ -170,7 +178,7 @@ export function toneOf(image: RasterImage): { readonly tone: Tone; readonly thre
       threshold = 256 - threshold;
     }
   }
-  return { tone: { width, height, data: tone }, threshold };
+  return { tone: { width, height, data: tone }, threshold, blank: best.score === 0 };
 }
 
 /** The threshold a look comes to: `auto` turned round with the picture gives exactly the rest. */

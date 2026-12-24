@@ -196,7 +196,7 @@ describe('markup rules', () => {
       .sort();
     expect(files).toEqual(['ui/EmptyState.tsx', 'ui/KitDialog.tsx', 'ui/kit/StatusHeading.tsx']);
     // A modal dialog hides the page behind it, so its own title is the only heading then.
-    expect(sources.get('ui/KitDialog.tsx')).toContain('<Dialog labelledBy={titleId}');
+    expect(sources.get('ui/KitDialog.tsx')).toMatch(/<Dialog\s+labelledBy=\{titleId\}/);
     // App draws one of the two screens, never both.
     const app = sources.get('App.tsx') ?? '';
     expect(app).toMatch(/const stage = picture \? \(\s*<Stage[\s\S]*\) : \(\s*<EmptyState/);

@@ -445,6 +445,8 @@
 
 .notes__more {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
 }
 
 /*
@@ -550,13 +552,6 @@
 }
 
 /* ---- The Download dialog ---- */
-.kit-dialog__head {
-  display: flex;
-  gap: var(--s-12);
-  align-items: center;
-  justify-content: space-between;
-}
-
 .kit-dialog__title {
   margin: 0;
   font: 700 var(--h1) / 1.2 var(--font-display);
@@ -860,10 +855,6 @@
 
   .ws[data-sheet]:has(.k-sheet[data-open="true"]) .k-status__text {
     min-height: 0;
-  }
-
-  .k-dialog {
-    padding: var(--s-20);
   }
 
   .k-sheet .rail-body {

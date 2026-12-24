@@ -39,6 +39,8 @@ import {
   readPictureFile,
   smallSize,
 } from './io/imageLoader';
+import type * as Exporters from './export/index';
+import { PlainError, plainWords } from './io/plainError';
 import { baseName, zip } from './io/zip';
 import { Controls, PRINT_HEIGHT_ID } from './ui/Controls';
 import { EmptyState } from './ui/EmptyState';
@@ -47,7 +49,7 @@ import { Header } from './ui/Header';
 import { useHistory } from './ui/history';
 import { hasNativeUndo, historyKeyOf } from './ui/historyKeys';
 import { NOT_A_PICTURE, type PictureView } from './ui/ImageDrop';
-import { KitDialog } from './ui/KitDialog';
+import { KitDialog, type KitError } from './ui/KitDialog';
 import { Button } from './ui/kit/Button';
 import { Notice, type NoticeChoice } from './ui/kit/Notice';
 import { Sheet } from './ui/kit/Sheet';
@@ -62,11 +64,18 @@ import { type StoredPicture, kitFrom, makeProject, readProjectFile } from './ui/
 import { Readout } from './ui/Readout';
 import { type NoteAction } from './ui/reasonNotes';
 import {
+  DEFAULT_PRINTER,
   DEFAULT_SETTINGS,
+  type Design,
+  type Printer,
   type Settings,
   betterHeight,
   changeSettings,
+  designOf,
+  madeOn,
+  printerOf,
   resetKeys,
+  sameBed,
   sceneOf,
   silhouetteCluster,
   usableBed,
@@ -82,6 +91,7 @@ import {
   summarise,
 } from './ui/summary';
 import { useTheme } from './ui/theme';
+import { type FileKind, useFilePickers } from './ui/useFilePickers';
 import { lengthWords } from './ui/words';
 import { PHONE_QUERY, useMediaQuery } from './ui/useMediaQuery';
 import { useSolver } from './ui/useSolver';
@@ -123,24 +133,24 @@ const PAINT_MS = 30;
  */
 const QUIET_SOLVE_MS = 700;
 
-/** What is being made: everything Undo takes back and a kit's file holds. */
+/** What is being made: everything Undo takes back and opening a kit replaces. Not the printer. */
 interface Work {
   readonly picture: Picture | null;
   readonly silhouette: Picture | null;
-  readonly settings: Settings;
+  readonly design: Design;
 }
 
 /** The pictures each request was made from, so a result can say whose it is. */
 const INPUTS_OF = new WeakMap<SolveOptions, Pick<Work, 'picture' | 'silhouette'>>();
 
+const FILE_KINDS: readonly FileKind[] = ['picture', 'silhouette', 'kit'];
+
 /** The same picture the same way round; only how much of it counts as dark may differ. */
 const samePicture = (a: Picture | null, b: Picture | null): boolean =>
   a?.tone === b?.tone && a?.look.invert === b?.look.invert;
 
-type PrintSettings = Pick<Settings, 'bedWidthMm' | 'bedDepthMm' | 'bedHeightMm' | 'paper'>;
-
 /** What the kit is printed on, for the summary and the files alike. */
-function printOptions(assembly: Assembly, s: PrintSettings): BuildKitOptions {
+function printOptions(assembly: Assembly, s: Printer): BuildKitOptions {
   return {
     // A large picture needs no finer mesh than its own detail, and its files would be huge.
     meshPitchMm: meshPitchFor(assembly.scene),
@@ -149,14 +159,60 @@ function printOptions(assembly: Assembly, s: PrintSettings): BuildKitOptions {
   };
 }
 
-function kitOptions(assembly: Assembly, { picture, silhouette, settings }: Work): BuildKitOptions {
+function kitOptions(
+  assembly: Assembly,
+  { picture, silhouette }: Work,
+  settings: Settings,
+): BuildKitOptions {
   return {
     ...printOptions(assembly, settings),
     ...(picture ? { project: makeProject(settings, picture, silhouette) } : {}),
   };
 }
 
-const firstWork = (): Work => ({ picture: null, silhouette: null, settings: loadSettings() });
+const firstWork = (): Work => ({
+  picture: null,
+  silhouette: null,
+  design: designOf(loadSettings()),
+});
+
+/** What a file that could not be read is said to be, and what a person may do about it. */
+const UNREADABLE = "That picture couldn't be read. Try another file, or save it as a PNG first.";
+const UNREADABLE_KIT =
+  "Something in that kit couldn't be read. Try the zip you first downloaded, not a changed copy.";
+const NOT_COUNTED =
+  'Something went wrong while counting the blocks. Shuffle them, then download again.';
+const NOT_MADE = 'Something went wrong while making the files. Shuffle the blocks, then try again.';
+
+/** The exporters come on their own, and may not: the connection dropped, or the app was updated. */
+class DidNotLoad extends PlainError {}
+async function loadExport(): Promise<typeof Exporters> {
+  try {
+    return await import('./export/index');
+  } catch (e) {
+    console.error(e);
+    throw new DidNotLoad(
+      'A part of this page did not load. Check your connection and try again. If that does not help, reload the page. Your settings are kept, but you will have to choose the picture again.',
+    );
+  }
+}
+const kitError = (e: unknown, otherwise: string): KitError => ({
+  text: plainWords(e, otherwise),
+  reload: e instanceof DidNotLoad,
+});
+
+const BLANK_WORDS: Readonly<
+  Record<'picture' | 'silhouette', { readonly title: string; readonly line: string }>
+> = {
+  picture: {
+    title: 'This picture is one plain colour',
+    line: 'There is no shape in it for a shadow to draw. Choose one with a dark shape on a light ground.',
+  },
+  silhouette: {
+    title: 'This silhouette is one plain colour',
+    line: 'There is no shape in it for the blocks to form. Choose another one, or go on without it.',
+  },
+};
 
 async function readPicture(file: File): Promise<Picture> {
   return makePicture(file.name || 'Pasted picture', await readPictureFile(file));
@@ -187,11 +243,12 @@ function usePictureView(
 ): PictureView | null {
   return useMemo(() => {
     if (!picture || !prepared) return null;
-    const { name, originalUrl, seeThrough, look, tone, auto } = picture;
+    const { name, originalUrl, seeThrough, blank, look, tone, auto } = picture;
     return {
       name,
       originalUrl,
       seeThrough,
+      blank,
       look,
       threshold: prepared.threshold,
       hasMargins: prepared.hasMargins,
@@ -237,6 +294,10 @@ function useSeconds(running: boolean): number {
   return seconds;
 }
 
+/** "220 × 220 × 250 mm". */
+const bedWords = ({ bedWidthMm, bedDepthMm, bedHeightMm }: Printer): string =>
+  `${String(bedWidthMm)} × ${String(bedDepthMm)} × ${String(bedHeightMm)} mm`;
+
 /** A touch screen turns and zooms with fingers, not a wheel. */
 function coarsePointer(): boolean {
   return globalThis.matchMedia('(pointer: coarse)').matches;
@@ -251,13 +312,18 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
 export function App(): JSX.Element {
   const history = useHistory(firstWork);
   const { change, undo, redo, canUndo, canRedo } = history;
   const work = history.present;
-  const { picture, silhouette, settings } = work;
+  const { picture, silhouette, design } = work;
+  const [printer, setPrinter] = useState<Printer>(() => printerOf(loadSettings()));
+  const settings = useMemo(() => madeOn(design, printer), [design, printer]);
+  /** The printer the open kit was made for, and the picture it came with. */
+  const [kitPrinter, setKitPrinter] = useState<{
+    readonly printer: Printer;
+    readonly with: Picture;
+  } | null>(null);
   const [chosenView, setChosenView] = useState<StageView>('on');
   /** Why there is no 3D view, once that is known. */
   const [no3d, setNo3d] = useState<'webgl' | 'chunk' | null>(null);
@@ -273,13 +339,12 @@ export function App(): JSX.Element {
   } | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<KitError | null>(null);
+  /** Files that could not be read. Each stands until another is chosen, or the person goes on without. */
+  const [fileErrors, setFileErrors] = useState<Partial<Record<FileKind, string>>>({});
   /** What "Reset all" left behind: while it stands, the reset can be undone in its place. */
   const [resetWork, setResetWork] = useState<Work | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [pictureError, setPictureError] = useState<string | null>(null);
-  const [silhouetteError, setSilhouetteError] = useState<string | null>(null);
   const [hiddenNotes, setHiddenNotes] = useState<ReadonlySet<string>>(new Set());
   /** Where a file held over the page would go, while one is. */
   const [dragging, setDragging] = useState<'picture' | 'silhouette' | 'kit' | null>(null);
@@ -302,6 +367,8 @@ export function App(): JSX.Element {
    */
   const pictureChoice = useRef(0);
   const silhouetteChoice = useRef(0);
+  /** The Download dialog's count: only the one asked for last may land in it. */
+  const countChoice = useRef(0);
 
   useEffect(() => {
     saveSettings(settings);
@@ -415,8 +482,10 @@ export function App(): JSX.Element {
   // Lamp fields that do not go together cannot be solved: they wait for the person, with the fix.
   const [lampProblem] = useMemo(() => lampProblems(scene), [scene]);
   const lampOk = lampProblem === undefined;
+  /** A picture without a shape: nothing is worked out from it. */
+  const blank = picture?.blank ? 'picture' : silhouette?.blank ? 'silhouette' : null;
   const options = useMemo((): SolveOptions | null => {
-    if (!target || !lampOk) return null;
+    if (!target || !lampOk || blank) return null;
     const made: SolveOptions = {
       scene,
       target,
@@ -436,6 +505,7 @@ export function App(): JSX.Element {
     scene,
     target,
     lampOk,
+    blank,
     silhouetteBoard,
     tileStyle,
     mosaicClusterSize,
@@ -462,9 +532,9 @@ export function App(): JSX.Element {
   }, [options, request]);
 
   const patch = useCallback(
-    (p: Partial<Settings>, key?: string): void => {
+    (p: Partial<Design>, key?: string): void => {
       change((w) => {
-        const was = w.settings;
+        const was = madeOn(w.design, printer);
         // Switching to manual starts from where the solver last put the lamp.
         const lamp =
           p.autoLamp === false && was.autoLamp && lastAssembly
@@ -475,14 +545,14 @@ export function App(): JSX.Element {
             : {};
         const next = changeSettings(was, { ...p, ...lamp });
         const same = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === was[k]);
-        return same ? w : { ...w, settings: next };
+        return same ? w : { ...w, design: designOf(next) };
       }, key);
     },
-    [change, lastAssembly],
+    [change, lastAssembly, printer],
   );
   /** A field's own change: nudging one slider or number is one step back, not twenty. */
   const patchField = useCallback(
-    (p: Partial<Settings>): void => {
+    (p: Partial<Design>): void => {
       const numbers = Object.values(p).every((v) => typeof v === 'number');
       patch(p, numbers ? Object.keys(p).join() : undefined);
     },
@@ -496,11 +566,17 @@ export function App(): JSX.Element {
     [patch],
   );
 
+  const setFileError = useCallback((kind: FileKind, text: string | null): void => {
+    setFileErrors(({ [kind]: _was, ...rest }) =>
+      text === null ? rest : { ...rest, [kind]: text },
+    );
+  }, []);
+
   const loadPicture = useCallback(
     (file: File): void => {
       const choice = ++pictureChoice.current;
-      setPictureError(null);
-      setOpenError(null);
+      setFileError('picture', null);
+      setFileError('kit', null);
       preloadViewer();
       readPicture(file).then(
         (p) => {
@@ -509,29 +585,31 @@ export function App(): JSX.Element {
           setHiddenNotes(new Set());
         },
         (e: unknown) => {
-          if (choice === pictureChoice.current) setPictureError(message(e));
+          const text = plainWords(e, UNREADABLE);
+          if (choice === pictureChoice.current) setFileError('picture', text);
         },
       );
     },
-    [change],
+    [change, setFileError],
   );
 
   const loadSilhouette = (file: File): void => {
     const choice = ++silhouetteChoice.current;
-    setSilhouetteError(null);
+    setFileError('silhouette', null);
     readPicture(file).then(
       (p) => {
         if (choice === silhouetteChoice.current) change((w) => ({ ...w, silhouette: p }));
       },
       (e: unknown) => {
-        if (choice === silhouetteChoice.current) setSilhouetteError(message(e));
+        const text = plainWords(e, UNREADABLE);
+        if (choice === silhouetteChoice.current) setFileError('silhouette', text);
       },
     );
   };
 
   const removeSilhouette = (): void => {
     silhouetteChoice.current++;
-    setSilhouetteError(null);
+    setFileError('silhouette', null);
     change((w) => (w.silhouette ? { ...w, silhouette: null } : w));
   };
 
@@ -539,53 +617,62 @@ export function App(): JSX.Element {
     pictureChoice.current++;
     silhouetteChoice.current++;
     preloadViewer();
-    setPictureError(null);
-    setSilhouetteError(null);
-    setOpenError(null);
+    setFileErrors({});
     setHiddenNotes(new Set());
     const head = examplePicture('Head (example)', headExample());
     const heart = withHeart ? examplePicture('Heart (example)', heartExample()) : null;
     change((w) => ({ ...w, picture: head, silhouette: heart }));
   };
 
-  /** A kit replaces the pictures and the settings together, as one step that Undo takes back. */
+  /**
+   * A kit replaces the pictures and the design together, as one step that Undo takes back. Not the
+   * printer: it may have been made for somebody else's. A note offers that one.
+   */
   const openKit = useCallback(
     (file: File): void => {
       const choice = ++pictureChoice.current;
       silhouetteChoice.current++;
-      setPictureError(null);
-      setSilhouetteError(null);
-      setOpenError(null);
+      setFileErrors({});
       preloadViewer();
-      const open = async (): Promise<Work> => {
+      const open = async (): Promise<{ readonly work: Work; readonly madeFor: Printer }> => {
         const kit = await readProjectFile(file);
         const [main, other] = await Promise.all([
           storedPicture(kit.picture),
           kit.silhouette ? storedPicture(kit.silhouette) : null,
         ]);
-        return { picture: main, silhouette: other, settings: kit.settings };
+        return {
+          work: { picture: main, silhouette: other, design: designOf(kit.settings) },
+          madeFor: printerOf(kit.settings),
+        };
       };
       open().then(
         (opened) => {
           if (choice !== pictureChoice.current) return;
-          change(() => opened);
+          change(() => opened.work);
+          const { picture: main } = opened.work;
+          setKitPrinter(main && { printer: opened.madeFor, with: main });
           setHiddenNotes(new Set());
         },
         (e: unknown) => {
-          if (choice === pictureChoice.current) setOpenError(message(e));
+          const text = plainWords(e, UNREADABLE_KIT);
+          if (choice === pictureChoice.current) setFileError('kit', text);
         },
       );
     },
-    [change],
+    [change, setFileError],
   );
+
+  const files = useFilePickers((kind, file) => {
+    if (kind === 'picture') loadPicture(file);
+    else if (kind === 'silhouette') loadSilhouette(file);
+    else openKit(file);
+  });
 
   const stepBack = useCallback((step: () => void): void => {
     // A file still being read must not land on top of what was gone back to.
     pictureChoice.current++;
     silhouetteChoice.current++;
-    setPictureError(null);
-    setSilhouetteError(null);
-    setOpenError(null);
+    setFileErrors({});
     step();
   }, []);
 
@@ -604,6 +691,11 @@ export function App(): JSX.Element {
       document.removeEventListener('keydown', onKey);
     };
   }, [undo, redo, canUndo, canRedo, stepBack]);
+
+  // A new error is over the view: the stage goes back to where it can be seen.
+  useEffect(() => {
+    if (Object.keys(fileErrors).length > 0) stageRef.current?.scrollTo({ top: 0 });
+  }, [fileErrors]);
 
   // The first picture replaces the whole stage, and the button that chose it: the keyboard moves
   // to the heading that says what is happening. Redo in the header stays put and keeps it.
@@ -652,7 +744,7 @@ export function App(): JSX.Element {
       const file = pictureFrom(e.dataTransfer);
       if (kit) openKit(kit);
       else if (file) loadPicture(file);
-      else setPictureError(NOT_A_PICTURE);
+      else setFileError('picture', NOT_A_PICTURE);
     };
     const paste = (e: ClipboardEvent): void => {
       if (isTyping(e.target)) return;
@@ -678,7 +770,7 @@ export function App(): JSX.Element {
       window.removeEventListener('dragend', end);
       document.removeEventListener('paste', paste);
     };
-  }, [loadPicture, openKit]);
+  }, [loadPicture, openKit, setFileError]);
 
   // Export only what the user is looking at *and* asked for: the result of the
   // current inputs (same request object), with nothing newer in flight and no
@@ -720,6 +812,7 @@ export function App(): JSX.Element {
 
   const downloadBlocked = ((): string | undefined => {
     if (!picture) return 'Choose a picture first.';
+    if (blank) return `The ${blank} is one plain colour, so there is no shape to make.`;
     if (lampProblem) return 'The lamp needs a change first.';
     if (failure) return "The blocks couldn't be worked out.";
     if (!current) return 'Wait until the blocks are worked out.';
@@ -734,15 +827,14 @@ export function App(): JSX.Element {
     if (!countable) return undefined;
     let wanted = true;
     const t = setTimeout(() => {
-      import('./export/index').then(
-        (kit) => {
-          if (!wanted) return;
-          const print = printOptions(countable, { bedWidthMm, bedDepthMm, bedHeightMm, paper });
-          setCounted({ for: countable, kit: kit.summariseKit(countable, print) });
-        },
-        // The Download dialog asks again, and says so if it fails.
-        () => undefined,
-      );
+      const count = async (): Promise<void> => {
+        const kit = await loadExport();
+        if (!wanted) return;
+        const print = printOptions(countable, { bedWidthMm, bedDepthMm, bedHeightMm, paper });
+        setCounted({ for: countable, kit: kit.summariseKit(countable, print) });
+      };
+      // The Download dialog asks again, and says so if it fails.
+      count().catch(console.error);
     }, COUNT_AFTER_MS);
     return (): void => {
       wanted = false;
@@ -752,16 +844,21 @@ export function App(): JSX.Element {
 
   const openDownload = (): void => {
     if (!current) return;
+    const choice = ++countChoice.current;
     setKitFor(current);
     setKitSummary(null);
     setDownloadError(null);
-    // Lazy: the exporters are heavy and only needed from here on.
-    import('./export/index').then(
-      (kit) => {
-        setKitSummary(kit.summariseKit(current, kitOptions(current, work)));
+    const count = async (): Promise<KitSummary> => {
+      const kit = await loadExport();
+      return kit.summariseKit(current, kitOptions(current, work, settings));
+    };
+    count().then(
+      (counted) => {
+        if (choice === countChoice.current) setKitSummary(counted);
       },
       (e: unknown) => {
-        setDownloadError(message(e));
+        const error = kitError(e, NOT_COUNTED);
+        if (choice === countChoice.current) setDownloadError(error);
       },
     );
   };
@@ -772,19 +869,19 @@ export function App(): JSX.Element {
     setDownloadError(null);
     setDownloaded(null);
     try {
-      const kit = await import('./export/index');
+      const kit = await loadExport();
       await new Promise((resolve) => setTimeout(resolve, PAINT_MS));
       const base = `${baseName(picture.name)}-shadow-kit`;
       const archive = zip(
         kit
-          .buildKit(current, kitOptions(current, work))
+          .buildKit(current, kitOptions(current, work, settings))
           .map((f) => ({ name: `${base}/${f.name}`, data: f.content })),
       );
       downloadBlob(new Blob([archive], { type: 'application/zip' }), `${base}.zip`);
       setDownloaded({ file: `${base}.zip`, for: current });
       setKitFor(null);
     } catch (e) {
-      setDownloadError(message(e));
+      setDownloadError(kitError(e, NOT_MADE));
     } finally {
       setSaving(false);
     }
@@ -799,14 +896,24 @@ export function App(): JSX.Element {
   const otherInputs = otherPicture || !samePicture(shownInputs?.silhouette ?? null, silhouette);
   const newPicture = pending && otherInputs;
   // A silhouette that failed leaves the blocks of the picture in view; another picture's go.
-  const shown = failure && otherPicture ? null : solver.result;
+  const shown = (failure || blank) && otherPicture ? null : solver.result;
 
   // The person has looked at how the picture is read: the app's guess no longer needs saying.
-  const lookAt = (which: 'picture' | 'silhouette', next: (look: Look) => Look): void => {
+  const lookAt = (
+    which: 'picture' | 'silhouette',
+    next: (look: Look) => Look,
+    key?: string,
+  ): void => {
     change((w) => {
       const was = w[which];
       return was ? { ...w, [which]: { ...was, look: next(was.look), guessedInvert: false } } : w;
-    }, `${which}-look`);
+    }, key);
+  };
+  /** Nudging what counts as dark is one step back; a tick of a box is a step of its own. */
+  const setLook = (which: 'picture' | 'silhouette', look: Look): void => {
+    const was = work[which]?.look.threshold;
+    const nudged = typeof look.threshold === 'number' && look.threshold !== was;
+    lookAt(which, () => look, nudged ? `${which}-threshold` : undefined);
   };
   const invert = (which: 'picture' | 'silhouette', to: boolean): void => {
     lookAt(which, (look) => turned(look, to));
@@ -855,11 +962,7 @@ export function App(): JSX.Element {
     'default-printer': {
       label: 'Use the usual printer size',
       onClick: (): void => {
-        patch({
-          bedWidthMm: DEFAULT_SETTINGS.bedWidthMm,
-          bedDepthMm: DEFAULT_SETTINGS.bedDepthMm,
-          bedHeightMm: DEFAULT_SETTINGS.bedHeightMm,
-        });
+        setPrinter({ ...DEFAULT_PRINTER, paper });
       },
     },
   };
@@ -869,7 +972,20 @@ export function App(): JSX.Element {
   let line: string | undefined;
   /** What the heading asks for, beside it. */
   let choices: readonly NoticeChoice[] = [];
-  if (lampProblem) {
+  if (blank) {
+    tone = 'error';
+    ({ title, line } = BLANK_WORDS[blank]);
+    choices = [
+      {
+        label: `Choose another ${blank}`,
+        leads: true,
+        onClick: (): void => {
+          files.choose(blank);
+        },
+      },
+      ...(blank === 'silhouette' ? [fixes['remove-silhouette']] : []),
+    ];
+  } else if (lampProblem) {
     tone = 'warn';
     title = 'The lamp needs a change first';
     line = lampProblem.text;
@@ -931,21 +1047,21 @@ export function App(): JSX.Element {
         break;
     }
   };
-  const noteChoice = (action: NoteAction | undefined): NoticeChoice | undefined =>
-    action && {
-      label: action.label,
-      leads: action.kind === 'show-printer',
-      onClick: (): void => {
-        runNote(action);
-      },
-    };
+  const noteChoice = (action: NoteAction): NoticeChoice => ({
+    label: action.label,
+    leads: action.kind === 'show-printer',
+    onClick: (): void => {
+      runNote(action);
+    },
+  });
 
   const hideNote = (key: string) => (): void => {
     setHiddenNotes((was) => new Set([...was, key]));
   };
-  const notes: StageNote[] = [];
+  /** Every note that holds; the ones hidden are left out where they are drawn. */
+  const allNotes: StageNote[] = [];
   if (shownDownload !== null) {
-    notes.push({
+    allNotes.push({
       key: 'downloaded',
       tone: 'info',
       title: 'Kit downloaded.',
@@ -955,26 +1071,50 @@ export function App(): JSX.Element {
       },
     });
   }
-  if (picture?.guessedInvert && !hiddenNotes.has('inverted')) {
-    notes.push({
+  if (
+    kitPrinter !== null &&
+    picture?.tone === kitPrinter.with.tone &&
+    !sameBed(kitPrinter.printer, printer)
+  ) {
+    const key = `kit-printer ${bedWords(kitPrinter.printer)} ${bedWords(printer)}`;
+    allNotes.push({
+      key,
+      tone: 'info',
+      title: `This kit was made for a ${bedWords(kitPrinter.printer)} printer.`,
+      text: `The blocks shown are for yours, ${bedWords(printer)}, so they may differ from the ones in the kit.`,
+      choices: [
+        {
+          label: 'Use that printer',
+          onClick: (): void => {
+            setPrinter({ ...kitPrinter.printer, paper });
+          },
+        },
+      ],
+      onHide: hideNote(key),
+    });
+  }
+  if (picture?.guessedInvert) {
+    allNotes.push({
       key: 'inverted',
       tone: 'info',
       title: 'Light on dark?',
       text: 'This picture looks like a light shape on a dark ground, so it was inverted.',
-      secondary: {
-        label: 'Keep it as it was',
-        onClick: (): void => {
-          invert('picture', false);
+      choices: [
+        {
+          label: 'Keep it as it was',
+          onClick: (): void => {
+            invert('picture', false);
+          },
         },
-      },
+      ],
       onHide: hideNote('inverted'),
     });
   }
   // A shape cut out of a large page can itself be small.
   const smallShape = preparedPicture?.trimmed ? smallSize(preparedPicture.mask) : null;
   const small = picture?.small ?? smallShape;
-  if (small && !hiddenNotes.has('small')) {
-    notes.push({
+  if (small && !blank) {
+    allNotes.push({
       key: 'small',
       tone: 'info',
       title: 'This picture is very small.',
@@ -982,8 +1122,8 @@ export function App(): JSX.Element {
       onHide: hideNote('small'),
     });
   }
-  if (no3d !== null && !hiddenNotes.has('no-3d')) {
-    notes.push({
+  if (no3d !== null) {
+    allNotes.push({
       key: 'no-3d',
       tone: 'info',
       title: 'The shadow is shown flat.',
@@ -994,17 +1134,15 @@ export function App(): JSX.Element {
       onHide: hideNote('no-3d'),
     });
   }
-  if (summary && !failure && !lampProblem && !newPicture) {
+  if (summary && !blank && !failure && !lampProblem && !newPicture) {
     for (const n of summary.notes) {
       const key = noteKey(n);
-      if (hiddenNotes.has(key)) continue;
-      notes.push({
+      allNotes.push({
         key,
         tone: 'warn',
         title: n.title,
         text: n.text,
-        primary: noteChoice(n.action),
-        secondary: noteChoice(n.other),
+        choices: [n.action, n.other].filter((a) => a !== undefined).map(noteChoice),
         onHide: hideNote(key),
       });
     }
@@ -1016,9 +1154,9 @@ export function App(): JSX.Element {
   const heightSaid =
     lastAssembly?.reasons.some((r) => r.code === 'printer-too-low' || r.code === 'lamp-too-high') ??
     false;
-  if (better !== null && picture && !lampProblem && !heightSaid && !hiddenNotes.has(heightKey)) {
+  if (better !== null && picture && !blank && !lampProblem && !heightSaid) {
     const low = settings.lampHeightMm < better;
-    notes.push({
+    allNotes.push({
       key: heightKey,
       tone: 'info',
       title: low ? 'Your light is low for this size.' : 'Your light is high for this size.',
@@ -1027,15 +1165,18 @@ export function App(): JSX.Element {
           ? ' A low light needs more blocks, farther from the bulb.'
           : ' A high light needs taller blocks and more filament.'
       }`,
-      secondary: {
-        label: `Use ${lengthWords(better)}`,
-        onClick: (): void => {
-          patch({ autoHeight: true });
+      choices: [
+        {
+          label: `Use ${lengthWords(better)}`,
+          onClick: (): void => {
+            patch({ autoHeight: true });
+          },
         },
-      },
+      ],
       onHide: hideNote(heightKey),
     });
   }
+  const notes = allNotes.filter((n) => !hiddenNotes.has(n.key));
   const silhouetteChip: OutlineChip[] =
     silhouette !== null
       ? [
@@ -1056,6 +1197,38 @@ export function App(): JSX.Element {
     ? ''
     : `${coarse ? 'Tap' : 'Click'} the picture to place the lamp. `;
 
+  // Where the next step is, whatever the rail is scrolled to: an error in it can be far off screen.
+  const banner = FILE_KINDS.map((kind) => {
+    const text = fileErrors[kind];
+    if (text === undefined) return null;
+    const goOn = (): void => {
+      setFileError(kind, null);
+      focusStatus();
+    };
+    const chooseAnother = {
+      label: kind === 'kit' ? 'Open another kit' : `Choose another ${kind}`,
+      onClick: (): void => {
+        files.choose(kind);
+      },
+    };
+    return (
+      <Notice
+        key={kind}
+        tone="error"
+        title={`The ${kind} couldn't be opened.`}
+        choices={[
+          chooseAnother,
+          {
+            label: kind === 'silhouette' && !silhouette ? 'Go on without one' : 'Keep what is here',
+            onClick: goOn,
+          },
+        ]}
+      >
+        {text}
+      </Notice>
+    );
+  });
+
   const stage = picture ? (
     <Stage
       tone={tone}
@@ -1070,6 +1243,7 @@ export function App(): JSX.Element {
           icon={c.label === fixes.retry.label ? 'refresh' : undefined}
           onClick={(): void => {
             c.onClick();
+            if (c.leads) return;
             // The button goes with the problem: the heading says what came of it.
             focusStatus();
           }}
@@ -1080,21 +1254,16 @@ export function App(): JSX.Element {
       view={view}
       onView={setChosenView}
       no3d={no3d === null ? undefined : 'The 3D view is not available here.'}
-      banner={
-        openError !== null ? (
-          <Notice
-            tone="error"
-            title="The kit couldn't be opened."
-            onClose={(): void => {
-              setOpenError(null);
-              focusStatus();
-            }}
-          >
-            {openError}
-          </Notice>
-        ) : null
+      banner={banner}
+      notes={
+        <StageNotes
+          notes={notes}
+          hidden={allNotes.length - notes.length}
+          onShowHidden={(): void => {
+            setHiddenNotes(new Set());
+          }}
+        />
       }
-      notes={<StageNotes notes={notes} />}
       viewer={
         <>
           {no3d === null && (
@@ -1167,10 +1336,14 @@ export function App(): JSX.Element {
     />
   ) : (
     <EmptyState
-      onFile={loadPicture}
+      onChoose={(): void => {
+        files.choose('picture');
+      }}
       onExample={loadExample}
-      onKit={openKit}
-      error={pictureError ?? openError}
+      onKit={(): void => {
+        files.choose('kit');
+      }}
+      error={fileErrors.picture ?? fileErrors.kit ?? null}
     />
   );
 
@@ -1179,23 +1352,28 @@ export function App(): JSX.Element {
       settings={settings}
       scene={scene}
       onChange={patchField}
+      onPrinter={(p): void => {
+        setPrinter({ ...printer, ...p });
+      }}
       picture={pictureView}
       silhouette={silhouetteView}
-      pictureError={picture ? pictureError : null}
-      silhouetteError={silhouetteError}
       onPicture={loadPicture}
       onSilhouette={loadSilhouette}
       onClearSilhouette={removeSilhouette}
-      onPictureReject={setPictureError}
-      onSilhouetteReject={setSilhouetteError}
+      onPictureReject={(text): void => {
+        setFileError('picture', text);
+      }}
+      onSilhouetteReject={(text): void => {
+        setFileError('silhouette', text);
+      }}
       onExample={loadExample}
-      onKit={openKit}
+      onChoose={files.choose}
       onShuffle={shuffle}
       onLookPicture={(look): void => {
-        lookAt('picture', () => look);
+        setLook('picture', look);
       }}
       onLookSilhouette={(look): void => {
-        lookAt('silhouette', () => look);
+        setLook('silhouette', look);
       }}
       onInvertPicture={(to): void => {
         invert('picture', to);
@@ -1207,7 +1385,7 @@ export function App(): JSX.Element {
       theme={theme.choice}
       onTheme={theme.setChoice}
       onReset={(): void => {
-        const reset = { ...work, settings: resetKeys(settings) };
+        const reset = { ...work, design: designOf(resetKeys(settings)) };
         change(() => reset);
         setResetWork(reset);
       }}
@@ -1291,6 +1469,7 @@ export function App(): JSX.Element {
           }}
         />
       )}
+      {files.inputs}
       {dragging !== null && (
         <div className="dropzone" aria-hidden="true">
           <span className="k-pill">

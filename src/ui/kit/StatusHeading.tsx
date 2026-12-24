@@ -1,7 +1,7 @@
 /**
  * The stage's status: a tone's round icon, the page's one h1 and a muted line; controls to the right
- * (the insert generator's StatusHeading). The title is one line, cut with an ellipsis, the whole of
- * it in a `title` (on a phone it wraps, so the number in it is never cut).
+ * (the insert generator's StatusHeading). The title wraps: it is longest exactly when something is
+ * wrong, and an ellipsis there hides what.
  */
 
 import { type JSX, type ReactNode } from 'react';
@@ -34,7 +34,7 @@ export function StatusHeading({ tone, title, line, extra }: StatusHeadingProps):
           <Icon name={TONE_ICON[tone]} size={20} />
         </span>
         <div className="k-status__text">
-          <h1 id={STATUS_TITLE_ID} className="k-status__title ellipsis" title={title} tabIndex={-1}>
+          <h1 id={STATUS_TITLE_ID} className="k-status__title" tabIndex={-1}>
             {title}
           </h1>
           {line !== undefined && <span className="k-status__line">{line}</span>}

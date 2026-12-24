@@ -31,9 +31,13 @@ export function historyKeyOf(e: KeyPress): HistoryKey | null {
 
 const NO_NATIVE_UNDO = new Set(['button', 'checkbox', 'file', 'radio', 'range']);
 
-/** Whether the focus is somewhere that has its own undo: there the keys belong to the field. */
+/**
+ * Whether the focus is somewhere that has its own undo: there the keys belong to the field. A number
+ * box has one only while something typed in it waits to be taken (`data-committed` in Fields.tsx).
+ */
 export function hasNativeUndo(target: EventTarget | null): boolean {
-  if (target instanceof HTMLInputElement) return !NO_NATIVE_UNDO.has(target.type);
+  if (target instanceof HTMLInputElement)
+    return !NO_NATIVE_UNDO.has(target.type) && target.dataset['committed'] === undefined;
   return (
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement ||

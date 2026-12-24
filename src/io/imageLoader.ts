@@ -1,4 +1,5 @@
 import { type Mask, type RasterImage } from '../core/raster';
+import { PlainError } from './plainError';
 
 /**
  * The longer side of a picture as it is worked with. A drawing (SVG) is drawn at exactly this.
@@ -111,7 +112,7 @@ export async function loadImageFromFile(file: Blob, name = ''): Promise<HTMLImag
         resolve(img);
       };
       img.onerror = (): void => {
-        reject(new Error(`${name || 'That file'} isn't a picture this browser can open.`));
+        reject(new PlainError(`${name || 'That file'} isn't a picture this browser can open.`));
       };
       img.src = url;
     });
@@ -207,14 +208,14 @@ function drawn(
   const naturalW = img.naturalWidth;
   const naturalH = img.naturalHeight;
   if (naturalW === 0 || naturalH === 0) {
-    throw new Error('That picture is empty.');
+    throw new PlainError('That picture is empty.');
   }
   const scale = Math.min(1, maxSize / Math.max(naturalW, naturalH));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(naturalW * scale));
   canvas.height = Math.max(1, Math.round(naturalH * scale));
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('This browser cannot read pictures.');
+  if (!ctx) throw new PlainError('This browser cannot read pictures.');
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return { canvas, ctx };
 }

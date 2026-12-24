@@ -1,7 +1,8 @@
 /**
- * A banner: a bold lead, its words and up to two pills (the insert generator's Notice). A note can
- * be hidden with its ×; an error cannot unless it blocks nothing. An error is an alert: it is read
- * out the moment it appears.
+ * A banner: a bold lead, its words and up to two pills (the insert generator's Notice). The pills
+ * are secondary: the page's one primary button is Download. A note can be hidden with its ×; an
+ * error has none, because it says why the next step is stuck. An error is an alert: it is read out
+ * the moment it appears.
  */
 
 import { type JSX, type ReactNode } from 'react';
@@ -19,19 +20,11 @@ export interface NoticeProps {
   /** Said in bold first. */
   readonly title: string;
   readonly children?: ReactNode;
-  readonly primary?: NoticeChoice | undefined;
-  readonly secondary?: NoticeChoice | undefined;
+  readonly choices?: readonly NoticeChoice[];
   readonly onClose?: (() => void) | undefined;
 }
 
-export function Notice({
-  tone,
-  title,
-  children,
-  primary,
-  secondary,
-  onClose,
-}: NoticeProps): JSX.Element {
+export function Notice({ tone, title, children, choices = [], onClose }: NoticeProps): JSX.Element {
   return (
     <div
       className="k-notice"
@@ -39,21 +32,16 @@ export function Notice({
       data-tone={tone}
       data-closable={onClose ? 'true' : undefined}
     >
-      <p className="k-notice__text">
+      <div className="k-notice__text">
         <strong>{title}</strong> {children}
-      </p>
-      {(primary ?? secondary) && (
+      </div>
+      {choices.length > 0 && (
         <span className="k-notice__actions">
-          {primary && (
-            <Button variant="primary" onClick={primary.onClick}>
-              {primary.label}
+          {choices.map((c) => (
+            <Button key={c.label} variant="secondary" onClick={c.onClick}>
+              {c.label}
             </Button>
-          )}
-          {secondary && (
-            <Button variant="secondary" onClick={secondary.onClick}>
-              {secondary.label}
-            </Button>
-          )}
+          ))}
         </span>
       )}
       {onClose && (

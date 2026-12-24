@@ -83,7 +83,41 @@ export const PRINTER_PRESETS = [
   { side: 350, height: 350 },
 ] as const;
 
-type Bed = Pick<Settings, 'bedWidthMm' | 'bedDepthMm' | 'bedHeightMm'>;
+const BED_KEYS = ['bedWidthMm', 'bedDepthMm', 'bedHeightMm'] as const;
+
+type Bed = Pick<Settings, (typeof BED_KEYS)[number]>;
+
+/**
+ * The person's own machine and its paper. They belong to this browser: a kit from somebody else
+ * does not replace them, and Undo, which takes back what was done to the picture, leaves them be.
+ */
+export type Printer = Bed & Pick<Settings, 'paper'>;
+/** The rest: what Undo takes back and what opening a kit replaces. */
+export type Design = Omit<Settings, keyof Printer>;
+
+export function printerOf({ bedWidthMm, bedDepthMm, bedHeightMm, paper }: Printer): Printer {
+  return { bedWidthMm, bedDepthMm, bedHeightMm, paper };
+}
+
+export function designOf({
+  bedWidthMm: _width,
+  bedDepthMm: _depth,
+  bedHeightMm: _height,
+  paper: _paper,
+  ...design
+}: Settings): Design {
+  return design;
+}
+
+/** The design made on this printer: a light that follows the size also follows the print height. */
+export function madeOn(design: Design, printer: Printer): Settings {
+  return followSize({ ...design, ...printer });
+}
+
+/** Whether blocks for one printer may differ from those for the other. Paper changes no block. */
+export const sameBed = (a: Bed, b: Bed): boolean => BED_KEYS.every((k) => a[k] === b[k]);
+
+export const DEFAULT_PRINTER: Printer = printerOf(DEFAULT_SETTINGS);
 
 /**
  * Kept free along each edge of the bed. The kit sets blocks 4 mm in from the edge, which is also
@@ -162,15 +196,12 @@ export function lampHeightFromGnomon(shadowTipMm: number): number | null {
 
 /**
  * The settings under "More options", in their order there: what "<n> changed" counts and what
- * "Reset all" puts back. The rail's own size, sliders and Shuffle are not among them.
+ * "Reset all" puts back. The rail's own size, sliders and Shuffle are not among them, and nor is
+ * the printer: it is a machine the person has, not a change they made.
  */
-export const MORE_OPTIONS: readonly (keyof Settings)[] = [
+export const MORE_OPTIONS: readonly (keyof Design)[] = [
   'gapMm',
   'tileStyle',
-  'bedWidthMm',
-  'bedDepthMm',
-  'bedHeightMm',
-  'paper',
   'autoHeight',
   'glassDiameterMm',
   'emitterLateralMm',

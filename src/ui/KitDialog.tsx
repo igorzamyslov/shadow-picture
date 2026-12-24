@@ -11,6 +11,13 @@ import { Notice } from './kit/Notice';
 import { type BigPrint } from './summary';
 import { PAPER_NAMES, count, weight } from './words';
 
+/** Why the kit could not be counted or made, for the person. */
+export interface KitError {
+  readonly text: string;
+  /** A part of the page is missing: only loading it again is sure to bring it. */
+  readonly reload: boolean;
+}
+
 export interface KitDialogProps {
   /** Null while it is being counted. */
   readonly summary: KitSummary | null;
@@ -18,8 +25,7 @@ export interface KitDialogProps {
   readonly big: BigPrint | null;
   readonly onSmallestCluster: () => void;
   readonly saving: boolean;
-  /** Why it could not be made, in the error's own words. */
-  readonly error: string | null;
+  readonly error: KitError | null;
   readonly onDownload: () => void;
   readonly onClose: () => void;
 }
@@ -69,13 +75,23 @@ export function KitDialog({
         : undefined
       : undefined;
   return (
-    <Dialog labelledBy={titleId} onClose={onClose}>
-      <div className="kit-dialog__head">
-        <h1 id={titleId} ref={titleRef} className="kit-dialog__title" tabIndex={-1}>
-          {problems.length > 0 || error !== null ? 'Your kit' : 'Ready to print'}
-        </h1>
-        <IconButton icon="close" label="Close" onClick={onClose} />
-      </div>
+    <Dialog
+      labelledBy={titleId}
+      onClose={onClose}
+      head={
+        <>
+          <h1 id={titleId} ref={titleRef} className="kit-dialog__title" tabIndex={-1}>
+            {problems.length > 0 || error !== null ? 'Your kit' : 'Ready to print'}
+          </h1>
+          <IconButton icon="close" label="Close" onClick={onClose} />
+        </>
+      }
+      foot={
+        <Button variant="primary" icon="download" wide blockedReason={blocked} onClick={onDownload}>
+          {saving ? 'Preparing…' : error !== null ? 'Try again' : 'Download the kit'}
+        </Button>
+      }
+    >
       {summary && (
         <dl className="kit-dialog__rows">
           {rows.map(([label, value]) => (
@@ -90,40 +106,46 @@ export function KitDialog({
         <Notice
           tone="info"
           title={big.title}
-          secondary={
-            big.smaller
-              ? { label: 'Use the smallest cluster', onClick: onSmallestCluster }
-              : undefined
+          choices={
+            big.smaller ? [{ label: 'Use the smallest cluster', onClick: onSmallestCluster }] : []
           }
         >
           {big.text}
         </Notice>
       )}
       {problems.length > 0 && (
-        <div className="k-notice" data-tone="warn">
-          <div className="k-notice__text">
-            <strong>
-              {count(problems.length, 'block does', 'blocks do')} not fit the printer.
-            </strong>
-            <ul className="kit-dialog__problems">
-              {problems.slice(0, PROBLEMS_SHOWN).map((p) => (
-                <li key={p.block}>{problemWords(p)}</li>
-              ))}
-              {more > 0 && <li>{`And ${String(more)} more.`}</li>}
-            </ul>
-          </div>
-        </div>
+        <Notice
+          tone="warn"
+          title={`${count(problems.length, 'block does', 'blocks do')} not fit the printer.`}
+        >
+          <ul className="kit-dialog__problems">
+            {problems.slice(0, PROBLEMS_SHOWN).map((p) => (
+              <li key={p.block}>{problemWords(p)}</li>
+            ))}
+            {more > 0 && <li>{`And ${String(more)} more.`}</li>}
+          </ul>
+        </Notice>
       )}
       {error !== null && (
-        <div className="k-notice" data-tone="error" role="alert">
-          <p className="k-notice__text">
-            <strong>{"The kit couldn't be made."}</strong> {error}
-          </p>
-        </div>
+        <Notice
+          tone="error"
+          title="The kit couldn't be made."
+          choices={
+            error.reload
+              ? [
+                  {
+                    label: 'Reload the page',
+                    onClick: (): void => {
+                      globalThis.location.reload();
+                    },
+                  },
+                ]
+              : []
+          }
+        >
+          {error.text}
+        </Notice>
       )}
-      <Button variant="primary" icon="download" wide blockedReason={blocked} onClick={onDownload}>
-        {saving ? 'Preparing…' : error !== null ? 'Try again' : 'Download the kit'}
-      </Button>
     </Dialog>
   );
 }

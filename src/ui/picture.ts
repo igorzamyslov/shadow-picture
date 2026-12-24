@@ -7,7 +7,7 @@ import {
   isSeeThrough,
   rasterToDataUrl,
 } from '../io/imageLoader';
-import { type Look, type Tone, firstLook, toneOf } from './prepare';
+import { AS_GIVEN, type Look, type Tone, firstLook, toneOf } from './prepare';
 
 export interface Picture {
   readonly name: string;
@@ -19,6 +19,8 @@ export interface Picture {
   /** The file's size when it is too small for a smooth outline. */
   readonly small: PixelSize | null;
   readonly tone: Tone;
+  /** One colour all over: it has no shape, so nothing is made from it. */
+  readonly blank: boolean;
   /** The threshold `auto` stands for. */
   readonly auto: number;
   readonly look: Look;
@@ -32,8 +34,9 @@ export const THUMB_PX = 320;
 /** `look` is given for a picture out of a kit, whose person has already chosen. */
 export function makePicture(name: string, loaded: LoadedPicture, look?: Look): Picture {
   const { image, original, small, source } = loaded;
-  const { tone, threshold } = toneOf(image);
-  const first = look ?? firstLook(tone, threshold);
+  const { tone, threshold, blank } = toneOf(image);
+  // Which way round a plain colour is cannot be told, so there is nothing to guess.
+  const first = look ?? (blank ? AS_GIVEN : firstLook(tone, threshold));
   return {
     name,
     source,
@@ -41,6 +44,7 @@ export function makePicture(name: string, loaded: LoadedPicture, look?: Look): P
     seeThrough: isSeeThrough(original),
     small,
     tone,
+    blank,
     auto: threshold,
     look: first,
     guessedInvert: look === undefined && first.invert,

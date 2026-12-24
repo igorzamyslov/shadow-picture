@@ -31,6 +31,8 @@ export interface PictureView {
   readonly maskUrl: string;
   /** The same at another threshold. */
   readonly maskUrlAt: (threshold: number) => string;
+  /** One colour all over: there is nothing to choose about how it is read. */
+  readonly blank: boolean;
   readonly look: Look;
   /** The threshold in use, whoever chose it. */
   readonly threshold: number;
@@ -45,14 +47,14 @@ export interface ImageDropProps {
   readonly kind: 'picture' | 'silhouette';
   readonly hint: string;
   readonly picture: PictureView | null;
+  /** Ask for a file. */
+  readonly onChoose: () => void;
   readonly onFile: (file: File) => void;
   readonly onLook: (look: Look) => void;
   readonly onInvert: (invert: boolean) => void;
   readonly onClear?: () => void;
   /** A file dropped here that is not a picture. */
   readonly onReject: (message: string) => void;
-  /** A problem reading the last file, shown under the field. */
-  readonly error?: string | null;
 }
 
 export function ImageDrop({
@@ -60,19 +62,17 @@ export function ImageDrop({
   kind,
   hint,
   picture,
+  onChoose,
   onFile,
   onLook,
   onInvert,
   onClear,
   onReject,
-  error,
 }: ImageDropProps): JSX.Element {
-  const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [hovering, setHovering] = useState(false);
   /** The threshold under the finger, while the slider moves. */
   const [preview, setPreview] = useState<number | null>(null);
-  const choose = (): void => inputRef.current?.click();
 
   const onDrop = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
@@ -135,7 +135,7 @@ export function ImageDrop({
             <span className="pic__name ellipsis" title={picture.name}>
               {picture.name}
             </span>
-            <Button variant="secondary" onClick={choose}>
+            <Button variant="secondary" onClick={onChoose}>
               Change<span className="visually-hidden"> {lower}</span>
             </Button>
             {onClear && (
@@ -144,78 +144,63 @@ export function ImageDrop({
               </Button>
             )}
           </div>
-          <div className="k-field">
-            <Slider
-              label="What counts as dark"
-              value={picture.threshold}
-              {...THRESHOLD}
-              step={1}
-              ends={['less', 'more']}
-              format={(v): string =>
-                picture.look.threshold === 'auto' && preview === null
-                  ? 'Automatic'
-                  : percent(v / THRESHOLD.max)
-              }
-              onPreview={setPreview}
-              onCommit={(threshold): void => {
-                onLook({ ...picture.look, threshold });
-              }}
-            />
-            {picture.look.threshold !== 'auto' && (
-              <BackTo
-                words="automatic"
-                name={`what counts as dark in the ${lower}`}
-                onBack={(): void => {
-                  onLook({ ...picture.look, threshold: 'auto' });
-                }}
-              />
-            )}
-          </div>
-          <div className="pic__checks">
-            <CheckRow
-              label={`Invert the ${lower}`}
-              checked={picture.look.invert}
-              onChange={onInvert}
-            />
-            {picture.hasMargins && (
-              <CheckRow
-                label={`Keep the ${lower}'s own margins`}
-                checked={picture.look.keepMargins}
-                onChange={(keepMargins): void => {
-                  onLook({ ...picture.look, keepMargins });
-                }}
-              />
-            )}
-          </div>
+          {!picture.blank && (
+            <>
+              <div className="k-field">
+                <Slider
+                  label="What counts as dark"
+                  value={picture.threshold}
+                  {...THRESHOLD}
+                  step={1}
+                  ends={['less', 'more']}
+                  format={(v): string =>
+                    picture.look.threshold === 'auto' && preview === null
+                      ? 'Automatic'
+                      : percent(v / THRESHOLD.max)
+                  }
+                  onPreview={setPreview}
+                  onCommit={(threshold): void => {
+                    onLook({ ...picture.look, threshold });
+                  }}
+                />
+                {picture.look.threshold !== 'auto' && (
+                  <BackTo
+                    words="automatic"
+                    name={`what counts as dark in the ${lower}`}
+                    onBack={(): void => {
+                      onLook({ ...picture.look, threshold: 'auto' });
+                    }}
+                  />
+                )}
+              </div>
+              <div className="pic__checks">
+                <CheckRow
+                  label={`Invert the ${lower}`}
+                  checked={picture.look.invert}
+                  onChange={onInvert}
+                />
+                {picture.hasMargins && (
+                  <CheckRow
+                    label={`Keep the ${lower}'s own margins`}
+                    checked={picture.look.keepMargins}
+                    onChange={(keepMargins): void => {
+                      onLook({ ...picture.look, keepMargins });
+                    }}
+                  />
+                )}
+              </div>
+            </>
+          )}
         </>
       ) : (
         <div className="pic__empty">
           <Icon name="upload" size={20} />
           <p className="pic__hint">{hint}</p>
-          <Button variant="secondary" onClick={choose}>
+          <Button variant="secondary" onClick={onChoose}>
             Choose a file<span className="visually-hidden"> for the {lower}</span>
           </Button>
         </div>
       )}
-      {error && (
-        <p className="k-field__error" role="alert">
-          {error}
-        </p>
-      )}
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/*"
-        hidden
-        tabIndex={-1}
-        aria-hidden="true"
-        onChange={(event): void => {
-          const file = event.target.files?.[0];
-          if (file) onFile(file);
-          // Reset so the same file can be picked again.
-          event.target.value = '';
-        }}
-      />
     </div>
   );
 }

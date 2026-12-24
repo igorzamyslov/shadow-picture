@@ -182,6 +182,8 @@ export function NumberField({
           enterKeyHint="done"
           autoComplete="off"
           value={draft?.text ?? words(value)}
+          // Nothing typed here is waiting: Undo is the page's (historyKeys.ts).
+          data-committed={draft === null ? '' : undefined}
           aria-invalid={error !== null ? true : undefined}
           aria-describedby={error !== null ? `${id}-error` : undefined}
           onChange={(e): void => {

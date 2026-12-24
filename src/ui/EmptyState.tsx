@@ -3,7 +3,7 @@
  * h1, one line of what to do, a large drop area, and the two examples as tiles.
  */
 
-import { type JSX, useMemo, useRef } from 'react';
+import { type JSX, useEffect, useMemo, useRef } from 'react';
 import { rasterToDataUrl } from '../io/imageLoader';
 import { Button } from './kit/Button';
 import { Icon } from './kit/icons';
@@ -12,16 +12,21 @@ import { THUMB_PX } from './picture';
 import { headExample, heartExample } from './pictures';
 
 export interface EmptyStateProps {
-  readonly onFile: (file: File) => void;
+  /** Ask for a picture. */
+  readonly onChoose: () => void;
   readonly onExample: (withSilhouette: boolean) => void;
-  /** A kit downloaded before, to go on with. */
-  readonly onKit: (file: File) => void;
+  /** Ask for a kit downloaded before, to go on with. */
+  readonly onKit: () => void;
   /** A file that could not be read. */
   readonly error: string | null;
 }
 
-export function EmptyState({ onFile, onExample, onKit, error }: EmptyStateProps): JSX.Element {
-  const inputRef = useRef<HTMLInputElement>(null);
+export function EmptyState({ onChoose, onExample, onKit, error }: EmptyStateProps): JSX.Element {
+  const errorRef = useRef<HTMLParagraphElement | null>(null);
+  // Under a long page on a phone, a sentence nobody sees is no answer.
+  useEffect(() => {
+    if (error !== null) errorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
   const thumbs = useMemo(
     () => ({
       head: rasterToDataUrl(headExample(), THUMB_PX),
@@ -39,26 +44,13 @@ export function EmptyState({ onFile, onExample, onKit, error }: EmptyStateProps)
       <div className="empty__drop">
         <Icon name="image" size={28} />
         <p className="empty__drop-text">Drop a picture anywhere, or paste one</p>
-        <Button variant="primary" icon="upload" onClick={(): void => inputRef.current?.click()}>
+        <Button variant="primary" icon="upload" onClick={onChoose}>
           Choose a picture
         </Button>
-        <input
-          ref={inputRef}
-          type="file"
-          accept="image/*"
-          hidden
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(event): void => {
-            const file = event.target.files?.[0];
-            if (file) onFile(file);
-            event.target.value = '';
-          }}
-        />
-        <KitButton onKit={onKit} />
+        <KitButton onChoose={onKit} />
       </div>
-      {error && (
-        <p className="k-field__error empty__error" role="alert">
+      {error !== null && (
+        <p ref={errorRef} className="k-field__error empty__error" role="alert">
           {error}
         </p>
       )}

@@ -12,6 +12,7 @@ import { App } from './App';
 import { type RasterImage } from './core/raster';
 import { type SolveOptions, solve } from './core/solve';
 import { type Assembly } from './core/types';
+import type * as Exporters from './export/index';
 import { type LoadedPicture } from './io/imageLoader';
 import { crc32 } from './io/zip';
 import { SETTINGS_KEY } from './ui/persist';
@@ -21,6 +22,9 @@ import { type Viewer3DProps } from './ui/Viewer3D';
 import { type SolveRequest, type WorkerMessage } from './worker/solve.worker';
 
 const reads = vi.hoisted(() => new Map<string, (loaded: unknown) => void>());
+const refusals = vi.hoisted(() => new Map<string, (error: Error) => void>());
+/** Thrown by the count, when a test says so. */
+const exporter = vi.hoisted((): { fault: Error | null } => ({ fault: null }));
 const viewer = vi.hoisted((): { props: unknown } => ({ props: null }));
 
 vi.mock('./ui/Viewer3D', () => ({
@@ -53,8 +57,9 @@ vi.mock('./io/imageLoader', async (original) => ({
   readPictureFile: async (file: File): Promise<unknown> => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.length < 8) {
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         reads.set(file.name, resolve);
+        refusals.set(file.name, reject);
       });
     }
     const view = new DataView(bytes.buffer);
@@ -66,6 +71,15 @@ vi.mock('./io/imageLoader', async (original) => ({
     return { image, original: image, small: null, source: rawUrl(image) } satisfies LoadedPicture;
   },
 }));
+
+vi.mock('./export/index', async (original) => {
+  const real = await original<typeof Exporters>();
+  const summariseKit: typeof real.summariseKit = (...args) => {
+    if (exporter.fault) throw exporter.fault;
+    return real.summariseKit(...args);
+  };
+  return { ...real, summariseKit };
+});
 
 /** Every worker made, in order. It answers only when told to. */
 class StubWorker {
@@ -233,6 +247,15 @@ async function drop(file: File): Promise<void> {
     await Promise.resolve();
   });
 }
+/** Drop it on a field of the rail, not anywhere on the page. */
+async function dropOn(what: 'silhouette', file: File): Promise<void> {
+  await act(async () => {
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.assign(event, { dataTransfer: { types: ['Files'], files: [file], items: [] } });
+    host.querySelector(`[data-drop="${what}"]`)?.dispatchEvent(event);
+    await Promise.resolve();
+  });
+}
 async function finishReading(
   name: string,
   small: LoadedPicture['small'] = null,
@@ -261,6 +284,8 @@ beforeEach(async () => {
   viewer.props = null;
   items.clear();
   reads.clear();
+  refusals.clear();
+  exporter.fault = null;
   downloads.length = 0;
   let latest: Blob = new Blob();
   vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
@@ -615,8 +640,12 @@ describe('the notes under the view', () => {
       expect(titles()).toHaveLength(left);
       const at = document.activeElement;
       if (left > 0) expect(at?.getAttribute('aria-label')).toBe('Hide this note');
-      else expect(at?.tagName).toBe('H1');
+      else expect(at?.textContent).toBe('Show hidden notes (4)');
     }
+    // Hidden is not gone: the notes still hold, and there is a way back to them.
+    await press('Show hidden notes (4)');
+    expect(titles()).toHaveLength(4);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Hide this note');
   });
 
   it('come after the view, so they never push it down', async () => {
@@ -716,6 +745,36 @@ describe('how a picture is read', () => {
 });
 
 describe('undo and redo', () => {
+  it('take a box ticked and another ticked at once back one at a time', async () => {
+    await drop(chosen('far.png'));
+    await finishReading('far.png', null, greySquare(0, 255, 200, 40));
+    await tick("Keep the picture's own margins");
+    await tick('Invert the picture');
+    await press('Undo');
+    expect(field('Invert the picture').checked).toBe(false);
+    expect(field("Keep the picture's own margins").checked).toBe(true);
+    await press('Undo');
+    expect(field("Keep the picture's own margins").checked).toBe(false);
+  });
+
+  it('work from a number field whose value is in, and leave one being typed in its own', async () => {
+    await solvedExample();
+    await press(/^More options/);
+    await type('Glow width', '10');
+    const glow = field('Glow width');
+    await key('z', { metaKey: true }, glow);
+    expect(field('Glow width').value).toBe('8');
+    await key('z', { metaKey: true, shiftKey: true }, glow);
+    expect(field('Glow width').value).toBe('10');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(glow, '1');
+      glow.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+    });
+    await key('z', { metaKey: true }, glow);
+    expect(field('Glow width').value).toBe('1');
+  });
+
   const blocks = (): string => field('How many blocks').value;
 
   it('take back a drag as one step, by button and by key', async () => {
@@ -745,15 +804,6 @@ describe('undo and redo', () => {
     expect(button('Undo').title).toBe('Nothing to undo');
     await press('Redo');
     expect(shownName()).toBe('Head (example)');
-  });
-
-  it('leave a text field its own undo', async () => {
-    await solvedExample();
-    await press('Shuffle the blocks');
-    await press(/^More options/);
-    await key('z', { ctrlKey: true }, field('Gap'));
-    expect(button('Undo').getAttribute('aria-disabled')).toBeNull();
-    expect(button('Redo').getAttribute('aria-disabled')).toBe('true');
   });
 
   it('take back Reset all, there or in the header', async () => {
@@ -808,6 +858,148 @@ describe('a kit opened again', () => {
   });
 });
 
+describe('the printer', () => {
+  it('stays the person’s own when somebody else’s kit is opened, and is offered theirs', async () => {
+    await solvedExample();
+    await press(/^More options/);
+    await press(/^180 mm bed/);
+    await reply(StubWorker.last, await settledRequest());
+    await press('Download');
+    await until('the summary', () => host.textContent.includes('Print plates'));
+    await press('Download the kit');
+    await until('the download', () => downloads.length > 0);
+    const blob = downloads[0]?.blob ?? new Blob();
+    const kit = new File([blob], 'head-shadow-kit.zip', { type: 'application/zip' });
+
+    await press(/^256 mm bed/);
+    await drop(kit);
+    await until('the note', () =>
+      host.textContent.includes('This kit was made for a 180 × 180 × 180 mm printer.'),
+    );
+    expect((await settledRequest()).options.maxPieceMm?.width).toBe(246);
+    expect(JSON.parse(items.get(SETTINGS_KEY) ?? '{}')).toMatchObject({ bedWidthMm: 256 });
+
+    await press('Use that printer');
+    expect(host.textContent).not.toContain('This kit was made for');
+    expect((await settledRequest()).options.maxPieceMm?.width).toBe(170);
+  });
+
+  it('is not a step of Undo', async () => {
+    await solvedExample();
+    await press(/^More options/);
+    await press('Shuffle the blocks');
+    await press(/^180 mm bed/);
+    await press('Undo');
+    expect(button(/^180 mm bed/).getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe('a file that cannot be read', () => {
+  const broken = (): Error => new TypeError("Cannot read properties of undefined (reading 'x')");
+  const refuseReading = async (name: string, error: Error): Promise<void> => {
+    await until(`${name} to be read`, () => refusals.has(name));
+    await act(async () => {
+      refusals.get(name)?.(error);
+      await Promise.resolve();
+    });
+  };
+  const alerts = (): string[] =>
+    [...host.querySelectorAll('.ws-stage [role="alert"].k-notice')].map((e) => e.textContent);
+
+  it('is said over the view, stays until it is dealt with, and never in a developer’s words', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await solvedExample();
+    await drop(chosen('odd.png'));
+    await refuseReading('odd.png', broken());
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toContain("The picture couldn't be opened.");
+    expect(host.textContent).not.toContain('Cannot read');
+    expect(log).toHaveBeenCalled();
+    // No × on it: the way on is one of its two buttons.
+    expect(buttons('Hide this note')).toHaveLength(0);
+    expect(buttons('Choose another picture')).toHaveLength(1);
+    await press('Keep what is here');
+    expect(alerts()).toHaveLength(0);
+    expect(document.activeElement?.tagName).toBe('H1');
+  });
+
+  it('goes when another picture comes', async () => {
+    await solvedExample();
+    await drop(new File(['x'], 'notes.txt', { type: 'text/plain' }));
+    expect(alerts()[0]).toContain("That isn't a picture");
+    await drop(chosen('good.png'));
+    await finishReading('good.png');
+    expect(alerts()).toHaveLength(0);
+  });
+});
+
+describe('a picture of one plain colour', () => {
+  it.each([
+    ['white', 255],
+    ['black', 0],
+  ])('is said to be one when it is all %s, and nothing is made of it', async (_name, grey) => {
+    await drop(chosen('plain.png'));
+    await finishReading('plain.png', { width: 32, height: 24 }, greySquare(grey, grey));
+    await pause(400);
+    expect(asked()).toHaveLength(0);
+    expect(heading()).toBe('This picture is one plain colour');
+    expect(host.textContent).not.toContain('light shape on a dark ground');
+    expect(host.querySelector('.notes')).toBeNull();
+    const offered = [...host.querySelectorAll('.k-status button:not([aria-pressed])')].map(
+      (b) => b.textContent,
+    );
+    expect(offered).toEqual(['Choose another picture']);
+    expect(() => field('What counts as dark')).toThrow();
+    const blocked = button('Download');
+    expect(blocked.getAttribute('aria-disabled')).toBe('true');
+    const why = document.getElementById(blocked.getAttribute('aria-describedby') ?? '');
+    expect(why?.textContent).toContain('one plain colour');
+  });
+
+  it('is told of a silhouette too, which can go', async () => {
+    await press(/^Head and heart/);
+    await dropOn('silhouette', chosen('plain.png'));
+    await finishReading('plain.png', null, greySquare(0, 0));
+    expect(heading()).toBe('This silhouette is one plain colour');
+    await press('Remove the silhouette');
+    expect((await settledRequest()).options.silhouette).toBeUndefined();
+  });
+});
+
+describe('when the kit cannot be made', () => {
+  const dialog = (): string => host.querySelector('dialog')?.textContent ?? '';
+
+  it('says so if the count fails, and counts again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await solvedExample();
+    exporter.fault = new RangeError('Invalid array length');
+    await press('Download');
+    await until('the answer', () => dialog().includes("The kit couldn't be made."));
+    expect(dialog()).not.toContain('Invalid array length');
+    expect(dialog()).not.toContain('Counting');
+    exporter.fault = null;
+    await press('Try again');
+    await until('the summary', () => dialog().includes('Print plates'));
+    await press('Download the kit');
+    await until('the download', () => downloads.length > 0);
+  });
+
+  it('offers to load the page again when a part of it did not come', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await solvedExample();
+    vi.doMock('./export/index', () => {
+      throw new TypeError('Failed to fetch dynamically imported module: http://localhost/x.js');
+    });
+    vi.resetModules();
+    await press('Download');
+    await until('the answer', () => dialog().includes("The kit couldn't be made."));
+    expect(dialog()).toContain('A part of this page did not load.');
+    expect(dialog()).not.toMatch(/http|module/);
+    expect(buttons('Reload the page')).toHaveLength(1);
+    vi.doUnmock('./export/index');
+  });
+});
+
 describe('the Download summary', () => {
   it('lists a block that does not fit the printer', async () => {
     await solvedExample((a) => ({
@@ -819,7 +1011,7 @@ describe('the Download summary', () => {
     await press('Download');
     await until('the summary', () => host.textContent.includes('Print plates'));
     expect(host.querySelector('dialog')?.textContent).toMatch(
-      /1 block does not fit the printer\.Block \d+ is too big/,
+      /1 block does not fit the printer\. Block \d+ is too big/,
     );
     await press('Close');
     expect(host.querySelector('dialog')).toBeNull();

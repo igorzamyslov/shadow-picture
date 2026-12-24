@@ -1,8 +1,8 @@
 /**
  * The design rules the CSS must keep (the insert generator's docs/DESIGN.md §2, ported from its
  * src/style.test.ts and src/rules.test.ts): colours only from tokens, a dark value for every colour
- * token, readable text, the ruled breakpoints, 44 px targets, a one-line status heading on a wide
- * screen, and a 3D frame never taller than wide. Each check reads the CSS as text.
+ * token, readable text, the ruled breakpoints, 44 px targets, a status heading that is never
+ * cut, one primary button, and a 3D frame never taller than wide. Each check reads the CSS as text.
  */
 
 import { readFileSync, readdirSync } from 'node:fs';
@@ -152,9 +152,10 @@ describe('colour', () => {
 });
 
 describe('breakpoints', () => {
-  it('are 760 (phone) and the page block’s edge (1600), and nothing else', () => {
+  it('are 760 (phone), 600 (a dialog is the whole screen) and 1600 (the page block’s edge)', () => {
     const RULED = new Set([
       '(width < 760px)',
+      '(width < 600px)',
       '(width > 1600px)',
       '(prefers-reduced-motion: reduce)',
     ]);
@@ -203,12 +204,32 @@ describe('touch targets', () => {
 });
 
 describe('layout', () => {
-  it('keeps the status heading to one line, cut with an ellipsis, and lets a phone wrap it', () => {
-    const ellipsis = ruleFor('.ellipsis', base);
-    expect(ellipsis).toMatch(/white-space:\s*nowrap/);
-    expect(ellipsis).toMatch(/text-overflow:\s*ellipsis/);
-    const phone = strip(kit).slice(strip(kit).indexOf('@media (width < 760px)'));
-    expect(ruleFor('.k-status__title', phone)).toMatch(/white-space:\s*normal/);
+  it('wraps the status heading: it is longest when something is wrong', () => {
+    for (const [, selectors = '', body = ''] of strip(kit).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (selectors.includes('.k-status__title')) expect(body).not.toMatch(/nowrap|ellipsis/);
+    }
+    const heading = readFileSync(join(here, '..', 'ui', 'kit', 'StatusHeading.tsx'), 'utf8');
+    expect(/<h1[^>]*>/.exec(heading)?.[0]).not.toContain('ellipsis');
+  });
+
+  it('fills a small phone with the dialog, whose button stays put while the body scrolls', () => {
+    const css = strip(kit);
+    const small = css.slice(css.indexOf('@media (width < 600px)'));
+    expect(ruleFor('.k-dialog', small)).toMatch(/height:\s*100dvh/);
+    expect(ruleFor('.k-dialog', small)).toMatch(/border-radius:\s*0/);
+    expect(ruleFor('.k-dialog__body', small)).toMatch(/overflow:\s*auto/);
+    expect(ruleFor('.k-dialog__foot', css)).toMatch(/flex:\s*none/);
+  });
+
+  it('keeps one primary button: the header’s, a dialog’s own, or the first visit’s', () => {
+    const src = join(here, '..');
+    const found = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.tsx') && !f.includes('.test.'))
+      .filter((f) =>
+        /variant=(?:"primary"|\{[^}]*'primary')/.test(readFileSync(join(src, f), 'utf8')),
+      )
+      .sort();
+    expect(found).toEqual(['ui/EmptyState.tsx', 'ui/Header.tsx', 'ui/KitDialog.tsx']);
   });
 
   it('keeps the view in sight above the phone’s open sheet', () => {
