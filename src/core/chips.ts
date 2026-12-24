@@ -11,8 +11,8 @@ import { type Rng, gaussian, uniform } from './random';
 import { type Ring, type Vec2 } from './types';
 
 /** Sizes are specified at a 400 mm board and scale with the cluster. */
-export const CHIP_MEDIAN_MM = 25;
-export const CHIP_MIN_MM = 12;
+const CHIP_MEDIAN_MM = 25;
+const CHIP_MIN_MM = 12;
 export const CHIP_MAX_MM = 45;
 /** Narrowest chip before jitter: keeps inradius ≥ 2 mm with margin. */
 const CHIP_MIN_WIDTH_MM = 6;

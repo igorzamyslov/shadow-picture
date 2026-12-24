@@ -73,7 +73,7 @@ export interface RepairOptions {
  * smaller ones, so the count can rise all the way to "many" instead of stalling
  * once the cluster is full. 1 at the default dial.
  */
-export function chipSizeFactor(pieces: number): number {
+function chipSizeFactor(pieces: number): number {
   const p = Math.min(1, Math.max(0, pieces));
   return 1.12 - 0.24 * p;
 }

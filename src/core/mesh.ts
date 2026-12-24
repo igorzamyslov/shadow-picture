@@ -10,7 +10,7 @@
 
 import { pieceTopHeight } from './cone';
 import { glassClearHeight } from './scene';
-import { centroid, pointInRing, signedArea, toCounterClockwise } from './polygon';
+import { pointInRing, signedArea, toCounterClockwise } from './polygon';
 import {
   type Piece,
   type PolarProfile,
@@ -175,70 +175,6 @@ export function meshVolume(mesh: { readonly positions: Float32Array }): number {
   return total / 6;
 }
 
-/**
- * Ear-clipping triangulation of a simple polygon.
- *
- * Returns index triples into `ring`. Kept for flat caps in the viewer; the
- * printable pieces use `heightfieldPrism`, which needs interior vertices.
- */
-export function triangulate(ring: Ring): [number, number, number][] {
-  const n = ring.length;
-  if (n < 3) return [];
-  const ccw = signedArea(ring) > 0;
-  const indices: number[] = [];
-  for (let i = 0; i < n; i++) indices.push(ccw ? i : n - 1 - i);
-
-  const at = (i: number): Vec2 => ring[i] ?? { x: 0, y: 0 };
-  const cross = (o: Vec2, a: Vec2, b: Vec2): number =>
-    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const inTriangle = (p: Vec2, a: Vec2, b: Vec2, c: Vec2): boolean => {
-    const d1 = cross(a, b, p);
-    const d2 = cross(b, c, p);
-    const d3 = cross(c, a, p);
-    const hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
-    const hasPos = d1 > 0 || d2 > 0 || d3 > 0;
-    return !(hasNeg && hasPos);
-  };
-
-  const out: [number, number, number][] = [];
-  let guard = indices.length * indices.length;
-  while (indices.length > 3 && guard-- > 0) {
-    let clipped = false;
-    for (let i = 0; i < indices.length; i++) {
-      const ia = indices[(i - 1 + indices.length) % indices.length];
-      const ib = indices[i];
-      const ic = indices[(i + 1) % indices.length];
-      if (ia === undefined || ib === undefined || ic === undefined) continue;
-      const a = at(ia);
-      const b = at(ib);
-      const c = at(ic);
-      if (cross(a, b, c) <= 0) continue; // reflex or collinear
-      let contains = false;
-      for (const other of indices) {
-        if (other === ia || other === ib || other === ic) continue;
-        if (inTriangle(at(other), a, b, c)) {
-          contains = true;
-          break;
-        }
-      }
-      if (contains) continue;
-      out.push([ia, ib, ic]);
-      indices.splice(i, 1);
-      clipped = true;
-      break;
-    }
-    // Degenerate ring: stop rather than spin.
-    if (!clipped) break;
-  }
-  const i0 = indices[0];
-  const i1 = indices[1];
-  const i2 = indices[2];
-  if (indices.length === 3 && i0 !== undefined && i1 !== undefined && i2 !== undefined) {
-    out.push([i0, i1, i2]);
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------------------
 // Height-field prism
 // ---------------------------------------------------------------------------
@@ -251,7 +187,7 @@ export function triangulate(ring: Ring): [number, number, number][] {
  */
 export const PRINT_PITCH_MM = 1;
 /** How far a facet may ramp above a step of the cone between bins, mm. */
-export const STEP_SLACK_MM = 0.12;
+const STEP_SLACK_MM = 0.12;
 /** Coarse pitch for on-screen previews: a tenth of the triangles. */
 export const PREVIEW_PITCH_MM = 3;
 
@@ -262,7 +198,7 @@ export interface PrismOptions {
    * A ceiling the facets must stay under, not only the vertices. A chord
    * across a convex ceiling (the glass keep-out) or across a step rises above
    * it between vertices, so vertices are lowered until every facet probe
-   * (centroid, edge midpoints, a quarter-lattice) is under it.
+   * (edge midpoints, a quarter-lattice) is under it.
    */
   readonly ceilingAt?: (x: number, y: number) => number;
   /**
@@ -966,19 +902,4 @@ export function pieceMesh(
     ceilingAt,
     radial: { center: profile.center, bins: profile.bins },
   });
-}
-
-/**
- * The same solid moved so its footprint centroid is at the origin, base on
- * z = 0 — ready to place on a print bed. Orientation is unchanged: +y on the
- * bed is +y on the board.
- */
-export function pieceMeshForPrint(
-  scene: Scene,
-  profile: PolarProfile,
-  piece: Piece,
-  options: PrismOptions = {},
-): TriangleMesh {
-  const c = centroid(piece.footprint);
-  return translateMesh(pieceMesh(scene, profile, piece, options), { x: -c.x, y: -c.y, z: 0 });
 }

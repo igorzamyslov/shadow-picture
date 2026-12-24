@@ -51,7 +51,7 @@ import { type Ring, type Vec2 } from './types';
 export type TileStyle = 'shards' | 'masonry';
 
 /** A gap may meet B's edge no closer to the ray from the lamp than this. */
-export const MIN_RIM_CUT_ANGLE_DEG = 22;
+const MIN_RIM_CUT_ANGLE_DEG = 22;
 /** Tiles stay this far inside B, so tracing slop never pokes past its edge. */
 const EDGE_MARGIN_MM = 0.5;
 /** Douglas–Peucker tolerance for traced tile outlines, after smoothing. */

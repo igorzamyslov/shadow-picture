@@ -362,18 +362,3 @@ export function pieceMaxHeight(scene: Scene, profile: PolarProfile, piece: Piece
   }
   return Math.max(piece.minHeightMm, h);
 }
-
-/**
- * Farthest radius the piece's point-source shadow reaches, measured from the
- * lamp axis. Equals `b` for a rim piece whose top touches the cone.
- */
-export function pieceReach(scene: Scene, profile: PolarProfile, piece: Piece): number {
-  const lz = scene.lamp.heightMm;
-  let reach = 0;
-  for (const p of footprintSamples(piece)) {
-    const h = pieceTopHeight(scene, profile, piece, p.x, p.y);
-    const r = Math.hypot(p.x - scene.lamp.x, p.y - scene.lamp.y);
-    reach = Math.max(reach, h >= lz ? Number.POSITIVE_INFINITY : (r * lz) / (lz - h));
-  }
-  return reach;
-}

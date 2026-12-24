@@ -86,10 +86,3 @@ export function rasterizePiece(
     return true;
   });
 }
-
-/** Tallest solid in the field. */
-export function maxHeight(hf: Heightfield): number {
-  let m = 0;
-  for (const h of hf.heights) if (h > m) m = h;
-  return m;
-}

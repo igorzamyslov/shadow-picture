@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coneHeight, pieceHeight, pieceMaxHeight, pieceReach } from './cone';
+import { coneHeight, pieceHeight, pieceMaxHeight } from './cone';
 import { buildProfile } from './profile';
 import { createMask, gridAtResolution, rasterizeRing } from './raster';
 import { defaultScene, glassClearHeight } from './scene';
@@ -43,9 +43,8 @@ describe('cone', () => {
     expect(pieceHeight(scene, profile, near, 17, 0.01)).toBeCloseTo(glassClearHeight(scene, Math.hypot(17, 0.01)), 9);
   });
 
-  it('a rim piece on the cone reaches exactly b, and its top peaks innermost', () => {
+  it('a rim piece on the cone peaks innermost', () => {
     const rim: Piece = { id: 0, footprint: box(40, 50, 4), role: 'rim', plane: null, minHeightMm: 1.5 };
-    expect(Math.abs(pieceReach(scene, profile, rim) - b)).toBeLessThan(0.6);
     expect(pieceMaxHeight(scene, profile, rim)).toBeGreaterThan(40 * (1 - 40.2 / b));
   });
 });

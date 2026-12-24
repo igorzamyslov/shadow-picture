@@ -33,7 +33,6 @@ import { type Piece, type PieceLimit, type PolarProfile, type Ring, type Scene }
 export const MIN_INRADIUS_MM = 2;
 export const MIN_AREA_MM2 = 25;
 export const MAX_HEIGHT_TO_WIDTH = 3;
-export const MIN_GAP_MM = 1;
 /** Numerical slack for exact checks. */
 const EPS = 1e-6;
 /**

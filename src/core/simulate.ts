@@ -832,24 +832,8 @@ export function analyticPointShadow(
   return { bins, runStride: stride, rIn, R, reach };
 }
 
-export interface DisplayOptions {
-  /** Light floor so the umbra is not black, as a room would give. */
-  readonly ambient?: number;
-}
-
-/** Grey preview of a shadow field with an ambient floor. */
-export function shadowToRgba(field: Field, options: DisplayOptions = {}): RasterImage {
-  const ambient = options.ambient ?? 0.12;
-  const data = new Uint8ClampedArray(field.width * field.height * 4);
-  for (let i = 0; i < field.width * field.height; i++) {
-    const v = Math.round(255 * (ambient + (1 - ambient) * (1 - (field.data[i] ?? 0))));
-    data[i * 4] = v;
-    data[i * 4 + 1] = v;
-    data[i * 4 + 2] = v;
-    data[i * 4 + 3] = 255;
-  }
-  return { width: field.width, height: field.height, data };
-}
+/** Light floor so the umbra is not black, as a room would give. */
+const AMBIENT = 0.12;
 
 const ROLE_COLOURS: Record<PieceRole, readonly [number, number, number]> = {
   rim: [0, 90, 255],
@@ -899,7 +883,7 @@ function circle(cx: number, cy: number, r: number): { x: number; y: number }[] {
   return out;
 }
 
-export interface LitBoardOptions extends DisplayOptions {
+export interface LitBoardOptions {
   /** Target to outline in red; must share the field's grid. */
   readonly outline?: Mask;
   /** Draw footprint outlines coloured by role. */
@@ -919,7 +903,6 @@ export function renderLitBoard(
   options: LitBoardOptions = {},
 ): RasterImage {
   const { grid } = hf;
-  const ambient = options.ambient ?? 0.12;
   const img: RasterImage = {
     width: grid.width,
     height: grid.height,
@@ -945,7 +928,7 @@ export function renderLitBoard(
       }
       const r2 = (wx - scene.lamp.x) ** 2 + (wy - scene.lamp.y) ** 2;
       const fall = Math.min(1, 3 * (lz * lz / (lz * lz + r2)) ** 0.6);
-      const b = ambient + (1 - ambient) * (1 - (field.data[i] ?? 0)) * fall;
+      const b = AMBIENT + (1 - AMBIENT) * (1 - (field.data[i] ?? 0)) * fall;
       img.data[k] = 255 * b;
       img.data[k + 1] = 205 * b;
       img.data[k + 2] = 140 * b;

@@ -10,11 +10,9 @@ import {
   meshVolume,
   mergeMeshes,
   pieceMesh,
-  pieceMeshForPrint,
   prismMesh,
   translateMesh,
   triangleCount,
-  triangulate,
 } from './mesh';
 import { area, centroid } from './polygon';
 import { gridAtResolution } from './raster';
@@ -130,38 +128,6 @@ describe('MeshBuilder', () => {
     const builder = new MeshBuilder();
     builder.addTriangle({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
     for (const n of builder.build().normals) expect(Number.isFinite(n)).toBe(true);
-  });
-});
-
-describe('triangulate', () => {
-  it('covers a convex and a concave ring exactly', () => {
-    const arrow: Ring = [
-      { x: 0, y: 0 },
-      { x: 20, y: 0 },
-      { x: 20, y: 20 },
-      { x: 10, y: 6 },
-      { x: 0, y: 20 },
-    ];
-    for (const ring of [circle(20, 24), arrow]) {
-      let total = 0;
-      for (const [ia, ib, ic] of triangulate(ring)) {
-        const a = ring[ia];
-        const b = ring[ib];
-        const c = ring[ic];
-        if (!a || !b || !c) continue;
-        total += Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2;
-      }
-      expect(total).toBeCloseTo(area(ring), 6);
-    }
-  });
-
-  it('returns nothing for a degenerate ring', () => {
-    expect(
-      triangulate([
-        { x: 0, y: 0 },
-        { x: 1, y: 1 },
-      ]),
-    ).toEqual([]);
   });
 });
 
@@ -416,20 +382,6 @@ describe('pieceMesh', () => {
     expect(triangleCount(preview)).toBeLessThan(triangleCount(full) / 4);
   });
 
-  it('pieceMeshForPrint centres the footprint centroid on the origin, base down', () => {
-    const piece = pieces[0];
-    if (!piece) throw new Error('fixture');
-    const world = pieceMesh(scene, profile, piece);
-    const print = pieceMeshForPrint(scene, profile, piece);
-    const c = centroid(piece.footprint);
-    const bw = meshBounds(world);
-    const bp = meshBounds(print);
-    expect(bp.min.x).toBeCloseTo(bw.min.x - c.x, 4);
-    expect(bp.max.y).toBeCloseTo(bw.max.y - c.y, 4);
-    expect(bp.min.z).toBe(0);
-    expect(meshOpenEdges(print)).toBe(0);
-    expect(meshVolume(print)).toBeCloseTo(meshVolume(world), 0);
-  });
 });
 
 describe('pieceMesh on a real solve', () => {

@@ -159,7 +159,7 @@ export function tileBudget(pieces: number): number {
  * area (a square of side s loses ≈ 2g/s of itself), so tiles are sized, not
  * counted.
  */
-export function tileSideMm(pieces: number): number {
+function tileSideMm(pieces: number): number {
   const p = Math.min(1, Math.max(0, pieces));
   // Geometric, so equal dial steps multiply the tile count by equal factors.
   return 22.5 * Math.pow(13 / 22.5, p);
@@ -169,7 +169,7 @@ export function tileSideMm(pieces: number): number {
  * Tiles to cut from `areaMm2` of B at the dial: area over the typical tile,
  * within the budget (`perTile` times it, where the printer makes tiles smaller).
  */
-export function tileCountFor(areaMm2: number, pieces: number, scale = 1, perTile = 1): number {
+function tileCountFor(areaMm2: number, pieces: number, scale = 1, perTile = 1): number {
   const side = tileSideMm(pieces) * scale;
   return Math.max(MIN_TILES, Math.min(Math.round(tileBudget(pieces) * perTile), Math.round(areaMm2 / (side * side))));
 }
@@ -182,6 +182,7 @@ function tileScale(boardScale: number, limit: PieceLimit | undefined, pieces: nu
   if (!limit) return boardScale;
   return Math.min(boardScale, (0.65 * Math.min(limit.width, limit.depth)) / tileSideMm(pieces));
 }
+
 const MIN_TILES = 8;
 
 // ---------------------------------------------------------------------------

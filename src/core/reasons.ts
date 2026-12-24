@@ -68,7 +68,7 @@ export interface Verdict {
 }
 
 /** The lamp heights this picture works at, whole mm; null if there are none. */
-export function lampHeightRange(scene: Scene, outlineMm: number): { min: number; max: number } | null {
+function lampHeightRange(scene: Scene, outlineMm: number): { min: number; max: number } | null {
   const min = Math.ceil(minLampHeight(scene.lamp.glassDiameterMm, scene.lamp.emitterAxialMm));
   const max = Math.floor(MAX_LAMP_PER_RADIUS * outlineMm);
   return max >= min ? { min, max } : null;

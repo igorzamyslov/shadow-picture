@@ -1,21 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
-  approximateMinFeature,
   area,
   bounds,
   boundsOverlap,
   centroid,
   chaikinOnce,
-  decimate,
   perimeter,
   pointInRing,
   reverse,
-  scaleAbout,
   signedArea,
   simplify,
   smooth,
   toCounterClockwise,
-  translate,
 } from './polygon';
 import { type Ring, type Vec2 } from './types';
 
@@ -89,28 +85,9 @@ describe('bounds and perimeter', () => {
 
   it('detects box overlap with a margin', () => {
     const a = bounds(square);
-    const b = bounds(translate(square, 12, 0));
+    const b = bounds(square.map((p) => ({ x: p.x + 12, y: p.y })));
     expect(boundsOverlap(a, b)).toBe(false);
     expect(boundsOverlap(a, b, 3)).toBe(true);
-  });
-});
-
-describe('transforms', () => {
-  it('translates', () => {
-    expect(bounds(translate(square, 5, -5))).toEqual({ minX: 5, minY: -5, maxX: 15, maxY: 5 });
-  });
-
-  it('scales about an origin, which is exactly what casting a shadow does', () => {
-    const scaled = scaleAbout(square, { x: 0, y: 0 }, 3);
-    expect(area(scaled)).toBeCloseTo(area(square) * 9, 9);
-    expect(bounds(scaled)).toEqual({ minX: 0, minY: 0, maxX: 30, maxY: 30 });
-  });
-
-  it('leaves the origin fixed', () => {
-    const scaled = scaleAbout(square, { x: 5, y: 5 }, 2);
-    const c = centroid(scaled);
-    expect(c.x).toBeCloseTo(5, 9);
-    expect(c.y).toBeCloseTo(5, 9);
   });
 });
 
@@ -195,35 +172,5 @@ describe('smoothing', () => {
     for (const p of s) {
       expect(Math.hypot(p.x, p.y)).toBeGreaterThan(0.3);
     }
-  });
-});
-
-describe('decimate', () => {
-  it('thins dense vertices while keeping the ring closed', () => {
-    const c = circle(50, 512);
-    const out = decimate(c, 5);
-    expect(out.length).toBeLessThan(c.length);
-    expect(out.length).toBeGreaterThanOrEqual(3);
-    expect(area(out)).toBeCloseTo(area(c), -2);
-  });
-
-  it('never drops below three vertices', () => {
-    expect(decimate(square, 1000).length).toBeGreaterThanOrEqual(3);
-  });
-});
-
-describe('approximateMinFeature', () => {
-  it('reports roughly the inscribed diameter of a square', () => {
-    expect(approximateMinFeature(square)).toBeCloseTo(10, 6);
-  });
-
-  it('is small for a sliver', () => {
-    const sliver: Ring = [
-      { x: 0, y: 0 },
-      { x: 40, y: 0 },
-      { x: 40, y: 1 },
-      { x: 0, y: 1 },
-    ];
-    expect(approximateMinFeature(sliver)).toBeCloseTo(1, 6);
   });
 });
