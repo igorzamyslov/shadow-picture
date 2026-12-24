@@ -46,7 +46,23 @@ export function lampHeightFromShadow(spec: GnomonSpec, shadowRadiusMm: number): 
 
 /** Where the shadow tip should land for an emitter at `lz`: `R = r·Lz/(Lz − h)`. */
 export function shadowTipRadius(spec: GnomonSpec, lz: number): number {
-  return lz > spec.heightMm ? (spec.radiusMm * lz) / (lz - spec.heightMm) : Number.POSITIVE_INFINITY;
+  return lz > spec.heightMm
+    ? (spec.radiusMm * lz) / (lz - spec.heightMm)
+    : Number.POSITIVE_INFINITY;
+}
+
+/** Below this many mm of tip travel per mm of lamp height, a ruler on the lamp reads better. */
+const MIN_TIP_TRAVEL = 0.8;
+
+/**
+ * Whether the gauge can measure a lamp at `lz` with `roomMm` of flat surface
+ * along its shadow. A light barely above the post throws the tip off the
+ * board; a light far above it hardly moves the tip (dR/dLz = r·h/(Lz − h)²),
+ * so a tall lamp is better measured directly.
+ */
+export function gaugeWorks(spec: GnomonSpec, lz: number, roomMm: number): boolean {
+  if (shadowTipRadius(spec, lz) > roomMm) return false;
+  return (spec.radiusMm * spec.heightMm) / (lz - spec.heightMm) ** 2 >= MIN_TIP_TRAVEL;
 }
 
 /**
@@ -108,7 +124,11 @@ export function gnomonMesh(spec: GnomonSpec): TriangleMesh {
 }
 
 /** Footprint outlines of the foot and the post on the board, along `angle` from the lamp. */
-export function gnomonFootprints(scene: Scene, spec: GnomonSpec, angle: number): { foot: Ring; post: Ring } {
+export function gnomonFootprints(
+  scene: Scene,
+  spec: GnomonSpec,
+  angle: number,
+): { foot: Ring; post: Ring } {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
   const place = (u: number, v: number): Vec2 => ({

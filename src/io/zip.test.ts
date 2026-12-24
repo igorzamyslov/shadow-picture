@@ -1,3 +1,4 @@
+import { crc32 as nodeCrc32 } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { baseName, crc32, zip } from './zip';
 
@@ -46,6 +47,17 @@ describe('crc32', () => {
     expect(crc32(new Uint8Array())).toBe(0);
     expect(crc32(text('123456789'))).toBe(0xcbf43926);
     expect(crc32(text('The quick brown fox jumps over the lazy dog'))).toBe(0x414fa339);
+  });
+
+  it('agrees with zlib on random bytes of any length', () => {
+    let seed = 1;
+    for (let k = 0; k < 200; k++) {
+      const bytes = Uint8Array.from({ length: k * 7 }, () => {
+        seed = (seed * 48271) % 2147483647;
+        return seed & 0xff;
+      });
+      expect(crc32(bytes)).toBe(nodeCrc32(bytes));
+    }
   });
 });
 

@@ -1,17 +1,29 @@
 /**
  * The build kit: every file someone needs to make the piece from a solved
- * `Assembly`. Returned as a flat list — bundling is the caller's business
+ * `Assembly`. Returned as a flat list; bundling is the caller's business
  * (no zip dependency here).
  */
 
+import { pieceMaxHeight } from '../core/cone';
 import { type TriangleMesh, translateMesh } from '../core/mesh';
 import { type Assembly, type Ring } from '../core/types';
 import { meshToStlBinary } from '../io/stl';
+import { type Group, chooseGnomonAngle, templateDrawing } from './drawing';
 import { GNOMON_FOOT_LENGTH_MM, type GnomonOptions, gnomonMesh, gnomonSpec } from './gnomon';
-import { type KitManifest, buildInstructions, buildManifest } from './manifest';
-import { type OrientationMark, type PartOptions, orientationMark, partMesh, printedFootprint } from './parts';
+import { guide } from './guide';
+import { type KitManifest, buildManifest } from './manifest';
+import {
+  type OrientationMark,
+  type PartOptions,
+  orientationMark,
+  partMesh,
+  printedFootprint,
+} from './parts';
+import { type BlockPlacement, placementCsv, placementTable, referencePoints } from './placement';
 import { type NestOptions, type Nesting, nestParts, plateMesh } from './plate';
-import { DEFAULT_HOLDER_DIAMETER_MM, chooseGnomonAngle, plateMapSvg, templateSvg } from './template';
+import { type KitProblem, nestingProblems } from './problems';
+import { DEFAULT_HOLDER_DIAMETER_MM, plateMapSvg, templateSvg } from './template';
+import { type Paper, type TileLayout, layoutTiles, templatePdf } from './tiles';
 
 export interface ExportedFile {
   readonly name: string;
@@ -19,99 +31,249 @@ export interface ExportedFile {
   readonly mime: string;
 }
 
+/** What the app needs to open the kit again. Opaque here, except for the seed. */
+export interface KitProject {
+  readonly settings: unknown;
+  readonly seed: number;
+  /** Data URLs. */
+  readonly pictures: { readonly target: string; readonly silhouette?: string };
+}
+
 export interface BuildKitOptions {
-  /** Print bed and spacing. */
+  /** Printer: `{ widthMm, depthMm, heightMm, spacingMm }`. Default 220 × 220 × 250. */
   readonly bed?: NestOptions;
-  /** Orientation groove and top sampling. */
+  /** Pages of `template.pdf`. Default A4. */
+  readonly paper?: Paper;
+  /** Written to the kit as `project.json`; without it the kit has none. */
+  readonly project?: KitProject;
+  /** Sampling pitch of the blocks' tops, mm. Default `PRINT_PITCH_MM` (1). */
+  readonly meshPitchMm?: number;
+  /** Orientation groove. */
   readonly part?: PartOptions;
   /** Lamp hole diameter, mm (the holder's outside). Default 30 (E14). */
   readonly holderDiameterMm?: number;
   readonly gnomon?: GnomonOptions;
-  /** Blank border round the board on the template, mm. */
+  /** Blank border round the board on `template.svg`, mm. */
   readonly templateMarginMm?: number;
 }
 
-export interface KitPlan {
-  readonly nesting: Nesting;
-  readonly manifest: KitManifest;
-  /** Per piece: the part's solid in world coordinates (groove cut). */
-  readonly meshes: ReadonlyMap<number, TriangleMesh>;
-  readonly footprints: ReadonlyMap<number, Ring>;
-  readonly gnomonAngle: number;
+/** What the kit will be, cheap enough to show before the download. */
+export interface KitSummary {
+  readonly blocks: number;
+  readonly plates: number;
+  readonly bedMm: { readonly width: number; readonly depth: number; readonly height: number };
+  readonly filamentGrams: number;
+  readonly paper: Paper;
+  /** Pages of `template.pdf`, its overview page included. */
+  readonly templatePages: number;
+  readonly problems: readonly KitProblem[];
 }
 
-/** Everything `buildKit` derives, before serialising; useful for previews and tests. */
-export function planKit(assembly: Assembly, options: BuildKitOptions = {}): KitPlan {
+interface KitLayout {
+  readonly nesting: Nesting;
+  readonly manifest: KitManifest;
+  readonly footprints: ReadonlyMap<number, Ring>;
+  readonly marks: ReadonlyMap<number, OrientationMark | null>;
+  readonly gnomonAngle: number;
+  readonly placement: readonly BlockPlacement[];
+  readonly drawing: readonly Group[];
+  readonly tiles: TileLayout;
+  readonly problems: readonly KitProblem[];
+  readonly summary: KitSummary;
+}
+
+export interface KitPlan extends KitLayout {
+  /** Per piece: the part's solid in world coordinates (groove cut). */
+  readonly meshes: ReadonlyMap<number, TriangleMesh>;
+}
+
+export interface Kit {
+  readonly files: readonly ExportedFile[];
+  readonly summary: KitSummary;
+}
+
+function partOptions(options: BuildKitOptions): PartOptions {
+  return {
+    ...options.part,
+    ...(options.meshPitchMm !== undefined ? { pitchMm: options.meshPitchMm } : {}),
+  };
+}
+
+/** Everything but the meshes, which take nearly all of the time. */
+function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
   const { scene, profile } = assembly;
-  const part = options.part ?? {};
-  const meshes = new Map<number, TriangleMesh>();
+  const part = partOptions(options);
   const footprints = new Map<number, Ring>();
   const marks = new Map<number, OrientationMark | null>();
+  const heights = new Map<number, number>();
   for (const piece of assembly.pieces) {
     footprints.set(piece.id, printedFootprint(scene, piece, part));
-    meshes.set(piece.id, partMesh(scene, profile, piece, part));
     marks.set(piece.id, part.notch === false ? null : orientationMark(scene, piece, part));
+    heights.set(piece.id, pieceMaxHeight(scene, profile, piece));
   }
   const nesting = nestParts(
-    assembly.pieces.map((p) => ({ id: p.id, footprint: footprints.get(p.id) ?? p.footprint })),
+    assembly.pieces.map((p) => ({
+      id: p.id,
+      footprint: footprints.get(p.id) ?? p.footprint,
+      heightMm: heights.get(p.id) ?? 0,
+    })),
     options.bed,
   );
+  const problems = nestingProblems(nesting, heights);
+  const placement = placementTable(assembly, marks);
   const spec = gnomonSpec(options.gnomon);
   const gnomonAngle = chooseGnomonAngle(assembly, spec);
+  const gnomon = { spec, angle: gnomonAngle };
+  const holderDiameterMm = options.holderDiameterMm ?? DEFAULT_HOLDER_DIAMETER_MM;
+  const drawing = templateDrawing({
+    assembly,
+    footprints,
+    marks,
+    gnomon,
+    holderDiameterMm,
+    flagNoGroove: part.notch !== false,
+  });
+  const tiles = layoutTiles(assembly, drawing, options.paper ?? 'a4');
   const manifest = buildManifest({
     assembly,
     nesting,
     marks,
-    holderDiameterMm: options.holderDiameterMm ?? DEFAULT_HOLDER_DIAMETER_MM,
-    gnomon: { spec, angle: gnomonAngle },
+    heights,
+    placement,
+    problems,
+    holderDiameterMm,
+    gnomon,
+    ...(options.project ? { project: options.project } : {}),
   });
-  return { nesting, manifest, meshes, footprints, gnomonAngle };
+  const { width, depth, height } = nesting.bed;
+  return {
+    nesting,
+    manifest,
+    footprints,
+    marks,
+    gnomonAngle,
+    placement,
+    drawing,
+    tiles,
+    problems,
+    summary: {
+      blocks: assembly.pieces.length,
+      plates: nesting.plateCount,
+      bedMm: { width, depth, height },
+      filamentGrams: assembly.metrics.filamentGrams,
+      paper: tiles.paper,
+      templatePages: tiles.pageCount,
+      problems,
+    },
+  };
 }
 
-export function buildKit(assembly: Assembly, options: BuildKitOptions = {}): ExportedFile[] {
+/** The kit's plates, pages and problems without building it (no meshes). */
+export function summariseKit(assembly: Assembly, options: BuildKitOptions = {}): KitSummary {
+  return layoutKit(assembly, options).summary;
+}
+
+/** Everything `makeKit` derives, before serialising; useful for previews and tests. */
+export function planKit(assembly: Assembly, options: BuildKitOptions = {}): KitPlan {
+  const part = partOptions(options);
+  const meshes = new Map<number, TriangleMesh>();
+  for (const piece of assembly.pieces) {
+    meshes.set(piece.id, partMesh(assembly.scene, assembly.profile, piece, part));
+  }
+  return { ...layoutKit(assembly, options), meshes };
+}
+
+/** The kit's files, with the problems the app should show beside them. */
+export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit {
   const plan = planKit(assembly, options);
-  const { nesting, manifest } = plan;
-  const files: ExportedFile[] = [];
+  const { nesting, manifest, drawing, tiles } = plan;
+  const { scene } = assembly;
+  const spec = gnomonSpec(options.gnomon);
+  const words = guide({
+    assembly,
+    manifest,
+    placement: plan.placement,
+    problems: plan.problems,
+    layout: tiles,
+    drawing,
+    gnomon: { spec, angle: plan.gnomonAngle },
+  });
+  const files: ExportedFile[] = [
+    { name: 'guide.html', content: words.html, mime: 'text/html' },
+    { name: 'guide.md', content: words.markdown, mime: 'text/markdown' },
+    {
+      name: 'gnomon.stl',
+      // Foot centred on the origin, for the slicer; the frame is in gnomon.ts.
+      content: meshToStlBinary(
+        translateMesh(gnomonMesh(spec), {
+          x: -(spec.radiusMm - GNOMON_FOOT_LENGTH_MM / 2),
+          y: 0,
+          z: 0,
+        }),
+        `shadow-picture gauge h=${String(spec.heightMm)} r=${String(spec.radiusMm)}`,
+      ),
+      mime: 'model/stl',
+    },
+  ];
+  const points = new Map(
+    assembly.pieces.map((piece) => [
+      piece.id,
+      referencePoints(scene, piece.footprint, plan.marks.get(piece.id) ?? null),
+    ]),
+  );
   for (let plate = 1; plate <= nesting.plateCount; plate++) {
     const ids = nesting.placements.filter((p) => p.plate === plate).map((p) => String(p.id));
     files.push({
       name: `plate-${String(plate)}.stl`,
-      content: meshToStlBinary(plateMesh(nesting, plate, plan.meshes), `shadow-picture plate ${String(plate)}: ${ids.join(',')}`),
+      content: meshToStlBinary(
+        plateMesh(nesting, plate, plan.meshes),
+        `shadow-picture plate ${String(plate)}: ${ids.join(',')}`,
+      ),
       mime: 'model/stl',
     });
     files.push({
       name: `plate-${String(plate)}.svg`,
-      content: plateMapSvg(nesting, plate, plan.footprints),
+      content: plateMapSvg(nesting, plate, plan.footprints, points),
       mime: 'image/svg+xml',
     });
   }
-  const spec = gnomonSpec(options.gnomon);
-  files.push({
-    name: 'template.svg',
-    content: templateSvg(
-      assembly,
-      { spec, angle: plan.gnomonAngle },
-      {
-        holderDiameterMm: manifest.lampHole.diameterMm,
-        ...(options.templateMarginMm !== undefined ? { marginMm: options.templateMarginMm } : {}),
-        ...(options.part ? { part: options.part } : {}),
-      },
-    ),
-    mime: 'image/svg+xml',
-  });
-  files.push({
-    name: 'gnomon.stl',
-    // Foot centred on the origin, for the slicer; the frame is in gnomon.ts.
-    content: meshToStlBinary(
-      translateMesh(gnomonMesh(spec), { x: -(spec.radiusMm - GNOMON_FOOT_LENGTH_MM / 2), y: 0, z: 0 }), `shadow-picture gnomon h=${String(spec.heightMm)} r=${String(spec.radiusMm)}`),
-    mime: 'model/stl',
-  });
-  files.push({ name: 'assembly.json', content: JSON.stringify(manifest, null, 2), mime: 'application/json' });
-  files.push({ name: 'assembly.md', content: buildInstructions(assembly, manifest), mime: 'text/markdown' });
-  return files;
+  files.push(
+    {
+      name: 'template.pdf',
+      content: templatePdf(assembly, drawing, tiles),
+      mime: 'application/pdf',
+    },
+    {
+      name: 'template.svg',
+      content: templateSvg(scene, drawing, options.templateMarginMm),
+      mime: 'image/svg+xml',
+    },
+    { name: 'placement.csv', content: placementCsv(plan.placement), mime: 'text/csv' },
+    {
+      name: 'assembly.json',
+      content: JSON.stringify(manifest, null, 2),
+      mime: 'application/json',
+    },
+  );
+  if (options.project) {
+    files.push({
+      name: 'project.json',
+      content: JSON.stringify(options.project, null, 2),
+      mime: 'application/json',
+    });
+  }
+  return { files, summary: plan.summary };
+}
+
+/** Just the files; `makeKit` also returns the summary and the problems. */
+export function buildKit(assembly: Assembly, options: BuildKitOptions = {}): ExportedFile[] {
+  return [...makeKit(assembly, options).files];
 }
 
 export type { GnomonOptions } from './gnomon';
 export type { KitManifest, ManifestPiece } from './manifest';
 export type { PartOptions } from './parts';
+export type { BlockPlacement } from './placement';
 export type { NestOptions, Nesting, Placement } from './plate';
+export type { BlockTooBig, KitProblem } from './problems';
+export type { Paper } from './tiles';

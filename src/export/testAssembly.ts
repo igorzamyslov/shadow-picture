@@ -17,7 +17,11 @@ export function headAssembly(): Assembly {
   if (!cached) {
     const scene = defaultScene(1, 300);
     const grid = gridAtResolution(scene.board, 1);
-    cached = solve({ ...defaultSolveOptions(scene, fixtureMask('head', grid)), solverMmPerPx: 1, metricsMmPerPx: 2 });
+    cached = solve({
+      ...defaultSolveOptions(scene, fixtureMask('head', grid)),
+      solverMmPerPx: 1,
+      metricsMmPerPx: 2,
+    });
   }
   return cached;
 }
@@ -71,7 +75,9 @@ export function troubledAssembly(): Assembly {
     report: {
       infeasibleBins: 7,
       infeasible: [{ bin: 3, run: 0 }],
-      droppedFeatures: [{ run: 2, bins: 40, uncoveredBins: 40, reason: 'no chip fits this feature' }],
+      droppedFeatures: [
+        { run: 2, bins: 40, uncoveredBins: 40, reason: 'no chip fits this feature' },
+      ],
       lampGate: { scaleNeeded: 1.37 },
       silhouetteOverhang: 0.042,
       notes: ['a <note> & "quotes"'],
