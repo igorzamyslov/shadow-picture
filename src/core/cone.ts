@@ -160,20 +160,31 @@ function circleCrossings(o: Vec2, d: Vec2, c: Vec2, rad: number): number[] {
  * is split where the run or the glass formula changes, the maximum of the
  * min is at an end, at the peak of `min(cone, plane)` (concave, one peak), or
  * where the convex glass meets the cone or the plane (two crossings each).
+ * Returns `floor` when nothing on the segment is taller: the cone at the
+ * segment's nearest point to the axis bounds it, and settles most segments of
+ * a piece once its peak has been found.
  */
-function segmentMax(scene: Scene, profile: PolarProfile, piece: Piece, bin: number, o: Vec2, d: Vec2): number {
+function segmentMax(scene: Scene, profile: PolarProfile, piece: Piece, bin: number, o: Vec2, d: Vec2, floor: number): number {
   const lamp = scene.lamp;
   const rg = keepOutRadius(scene);
   const runs = profile.runs[bin] ?? [];
+  const dd = d.x * d.x + d.y * d.y;
+  /** Where the line `o + t·d` passes nearest the axis. */
+  const tFoot = dd > 0 ? ((profile.center.x - o.x) * d.x + (profile.center.y - o.y) * d.y) / dd : 0;
+  const tNear = Math.min(1, Math.max(0, tFoot));
+  const rNear = Math.sqrt((o.x + tNear * d.x - profile.center.x) ** 2 + (o.y + tNear * d.y - profile.center.y) ** 2);
+  let bound = 0;
+  for (const run of runs) bound = Math.max(bound, lamp.heightMm * (1 - Math.max(rNear, run.a) / run.b));
+  if (bound <= floor) return floor;
   const cuts = [0, 1];
   for (const run of runs) cuts.push(...circleCrossings(o, d, profile.center, run.a), ...circleCrossings(o, d, profile.center, run.b));
   cuts.push(...circleCrossings(o, d, lamp, rg));
   cuts.sort((p, q) => p - q);
   const pt = (t: number): Vec2 => ({ x: o.x + t * d.x, y: o.y + t * d.y });
-  const rc = (t: number): number => Math.hypot(o.x + t * d.x - profile.center.x, o.y + t * d.y - profile.center.y);
-  const rl = (t: number): number => Math.hypot(o.x + t * d.x - lamp.x, o.y + t * d.y - lamp.y);
+  const rc = (t: number): number => Math.sqrt((o.x + t * d.x - profile.center.x) ** 2 + (o.y + t * d.y - profile.center.y) ** 2);
+  const rl = (t: number): number => Math.sqrt((o.x + t * d.x - lamp.x) ** 2 + (o.y + t * d.y - lamp.y) ** 2);
   const lz = lamp.heightMm;
-  let best = Number.NEGATIVE_INFINITY;
+  let best = floor;
   for (let k = 0; k + 1 < cuts.length; k++) {
     const lo = cuts[k] ?? 0;
     const hi = cuts[k + 1] ?? 0;
@@ -187,7 +198,11 @@ function segmentMax(scene: Scene, profile: PolarProfile, piece: Piece, bin: numb
     };
     const glassActive = rl((lo + hi) / 2) < rg;
     const glass = (t: number): number => (glassActive ? lz - Math.sqrt(Math.max(0, rg * rg - rl(t) ** 2)) : Number.POSITIVE_INFINITY);
-    const ts = [lo, hi, argmaxUnimodal((t) => Math.min(cone(t), plane(t)), lo, hi)];
+    // Without a plane the peak is simply the point nearest the axis.
+    const peak = piece.plane
+      ? argmaxUnimodal((t) => Math.min(cone(t), plane(t)), lo, hi)
+      : Math.min(hi, Math.max(lo, tFoot));
+    const ts = [lo, hi, peak];
     if (glassActive) {
       ts.push(...convexRoots((t) => glass(t) - cone(t), lo, hi));
       if (piece.plane) ts.push(...convexRoots((t) => glass(t) - plane(t), lo, hi));
@@ -285,7 +300,7 @@ export function pieceMaxHeight(scene: Scene, profile: PolarProfile, piece: Piece
       bins.add(bin);
       if (k > 0) boundaries.add(bin);
       const o = { x: a.x + t0 * d.x, y: a.y + t0 * d.y };
-      h = Math.max(h, segmentMax(scene, profile, piece, bin, o, { x: (t1 - t0) * d.x, y: (t1 - t0) * d.y }));
+      h = segmentMax(scene, profile, piece, bin, o, { x: (t1 - t0) * d.x, y: (t1 - t0) * d.y }, h);
     }
   }
   // Bin rays inside the footprint, read from the bin on either side.
@@ -295,7 +310,7 @@ export function pieceMaxHeight(scene: Scene, profile: PolarProfile, piece: Piece
       const o = { x: c.x + s0 * u.x, y: c.y + s0 * u.y };
       const d = { x: (s1 - s0) * u.x, y: (s1 - s0) * u.y };
       for (const bin of [j, (j - 1 + profile.bins) % profile.bins]) {
-        h = Math.max(h, segmentMax(scene, profile, piece, bin, o, d));
+        h = segmentMax(scene, profile, piece, bin, o, d, h);
       }
     }
   }

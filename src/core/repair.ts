@@ -46,6 +46,12 @@ export class ShadowLedger {
   readonly grid: GridSpec;
   hf: Heightfield;
   field: Field;
+  /**
+   * Pixels simulated by trials so far: what they cost, in a unit that is the
+   * same on every machine. A limit in seconds would make the result depend on
+   * how busy the computer was.
+   */
+  workPx = 0;
   /** Per pixel: 1 in the user's picture. */
   private readonly inTarget: Uint8Array;
   /** Per pixel: 1 beyond the cluster zone (where lit picture is scored). */
@@ -146,18 +152,19 @@ export class ShadowLedger {
   trial(edits: readonly TrialEdit[]): TrialResult {
     const { width, height } = this.grid;
     const { lamp } = this.scene;
-    const top = lamp.heightMm + lamp.emitterAxialMm / 2;
+    const low = lamp.heightMm - lamp.emitterAxialMm / 2;
     const e = lamp.emitterLateralMm / 2;
     // The box whose shadow can change: every pixel of the old and new
-    // pieces, and where each casts to from the emitter's top, widened
-    // sideways by what an emitter point off the axis adds, e·(m − 1).
+    // pieces, and where each casts to from the emitter's lowest point
+    // (which throws it farthest), widened sideways by what an emitter point
+    // off the axis adds, e·(m − 1).
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
     const take = (i: number, h: number): void => {
       const w = this.at(i);
-      const m = h >= top - 1e-6 ? 1e3 : top / (top - h);
+      const m = h >= low - 1e-6 ? 1e3 : low / (low - h);
       const pad = e * (m - 1) + this.px;
       const fx = this.cx + (w.x - this.cx) * m;
       const fy = this.cy + (w.y - this.cy) * m;
@@ -167,7 +174,7 @@ export class ShadowLedger {
       maxY = Math.max(maxY, w.y + this.px, fy + pad);
     };
     // The trial heightfield: a copy with the edited pieces' pixels redone.
-    const hf: Heightfield = { grid: this.grid, heights: Float32Array.from(this.hf.heights), ids: Int32Array.from(this.hf.ids) };
+    const hf: Heightfield = { ...this.hf, heights: Float32Array.from(this.hf.heights), ids: Int32Array.from(this.hf.ids) };
     // Each edited piece's pixels lie in its footprint's box.
     const visit = (ring: Ring | undefined, index: number, f: (i: number) => void): void => {
       if (!ring) return;
@@ -212,6 +219,7 @@ export class ShadowLedger {
       y1: Math.min(height - 1, change.y1 + guard),
     };
 
+    this.workPx += (win.x1 - win.x0 + 1) * (win.y1 - win.y0 + 1);
     const field = renderShadow(this.scene, hf, this.grid, { samples: this.samples, window: win });
 
     let dLit = 0;

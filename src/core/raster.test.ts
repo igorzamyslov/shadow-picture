@@ -18,6 +18,7 @@ import {
   pixelToWorld,
   resampleMask,
   ringToMask,
+  shrinkDistance,
   worldToPixel,
 } from './raster';
 import { type Ring } from './types';
@@ -264,5 +265,30 @@ describe('resampleMask', () => {
     for (let y = 16; y < 48; y++) for (let x = 16; x < 48; x++) m.data[y * 64 + x] = 1;
     const small = resampleMask(m, 32, 32);
     expect(countTrue(small) / (32 * 32)).toBeCloseTo(countTrue(m) / (64 * 64), 2);
+  });
+});
+
+describe('shrinkDistance', () => {
+  it('equals the distance transform worked out afresh, after any run of removals', () => {
+    let seed = 7;
+    const rnd = (n: number): number => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const mask = createMask(60, 45);
+    mask.data.fill(1);
+    // Something light from the start, so every distance is finite.
+    for (let x = 0; x < 60; x++) mask.data[x] = 0;
+    const dt = distanceTransform(mask);
+    for (let round = 0; round < 25; round++) {
+      const x0 = rnd(55);
+      const y0 = rnd(40);
+      const box = { x0, y0, x1: x0 + rnd(5), y1: y0 + rnd(5) };
+      for (let y = box.y0; y <= box.y1; y++) {
+        for (let x = box.x0; x <= box.x1; x++) if (rnd(3) > 0) mask.data[y * 60 + x] = 0;
+      }
+      shrinkDistance(dt, mask, box, dt.data.reduce((m, v) => Math.max(m, v), 0));
+      expect(Array.from(dt.data), `round ${String(round)}`).toEqual(Array.from(distanceTransform(mask).data));
+    }
   });
 });

@@ -11,7 +11,7 @@
 import { type GridSpec, type Mask, createMask, rasterizeRing } from './raster';
 import { type Ring, type Vec2 } from './types';
 
-export type FixtureName = 'blob' | 'head' | 'bird' | 'bird-thin' | 'disc';
+export type FixtureName = 'blob' | 'head' | 'bird' | 'bird-thin' | 'star' | 'disc';
 export type SilhouetteName = 'heart' | 'trench-disc';
 
 type Pt = readonly [number, number];
@@ -126,6 +126,18 @@ function polygons(name: FixtureName): Pt[][] {
           [130, 318],
         ],
       ];
+    case 'star': {
+      // Twelve sharp points with straight-sided (in polar terms) flanks: the
+      // case a coarser cut of the picture filter or the rim ruins first.
+      const out: Pt[] = [];
+      for (let i = 0; i < 480; i++) {
+        const t = (i * 2 * Math.PI) / 480;
+        const tip = 2 * Math.abs(((i % 40) / 40) - 0.5);
+        const r = 80 + 112 * tip;
+        out.push([200 + r * Math.cos(t), 200 + r * Math.sin(t)]);
+      }
+      return [out];
+    }
     case 'bird-thin':
       // The prototype's bird: long thin wings, the case scatter covers worst.
       return [

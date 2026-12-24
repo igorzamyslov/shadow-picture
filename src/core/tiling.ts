@@ -228,18 +228,28 @@ function pixelInradius(r: Raster, pix: readonly number[]): number {
 function solidity(r: Raster, pix: readonly number[]): number {
   if (pix.length === 0) return 0;
   // Only each row's two ends can be hull vertices.
-  const ends = new Map<number, [number, number]>();
+  let top = Number.POSITIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
   for (const i of pix) {
-    const row = Math.floor(i / r.w);
+    if (i < top) top = i;
+    if (i > bottom) bottom = i;
+  }
+  top = Math.floor(top / r.w);
+  bottom = Math.floor(bottom / r.w);
+  const los = new Int32Array(bottom - top + 1).fill(r.w);
+  const his = new Int32Array(bottom - top + 1).fill(-1);
+  for (const i of pix) {
     const x = i % r.w;
-    const e = ends.get(row);
-    if (e) {
-      e[0] = Math.min(e[0], x);
-      e[1] = Math.max(e[1], x);
-    } else ends.set(row, [x, x]);
+    const k = (i - x) / r.w - top;
+    if (x < (los[k] ?? 0)) los[k] = x;
+    if (x > (his[k] ?? 0)) his[k] = x;
   }
   const pts: Vec2[] = [];
-  for (const [row, [lo, hi]] of ends) {
+  for (let k = 0; k < los.length; k++) {
+    const row = top + k;
+    const lo = los[k] ?? 0;
+    const hi = his[k] ?? -1;
+    if (hi < 0) continue;
     pts.push({ x: lo, y: row - 0.5 }, { x: lo, y: row + 0.5 }, { x: hi + 1, y: row - 0.5 }, { x: hi + 1, y: row + 0.5 });
   }
   const hull = area(convexHull(pts));
@@ -372,8 +382,9 @@ class Cutter {
    * Split a cell along the line through `p` with normal `nrm`. `null` if it
    * breaks a rule; otherwise the halves and a shape score (higher is better:
    * chunky, balanced, few triangles).
+   * `beat` is the score to improve on; a cut that cannot gives null too.
    */
-  trySplit(cell: Cell, p: Vec2, nrm: Vec2, minPx: number): { cells: [Cell, Cell]; score: number } | null {
+  trySplit(cell: Cell, p: Vec2, nrm: Vec2, minPx: number, beat: number): { cells: [Cell, Cell]; score: number } | null {
     const a: number[] = [];
     const b: number[] = [];
     for (const i of cell.pix) {
@@ -390,18 +401,22 @@ class Cutter {
     // their cell's convex outline, so its inradius (cheap) bounds theirs from
     // above: most cut lines leave one half too narrow, and fail here.
     const floor = this.minCut + this.half - this.r.mm;
-    if (convexInradius(pa) < floor || convexInradius(pb) < floor) return null;
+    const wa = convexInradius(pa);
+    const wb = convexInradius(pb);
+    if (wa < floor || wb < floor) return null;
+    const mm2 = this.r.mm * this.r.mm;
+    const triangles = (pa.length === 3 ? 1 : 0) + (pb.length === 3 ? 1 : 0);
+    const full = Math.min(solidity(this.r, a), solidity(this.r, b));
+    /** Compactness: inscribed-circle area over area, 1 for a disc. */
+    const compact = (inr: number, n: number): number => (Math.PI * inr * inr) / (n * mm2);
+    const cost = 0.3 * triangles + 0.1 * Math.abs(Math.log(a.length / b.length)) + 2 * (1 - full);
+    // By the same bound, a cut that cannot beat the best so far.
+    if (Math.min(compact(wa + this.r.mm, a.length), compact(wb + this.r.mm, b.length)) - cost <= beat) return null;
     const ia = pixelInradius(this.r, a);
     if (ia < this.needInradius(a)) return null;
     const ib = pixelInradius(this.r, b);
     if (ib < this.needInradius(b)) return null;
-    const mm2 = this.r.mm * this.r.mm;
-    // Compactness: inscribed-circle area over area, 1 for a disc.
-    const ca = (Math.PI * ia * ia) / (a.length * mm2);
-    const cb = (Math.PI * ib * ib) / (b.length * mm2);
-    const triangles = (pa.length === 3 ? 1 : 0) + (pb.length === 3 ? 1 : 0);
-    const full = Math.min(solidity(this.r, a), solidity(this.r, b));
-    const score = Math.min(ca, cb) - 0.3 * triangles - 0.1 * Math.abs(Math.log(a.length / b.length)) - 2 * (1 - full);
+    const score = Math.min(compact(ia, a.length), compact(ib, b.length)) - cost;
     return {
       cells: [
         { poly: pa, pix: a },
@@ -726,7 +741,7 @@ function shardCells(cut: Cutter, input: TilingInput): Cell[] {
           nrm = rot(radial, uniform(rng, -0.5, 0.5));
         } else nrm = rot(m.e1, uniform(rng, -0.7, 0.7));
       }
-      const res = cut.trySplit(cell, p, nrm, minPx);
+      const res = cut.trySplit(cell, p, nrm, minPx, best?.score ?? Number.NEGATIVE_INFINITY);
       if (res) {
         valid++;
         if (!best || res.score > best.score) best = res;

@@ -78,6 +78,7 @@ export function localWidthExcess(
   // The 0.5 mm samples and their hulls are the expensive part: built only
   // for a point that might fail.
   let pts: { x: number; y: number }[] | null = null;
+  let few: { x: number; y: number }[] | null = null;
   const whole = minWidth(convexHull(ring));
   let worst = { excess: Number.NEGATIVE_INFINITY, heightMm: 0, widthMm: whole };
   for (const p of footprintSamples(piece, 1)) {
@@ -96,8 +97,14 @@ export function localWidthExcess(
       // once one is negative.
       const lower = 2 * Math.min(h, depthInRing(ring, p));
       if (h - MAX_HEIGHT_TO_WIDTH * lower <= Math.min(0, worst.excess)) continue;
+      const within = (all: readonly { x: number; y: number }[]): number =>
+        minWidth(convexHull(all.filter((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 <= r2)));
+      // So does any part of the samples: a sparse hull is a lower bound too,
+      // and a cheap one, that settles most of the rest.
+      few ??= footprintSamples(piece, 2);
+      if (h - MAX_HEIGHT_TO_WIDTH * within(few) <= Math.min(0, worst.excess)) continue;
       pts ??= footprintSamples(piece, 0.5);
-      w = minWidth(convexHull(pts.filter((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 <= r2)));
+      w = within(pts);
     }
     const excess = h - MAX_HEIGHT_TO_WIDTH * w;
     if (excess > worst.excess) worst = { excess, heightMm: h, widthMm: w };
