@@ -150,15 +150,21 @@ describe('copy', () => {
 describe('the words the kit’s guide quotes', () => {
   it.each([
     'More options',
-    'Measure the lamp height',
-    'Set height',
+    'Measure your lamp',
+    'Left spot',
+    'Right spot',
+    'Middle spot from',
+    'Middle spot to',
+    'Use these',
     'Height of the light',
     'Where the lamp goes',
     'Where I put it',
     'Across',
     'Up',
   ])('are on the page as they are: %s', (label) => {
-    const controls = texts('ui/Controls.tsx', sources.get('ui/Controls.tsx') ?? '');
+    const controls = ['ui/Controls.tsx', 'ui/MeasureLamp.tsx'].flatMap((f) =>
+      texts(f, sources.get(f) ?? ''),
+    );
     expect(controls.some((t) => t.text.trim() === label)).toBe(true);
   });
 });

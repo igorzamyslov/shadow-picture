@@ -2,17 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { meshBounds, meshOpenEdges, meshVolume, pieceMesh, triangleCount } from '../core/mesh';
 import { area, bounds, centroid, pointInRing } from '../core/polygon';
 import { type Assembly, type Piece } from '../core/types';
-import {
-  GNOMON_FOOT_LENGTH_MM,
-  GNOMON_FOOT_THICKNESS_MM,
-  GNOMON_FOOT_WIDTH_MM,
-  GNOMON_POST_MM,
-  gaugeWorks,
-  gnomonMesh,
-  gnomonSpec,
-  lampHeightFromShadow,
-  shadowTipRadius,
-} from './gnomon';
 import { stringTolerance } from './guide';
 import { type BuildKitOptions, buildKit, planKit, summariseKit } from './index';
 import { toJson } from './manifest';
@@ -228,32 +217,6 @@ describe('nestParts', () => {
   });
 });
 
-describe('gnomon', () => {
-  const spec = gnomonSpec();
-
-  it('is 25 mm tall with its far face 40 mm from the lamp axis, closed', () => {
-    expect(spec).toEqual({ heightMm: 25, radiusMm: 40 });
-    const mesh = gnomonMesh(spec);
-    expect(meshOpenEdges(mesh)).toBe(0);
-    const b = meshBounds(mesh);
-    expect(b.min.z).toBe(0);
-    expect(b.max.z).toBe(25);
-    expect(b.max.x).toBe(40);
-    expect(b.min.x).toBe(40 - GNOMON_FOOT_LENGTH_MM);
-    const foot = GNOMON_FOOT_LENGTH_MM * GNOMON_FOOT_WIDTH_MM * GNOMON_FOOT_THICKNESS_MM;
-    const post = GNOMON_POST_MM * GNOMON_POST_MM * (25 - GNOMON_FOOT_THICKNESS_MM);
-    expect(meshVolume(mesh)).toBeCloseTo(foot + post, 3);
-  });
-
-  it('Lz = h·R/(R − r) inverts the shadow tip', () => {
-    for (const lz of [35, 40, 47.5])
-      expect(lampHeightFromShadow(spec, shadowTipRadius(spec, lz))).toBeCloseTo(lz, 9);
-    // At Lz = 40: R = 40·40/15.
-    expect(shadowTipRadius(spec, 40)).toBeCloseTo(1600 / 15, 9);
-    expect(lampHeightFromShadow(spec, 30)).toBeNaN();
-  });
-});
-
 describe('template.svg', () => {
   const a = headAssembly();
   const svg = templateSvg(a.scene, planKit(a, { holderDiameterMm: 32, meshPitchMm: 4 }).drawing);
@@ -297,12 +260,12 @@ describe('template.svg', () => {
     }
   });
 
-  it('draws the lamp hole at the configured diameter, a centre cross and the gnomon', () => {
+  it('draws the lamp hole at the configured diameter, and a centre cross', () => {
     expect(svg).toMatch(/<g id="lamp-hole"[^]*?<circle [^>]*r="16"/);
     expect(svg).toContain('>Ø32<');
     expect(svg).toContain('<g id="up"');
-    expect(svg).toContain('<g id="gnomon"');
-    expect(svg).toContain('<g id="gnomon-ruler"');
+    // There is nothing on the board to stand the gauge on: it reads from anywhere.
+    expect(svg).not.toContain('centre-ring');
   });
 
   it('escapes text', () => {
@@ -325,7 +288,8 @@ describe('manifest and instructions', () => {
       expect(p.maxHeightMm).toBeGreaterThan(0);
       expect(p.rotationDeg).toBe(0);
     }
-    expect(plan.manifest.gnomon.formula).toBe('Lz = h·R/(R − r)');
+    expect(plan.manifest.gauge).toEqual({ size: 2, holeHeightMm: 19 });
+    expect(plan.manifest.centreRing).toBeNull();
   });
 
   it('non-finite metrics become null rather than breaking JSON', () => {
@@ -379,7 +343,7 @@ describe('the guide', () => {
       'Print the gauge',
       'Cut the lamp hole',
       'Measure the light',
-      'Set the height in the app',
+      'Check the height in the app',
       'Print the blocks',
       'Mark where the blocks go',
       'Glue the blocks',
@@ -387,23 +351,21 @@ describe('the guide', () => {
     ].map((s, i) => md.indexOf(`### Step ${String(i + 1)}. ${s}`));
     expect(Math.min(...order)).toBeGreaterThan(0);
     expect([...order].sort((p, q) => p - q)).toEqual(order);
-    expect(md).toContain('press "Set height"');
+    expect(md).toContain('open "Measure your lamp"');
+    expect(md).toContain('press "Use these"');
     expect(md).not.toMatch(/Lz|h·R/);
   });
 
-  it('measures a tall lamp directly, where the gauge would say nothing', () => {
+  it('measures a tall lamp directly, where a tape is as exact as the gauge', () => {
     const base = headAssembly();
     const tall: Assembly = {
       ...base,
-      scene: { ...base.scene, lamp: { ...base.scene.lamp, heightMm: 200 } },
+      scene: { ...base.scene, lamp: { ...base.scene.lamp, heightMm: 260 } },
     };
     const md = fileText(tall, 'guide.md');
     expect(md).toContain('### Step 1. Cut the lamp hole');
     expect(md).not.toContain('Print the gauge');
-    expect(md).toContain('200 mm, within 5 mm');
-    expect(gaugeWorks(gnomonSpec(), 40, 150)).toBe(true);
-    expect(gaugeWorks(gnomonSpec(), 40, 100)).toBe(false);
-    expect(gaugeWorks(gnomonSpec(), 25, 1e6)).toBe(false);
+    expect(md).toContain('260 mm, within 7 mm');
   });
 
   it('for a wall or ceiling speaks of no board, no hole and no holder from behind', () => {
@@ -412,21 +374,26 @@ describe('the guide', () => {
     const md = fileText(a, 'guide.md', options);
     expect(md).not.toMatch(/\bboard\b|\bhole\b|from behind|\bglue\b/i);
     const order = [
-      'Print the gauge',
-      'Mark the middle of the lamp',
+      'Print the gauge and the ring',
+      'Put the ring round the lamp',
       'Measure the light',
-      'Set the height in the app',
+      'Check the height in the app',
       'Print the blocks',
       'Mark where the blocks go',
       'Fix the blocks',
       'Check the shadow',
     ].map((s, i) => md.indexOf(`### Step ${String(i + 1)}. ${s}`));
     expect(Math.min(...order)).toBeGreaterThan(0);
-    // The string is the way, whatever the number of pages; paper is the other one.
-    expect(md.indexOf('With a string from the lamp')).toBeLessThan(
-      md.indexOf('With paper instead'),
-    );
-    expect(md).toContain('`template.pdf` is optional');
+    const [tape, paper] = ['### With a tape measure from the ring', '### With paper'];
+    expect(md.indexOf(paper)).toBeGreaterThan(0);
+    // This small picture stands almost wholly where the ring lies; a big one does not.
+    expect(md.indexOf(paper)).toBeLessThan(md.indexOf(tape));
+    const big = fileText(enlarged(5), 'guide.md', { ...options, meshPitchMm: 50 });
+    expect(big.indexOf(tape)).toBeGreaterThan(0);
+    expect(big.indexOf(tape)).toBeLessThan(big.indexOf(paper));
+    expect(big).not.toMatch(/from the middle of the (?:lamp|fitting|socket)/);
+    expect(big).toContain('`template.pdf` is optional');
+    expect(md).not.toContain('is optional');
     expect(md).toContain('At most 100 mm wide');
     const { manifest, drawing } = planKit(a, { ...options, meshPitchMm: 4 });
     const heaviest = manifest.pieces.reduce((m, p) => (p.massGrams > m.massGrams ? p : m));
@@ -523,7 +490,7 @@ describe('buildKit', () => {
   const files = buildKit(a, { bed: { widthMm: 120, depthMm: 120 } });
   const byName = new Map(files.map((f) => [f.name, f]));
 
-  it('emits plates, plate maps, template, gnomon and the manifest', () => {
+  it('emits plates, plate maps, template and the manifest, and the gauge where it fits', () => {
     const plates = files.filter((f) => /^plate-\d+\.stl$/.test(f.name));
     expect(plates.length).toBeGreaterThan(1);
     expect(files.filter((f) => /^plate-\d+\.svg$/.test(f.name))).toHaveLength(plates.length);
@@ -533,10 +500,13 @@ describe('buildKit', () => {
       'template.pdf',
       'template.svg',
       'placement.csv',
-      'gnomon.stl',
       'assembly.json',
     ])
       expect(byName.has(name), name).toBe(true);
+    // Too small a bed for the gauge: the guide says to measure by hand.
+    expect(byName.has('lamp-gauge.stl')).toBe(false);
+    expect(byName.get('guide.md')?.content).toContain('it would not fit your printer');
+    expect(buildKit(a, { meshPitchMm: 4 }).map((f) => f.name)).toContain('lamp-gauge.stl');
   });
 
   it('every STL header count matches its size, and every plate is watertight', () => {

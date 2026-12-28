@@ -300,14 +300,13 @@
   gap: var(--s-12);
 }
 
-.opt-row {
-  display: flex;
-  gap: var(--s-10);
-  align-items: flex-end;
+/* What the lamp gauge's readings say. */
+.opt-says {
+  margin: 0;
 }
 
-.opt-row > .k-field {
-  flex: 1 1 0;
+.opt-says:empty {
+  display: none;
 }
 
 .opt-fix {

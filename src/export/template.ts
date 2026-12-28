@@ -2,7 +2,7 @@
  * The 1:1 board template as one SVG sheet, and the plate maps.
  *
  * The template is for *marking* the board: every footprint in its true place,
- * the lamp hole, the gauge and its ruler. Blocks are glued to the board, not
+ * the lamp hole, the up line. Blocks are glued to the board, not
  * to paper. It must print true to size, so it is SVG in `mm` with a matching
  * viewBox, and it carries a 100 mm scale bar to catch a "fit to page" printer.
  * `template.pdf` (`tiles.ts`) is the same drawing cut into printer pages.
@@ -114,7 +114,7 @@ export function plateMapSvg(
     const words =
       s.part === 0
         ? `Plate ${String(plate)}, front of the bed below. Its numbers are on the ${String(parts)} maps that follow.`
-        : `Plate ${String(plate)}, ${parts > 0 ? `map ${String(s.part)}` : 'front of the bed below'}. Dot: groove. Ring: far corner.`;
+        : `Plate ${String(plate)}, ${parts > 0 ? `map ${String(s.part)}` : 'front of the bed below'}. Dot: groove. Circle: far corner.`;
     const out = `<g transform="translate(0 ${fmt(y)})">${s.body}${svgText({ x: 5, y: s.height + 4 }, 4, words)}</g>`;
     y += s.height + PLATE_WORDS_MM;
     return out;

@@ -67,7 +67,7 @@ export function pageNotes(
       key: 'downloaded',
       tone: 'info',
       title: 'Kit downloaded.',
-      text: `${downloadedFile} has the blocks to print, a template to place them by, the gnomon and a guide. Start with guide.html.`,
+      text: `${downloadedFile} has the blocks to print, a template to place them by, the lamp gauge and a guide. Start with guide.html.`,
       onHide: (): void => {
         act.forgetDownloaded();
       },

@@ -1,13 +1,13 @@
 /**
  * What the template shows, once, in board coordinates (mm, +y up): the board's
  * outline, the blocks with their numbers and marks, the lamp hole, the "up"
- * line and the gauge with its ruler. `template.svg`, `template.pdf` and the
+ * line and, on a wall or ceiling, the edge of the centre ring. `template.svg`, `template.pdf` and the
  * overview in the guide all draw this same list, so they cannot disagree.
  */
 
-import { area, bounds, centroid, pointInRing, ringDistance } from '../core/polygon';
-import { type Assembly, type Ring, type Scene, type Vec2 } from '../core/types';
-import { type GnomonSpec, gnomonFootprints, shadowTipRadius } from './gnomon';
+import { type CentreRing } from '../core/centreRing';
+import { area, bounds, centroid } from '../core/polygon';
+import { type Assembly, type Ring, type Vec2 } from '../core/types';
 import { type OrientationMark } from './parts';
 import { referencePoints } from './placement';
 import { type Mounting } from './template';
@@ -52,79 +52,17 @@ export interface Group {
 }
 
 const TICK_MM = 3;
-/** The gauge label sits this far past the end of its ruler, clear of the cluster. */
-const GAUGE_LABEL_GAP_MM = 6;
 const GROOVE_DOT_MM = 0.6;
 const FAR_CORNER_RING_MM = 1;
 /** The least size of a number on the template: its digits stand 2.5 mm high. */
 export const MIN_NUMBER_MM = 3.6;
-
-/** Distance from the lamp along `angle` to the board edge. */
-export function rayToBoardEdge(scene: Scene, angle: number): number {
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
-  const { width, height } = scene.board;
-  const tx =
-    c > 1e-9
-      ? (width / 2 - scene.lamp.x) / c
-      : c < -1e-9
-        ? (-width / 2 - scene.lamp.x) / c
-        : Infinity;
-  const ty =
-    s > 1e-9
-      ? (height / 2 - scene.lamp.y) / s
-      : s < -1e-9
-        ? (-height / 2 - scene.lamp.y) / s
-        : Infinity;
-  return Math.min(tx, ty);
-}
-
-/** Length of the printed ruler: past the expected shadow tip with room to spare. */
-function rulerLength(scene: Scene, spec: GnomonSpec): number {
-  const tip = shadowTipRadius(spec, scene.lamp.heightMm);
-  return Math.max(spec.radiusMm + 30, Math.min(2.5 * spec.radiusMm + tip, tip * 1.5));
-}
-
-/**
- * Direction for the gnomon and its ruler: on the board, clear of as many
- * footprints as possible so the marks stay legible.
- */
-export function chooseGnomonAngle(assembly: Assembly, spec: GnomonSpec): number {
-  const scene = assembly.scene;
-  const length = rulerLength(scene, spec);
-  let best = 0;
-  let bestScore = Infinity;
-  for (let k = 0; k < 24; k++) {
-    const angle = (k * Math.PI) / 12;
-    const room = rayToBoardEdge(scene, angle);
-    const { foot } = gnomonFootprints(scene, spec, angle);
-    let score = room >= length ? 0 : room >= spec.radiusMm + 10 ? 1000 : 1e6;
-    // Straight up is taken by the "up" line, unless nothing else is as clear.
-    if (k === 6) score += 0.5;
-    for (const piece of assembly.pieces) {
-      if (ringDistance(foot, piece.footprint) < 2) score += 10;
-      for (let r = spec.radiusMm; r <= Math.min(room, length); r += 2) {
-        const p = { x: scene.lamp.x + r * Math.cos(angle), y: scene.lamp.y + r * Math.sin(angle) };
-        if (pointInRing(piece.footprint, p)) {
-          score += 1;
-          break;
-        }
-      }
-    }
-    if (score < bestScore) {
-      bestScore = score;
-      best = angle;
-    }
-  }
-  return best;
-}
 
 export interface DrawingInput {
   readonly assembly: Assembly;
   /** Footprints as printed, with the groove. */
   readonly footprints: ReadonlyMap<number, Ring>;
   readonly marks: ReadonlyMap<number, OrientationMark | null>;
-  readonly gnomon: { readonly spec: GnomonSpec; readonly angle: number };
+  readonly ring: CentreRing | null;
   readonly holderDiameterMm: number;
   readonly mounting: Mounting;
   /** Say on the sheet which blocks have no groove; off when grooves are switched off. */
@@ -264,44 +202,22 @@ function upGroup(input: DrawingInput): Group {
   };
 }
 
-function gaugeGroups(input: DrawingInput): Group[] {
-  const { scene } = input.assembly;
-  const { lamp } = scene;
-  const { spec, angle } = input.gnomon;
-  const fp = gnomonFootprints(scene, spec, angle);
-  const length = Math.min(rulerLength(scene, spec), rayToBoardEdge(scene, angle));
-  const dir = { x: Math.cos(angle), y: Math.sin(angle) };
-  const at = (r: number, v = 0): Vec2 => ({
-    x: lamp.x + dir.x * r - dir.y * v,
-    y: lamp.y + dir.y * r + dir.x * v,
-  });
-  const dashed: Pen = { width: 0.2, grey: 0.33, dash: [1.5, 1] };
-  const pen: Pen = { width: 0.15, grey: 0.33 };
-  const ruler: Shape[] = [{ kind: 'line', a: at(spec.radiusMm), b: at(length), pen }];
-  for (let r = Math.ceil(spec.radiusMm / 5) * 5; r <= length; r += 5) {
-    const major = r % 10 === 0;
-    const half = major ? 2 : 1;
-    ruler.push({ kind: 'line', a: at(r, -half), b: at(r, half), pen });
-    if (major && r > spec.radiusMm + 5) {
-      ruler.push({ kind: 'text', at: at(r, 6), size: MIN_NUMBER_MM, text: String(r), grey: 0.33 });
-    }
-  }
-  ruler.push({
-    kind: 'text',
-    at: at(length + GAUGE_LABEL_GAP_MM),
-    size: 2.5,
-    text: 'lamp-height gauge; ruler in mm from the lamp',
-    grey: 0.33,
-  });
+/** The edge of the centre ring, to cut the paper out along. */
+function ringGroups({ assembly, ring }: DrawingInput): Group[] {
+  if (!ring) return [];
+  const { x, y } = assembly.scene.lamp;
+  const h = ring.halfMm;
+  const square = [
+    { x: x - h, y: y - h },
+    { x: x + h, y: y - h },
+    { x: x + h, y: y + h },
+    { x: x - h, y: y + h },
+  ];
   return [
     {
-      id: 'gnomon',
-      shapes: [
-        { kind: 'ring', ring: fp.foot, pen: dashed },
-        { kind: 'ring', ring: fp.post, pen: dashed },
-      ],
+      id: 'centre-ring',
+      shapes: [{ kind: 'ring', ring: square, pen: { width: 0.25, grey: 0.33, dash: [3, 1.5] } }],
     },
-    { id: 'gnomon-ruler', shapes: ruler },
   ];
 }
 
@@ -312,6 +228,6 @@ export function templateDrawing(input: DrawingInput): Group[] {
     ...blockGroups(input),
     lampGroup(input),
     upGroup(input),
-    ...gaugeGroups(input),
+    ...ringGroups(input),
   ];
 }

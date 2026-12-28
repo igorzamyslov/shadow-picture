@@ -4,7 +4,6 @@
  * a picture is read (its threshold, say) is not here but on the picture.
  */
 
-import { GAUGE_HEIGHT_MM, GAUGE_RADIUS_MM } from '../core/gauge';
 import {
   DEFAULT_GAP_MM,
   USUAL_CLUSTER_POSITION,
@@ -211,19 +210,6 @@ export function betterHeight(s: Settings): number | null {
 export function silhouetteCluster(s: Omit<Settings, 'seed'>): number {
   // The outline's distance from the lamp is not known before a solve: the core's own guess.
   return mosaicClusterFor(clusterRange(sceneOf(s), 0.3 * s.boardLongMm, usableBed(s)).min);
-}
-
-/** Above about this height the shadow's tip hardly moves with the lamp, so it says little of it. */
-export const GNOMON_BEST_MM = 60;
-
-/**
- * Lamp height from the measured distance R (axis to the tip of the gnomon's
- * shadow): similar triangles give `Lz = h·R/(R − r)`. Null when R cannot be
- * a real measurement (the tip can never fall inside the post).
- */
-export function lampHeightFromGnomon(shadowTipMm: number): number | null {
-  if (!(shadowTipMm > GAUGE_RADIUS_MM)) return null;
-  return (GAUGE_HEIGHT_MM * shadowTipMm) / (shadowTipMm - GAUGE_RADIUS_MM);
 }
 
 /**

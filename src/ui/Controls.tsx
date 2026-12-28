@@ -11,9 +11,8 @@
  * and the stage holds the one place to start (the insert generator's first visit).
  */
 
-import { type JSX, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type JSX, type ReactNode, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
-import { GAUGE_RADIUS_MM } from '../core/gauge';
 import { defaultGapFor, gapRange } from '../core/sizes';
 import { type Scene } from '../core/types';
 import { ExampleThumb } from './ExampleThumb';
@@ -22,10 +21,8 @@ import { BackTo, ChangedDot, NumberField, Slider } from './Fields';
 import {
   PRINTER_FIELD_IDS,
   RANGES,
-  checkNumber,
   clampTo,
   clusterWords,
-  gnomonProblem,
   lampReach,
   piecesWords,
 } from './fieldRules';
@@ -35,6 +32,7 @@ import { Disclosure } from './kit/Disclosure';
 import { Segmented } from './kit/Segmented';
 import { lampProblems } from './lampRules';
 import { KitButton } from './KitButton';
+import { MeasureLamp } from './MeasureLamp';
 import { type FileKind } from './useFilePickers';
 import { type ThemeChoice } from './persist';
 import { QUICK_SIZES_MM } from './limits';
@@ -43,12 +41,10 @@ import {
   BED_MARGIN_MM,
   DEFAULT_SETTINGS,
   type Design,
-  GNOMON_BEST_MM,
   PRINTER_PRESETS,
   type Printer,
   type Settings,
   changedCount,
-  lampHeightFromGnomon,
   suggestedHeight,
 } from './settings';
 import { sizeWords } from './summary';
@@ -97,6 +93,10 @@ export interface ControlsProps {
   readonly onUndoReset: () => void;
   readonly moreOpen: boolean;
   readonly onMoreOpen: (open: boolean) => void;
+  /** Save the lamp gauge by itself. */
+  readonly onGauge: () => void;
+  readonly gaugeSaving: boolean;
+  readonly gaugeError: string | null;
   /** The result's details, under the controls. */
   readonly details: ReactNode;
 }
@@ -288,6 +288,16 @@ export function Controls(props: ControlsProps): JSX.Element {
 
       <div className="rail-disclosures">
         {props.details}
+        <Disclosure title="Measure your lamp" summary="With a small printed gauge">
+          <MeasureLamp
+            settings={settings}
+            scene={props.scene}
+            onUse={onChange}
+            onDownload={props.onGauge}
+            downloading={props.gaugeSaving}
+            error={props.gaugeError}
+          />
+        </Disclosure>
         <Disclosure
           title="More options"
           summary="Printer, lamp, appearance"
@@ -530,7 +540,6 @@ function ChoiceSetting<T extends string>(props: {
 
 function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.Element {
   const { settings, scene, onChange, mosaic, justReset } = props;
-  const [tip, setTip] = useState('');
   const undoRef = useRef<HTMLButtonElement | null>(null);
   const resetRef = useRef<HTMLButtonElement | null>(null);
   const lampRef = useRef<HTMLDivElement | null>(null);
@@ -540,9 +549,6 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
   const bestHeight = suggestedHeight(settings);
   const bestGap = defaultGapFor(settings.boardLongMm);
   const gaps = gapRange(settings.boardLongMm);
-  const problem = gnomonProblem(tip);
-  const typedTip = checkNumber(tip);
-  const calibrated = typedTip.ok ? lampHeightFromGnomon(typedTip.value) : null;
 
   // Reset all goes with the changes: the keyboard moves to its Undo, and back to Reset all after Undo.
   // Only when the focus went with them: Undo in the header, or its keys, leave it where it is.
@@ -675,7 +681,7 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
         </p>
         <p className="opt-hint">
           The glow is the part inside the bulb that lights up. A smaller glow gives a sharper
-          shadow.
+          shadow. A bulb's name has its glass: G45 is 45 mm wide, A60 is 60 mm.
         </p>
         <ChoiceSetting
           label="Where the lamp goes"
@@ -715,60 +721,6 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
               />
             </div>
           </>
-        )}
-      </Group>
-
-      <Group title="Measure the lamp height">
-        <p className="opt-hint">
-          Print gnomon.stl from the kit, stand it {String(GAUGE_RADIUS_MM)} mm from the lamp, light
-          the lamp and measure from the lamp to the tip of the post's shadow.
-        </p>
-        <p className="opt-hint">
-          {`The post is for a light up to about ${String(GNOMON_BEST_MM)} mm from the surface. ${
-            settings.lampHeightMm > GNOMON_BEST_MM
-              ? `Yours is at ${lengthWords(settings.lampHeightMm)}, so measure with a ruler instead`
-              : 'If yours is higher, measure with a ruler instead'
-          }: from the surface to the middle of the glow. Type that in "Height of the light".`}
-        </p>
-        <div className="opt-row">
-          <div className="k-field">
-            <label className="k-field__label" htmlFor="gnomon-tip">
-              Shadow tip at<span className="visually-hidden"> (mm)</span>
-            </label>
-            <span className="k-field__box field-box">
-              <input
-                id="gnomon-tip"
-                className="k-field__input"
-                type="text"
-                inputMode="decimal"
-                autoComplete="off"
-                value={tip}
-                aria-describedby={tip.trim() !== '' && problem !== null ? 'gnomon-why' : undefined}
-                onChange={(e): void => {
-                  setTip(e.target.value);
-                }}
-              />
-              <span className="k-field__unit" aria-hidden="true">
-                mm
-              </span>
-            </span>
-          </div>
-          <Button
-            variant="secondary"
-            blockedReason={problem ?? undefined}
-            onClick={(): void => {
-              if (calibrated !== null) onChange({ lampHeightMm: Math.round(calibrated * 10) / 10 });
-            }}
-          >
-            {problem === null && calibrated !== null
-              ? `Set height to ${calibrated.toFixed(1)} mm`
-              : 'Set height'}
-          </Button>
-        </div>
-        {tip.trim() !== '' && problem !== null && (
-          <p className="opt-hint" id="gnomon-why">
-            {problem}
-          </p>
         )}
       </Group>
 

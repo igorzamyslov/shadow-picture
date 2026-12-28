@@ -16,6 +16,7 @@
 
 import { type Assembly, type Ring, type Scene, type Vec2 } from '../core/types';
 import { type OrientationMark } from './parts';
+import { type CentreRing, ringEdge } from '../core/centreRing';
 
 export type ReferencePoint = 'groove' | 'nearest corner';
 
@@ -109,9 +110,17 @@ export function placementCsv(
   rows: readonly BlockPlacement[],
   /** To print and fix a large kit plate by plate. */
   more: (block: number) => { readonly plate: number; readonly grams: number },
+  /** With a centre ring: how far its rim is from the middle. Points under it come out negative. */
+  rimMm?: number,
 ): string {
+  const fromRing = (p: PolarPosition): string[] =>
+    rimMm === undefined ? [] : [(p.distanceMm - rimMm).toFixed(2)];
+  const ringHeads =
+    rimMm === undefined
+      ? ''
+      : ',distance from the ring (mm),far corner distance from the ring (mm)';
   const lines = [
-    'block,point,angle clockwise from up (deg),distance from lamp centre (mm),far corner angle (deg),far corner distance (mm),plate,weight (g)',
+    `block,point,angle clockwise from up (deg),distance from lamp centre (mm),far corner angle (deg),far corner distance (mm),plate,weight (g)${ringHeads}`,
   ];
   for (const r of rows) {
     const { plate, grams } = more(r.block);
@@ -125,10 +134,27 @@ export function placementCsv(
         r.farCorner.distanceMm.toFixed(2),
         String(plate),
         grams.toFixed(0),
+        ...fromRing(r.at),
+        ...fromRing(r.farCorner),
       ].join(','),
     );
   }
   return lines.join('\r\n') + '\r\n';
+}
+
+/**
+ * How a point is measured with the centre ring in place: out from the ring's
+ * rim or, for a point the ring lies on, in from the marking circle once the
+ * ring is off.
+ */
+export function measuredWithRing(
+  at: PolarPosition,
+  ring: CentreRing,
+  circleMm: number,
+): { readonly from: 'ring' | 'circle'; readonly mm: number } {
+  return at.distanceMm > ringEdge(ring, at.angleDeg) + 1
+    ? { from: 'ring', mm: at.distanceMm - ring.rimMm }
+    : { from: 'circle', mm: circleMm - at.distanceMm };
 }
 
 export interface MarkingCircle {
@@ -143,14 +169,15 @@ export interface MarkingCircle {
  * a tape measure laid on it reads degrees. The largest such circle that fits
  * is the most exact; one much wider than the blocks gains nothing.
  */
-export function markingCircle(roomMm: number, farthestMm: number): MarkingCircle {
+export function markingCircle(roomMm: number, farthestMm: number, leastMm = 0): MarkingCircle {
   const steps = [20, 10, 5, 2, 1];
   const radius = (mmPerDegree: number): number => (mmPerDegree * 180) / Math.PI;
-  const mmPerDegree =
-    steps.find((s, i) => {
-      const next = steps[i + 1];
-      const wasteful = next !== undefined && radius(next) >= farthestMm;
-      return radius(s) <= roomMm && !wasteful;
-    }) ?? 1;
+  const fits = steps.find((s, i) => {
+    const next = steps[i + 1];
+    const wasteful = next !== undefined && radius(next) >= farthestMm;
+    return radius(s) <= roomMm && !wasteful;
+  });
+  // It has to pass outside `leastMm`, where the centre ring lies, even beyond the picture's edge.
+  const mmPerDegree = Math.max(fits ?? 1, Math.ceil((leastMm * Math.PI) / 180));
   return { radiusMm: radius(mmPerDegree), mmPerDegree };
 }

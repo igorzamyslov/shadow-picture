@@ -239,7 +239,7 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
     y: y - head - (max.y - p.y) * scale,
   });
   for (const g of drawing) {
-    if (g.id.startsWith('gnomon')) continue;
+    if (g.id === 'centre-ring') continue;
     for (const s of g.shapes) {
       // Numbers and marks are unreadable this small: outlines and the lamp only.
       if (s.kind === 'ring' || (g.id === 'lamp-hole' && s.kind === 'circle'))

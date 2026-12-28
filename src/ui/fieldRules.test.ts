@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkLength, checkNumber, clusterWords, gnomonProblem, piecesWords } from './fieldRules';
+import { checkLength, checkNumber, clusterWords, piecesWords } from './fieldRules';
 
 describe('checkNumber', () => {
   it('keeps a value inside the range, with a comma as the decimal point', () => {
@@ -77,22 +77,6 @@ describe('checkLength', () => {
     expect(size('40 ft')).toEqual({ ok: false, message: 'Must be between 150 mm and 10 m.' });
     // A gap is not rounded to a millimetre.
     expect(checkLength('0.1 in', 0.6, 5)).toEqual({ ok: true, value: 2.54 });
-  });
-});
-
-describe('gnomonProblem', () => {
-  it('asks for a distance first', () => {
-    expect(gnomonProblem('')).toMatch(/^Enter where the tip of the shadow is, over 40 mm/);
-    expect(gnomonProblem('30')).toMatch(/more than 40 mm/);
-  });
-
-  it('names the real problem when the light would be too high', () => {
-    // 40.4 mm gives 25 · 40.4 / 0.4 = 2525 mm: the distance is over 40, the height is the problem.
-    expect(gnomonProblem('40.4')).toMatch(/^That puts the light 2525 mm up, and the most is 2 m/);
-  });
-
-  it('has none for a usable measure', () => {
-    expect(gnomonProblem('80')).toBeNull();
   });
 });
 

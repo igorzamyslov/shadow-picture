@@ -15,36 +15,23 @@
  */
 
 import { type Assembly } from '../core/types';
-import { GNOMON_POST_MM, type GnomonSpec, gaugeWorks, shadowTipRadius } from './gnomon';
-import { rayToBoardEdge } from './drawing';
+import { type CentreRing, type MeasuringParts } from '../core/centreRing';
+import { binAngle } from '../core/profile';
+import { type Part, renderHtml, renderMarkdown, writer } from './document';
+import { gaugeFigure, readingSteps, readTheSpots } from './gaugeSheet';
 import { type KitManifest } from './manifest';
-import { type BlockPlacement, angleText, markingCircle } from './placement';
+import { GAUGE_FILE, RING_FILES } from './measuring';
+import {
+  type BlockPlacement,
+  type PolarPosition,
+  angleText,
+  markingCircle,
+  measuredWithRing,
+} from './placement';
 import { type MapBlock, type MapSheet, mapSheets } from './maps';
 import { type KitProblem } from './problems';
-import { escapeXml, fmt } from './svg';
+import { fmt } from './svg';
 import { MANY_PAGES, PAPER_NAMES, type TileLayout } from './tiles';
-
-type Tone = 'info' | 'warning';
-
-type Part =
-  | { readonly kind: 'heading'; readonly level: 1 | 2 | 3; readonly text: string }
-  | { readonly kind: 'paragraph'; readonly text: string }
-  | { readonly kind: 'list'; readonly ordered: boolean; readonly items: readonly string[] }
-  | { readonly kind: 'note'; readonly tone: Tone; readonly text: string }
-  | {
-      readonly kind: 'table';
-      readonly head: readonly string[];
-      readonly rows: readonly (readonly string[])[];
-      /** Columns holding text rather than figures; the rest align right. */
-      readonly words: readonly number[];
-    }
-  /** A drawing: HTML only. Markdown names the file that shows the same. */
-  | {
-      readonly kind: 'figure';
-      readonly svg: string;
-      readonly caption: string;
-      readonly md: string;
-    };
 
 export interface GuideInput {
   readonly assembly: Assembly;
@@ -53,9 +40,10 @@ export interface GuideInput {
   readonly problems: readonly KitProblem[];
   readonly layout: TileLayout;
   readonly blocks: readonly MapBlock[];
-  readonly gnomon: { readonly spec: GnomonSpec; readonly angle: number };
+  readonly measuring: MeasuringParts;
 }
 
+const sentence = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 /** A length: "40", "12.5". */
 const mm = (v: number): string => Number(v.toFixed(1)).toString();
 const count = (n: number, one: string, many = `${one}s`): string =>
@@ -147,29 +135,13 @@ function mapSvg(sheet: MapSheet): string {
   return `<svg viewBox="0 0 ${fmt(sheet.width)} ${fmt(sheet.height)}" role="img" aria-label="${label}" font-family="Helvetica, Arial, sans-serif">${sheet.body}</svg>`;
 }
 
-/** The gauge from the side: lamp, post, and where to measure the tip of its shadow. */
-function gaugeSvg(spec: GnomonSpec, lz: number): string {
-  const tip = shadowTipRadius(spec, lz);
-  const base = lz + 14;
-  const x0 = 16;
-  const at = (r: number): number => x0 + r;
-  const w = tip + 34;
-  return [
-    `<svg viewBox="0 0 ${fmt(w)} ${fmt(base + 20)}" role="img" aria-label="Side view: the light, the gauge and the tip of its shadow" font-family="Helvetica, Arial, sans-serif" font-size="4.5" fill="#1d1f1c">`,
-    `<line x1="2" y1="${fmt(base)}" x2="${fmt(w - 2)}" y2="${fmt(base)}" stroke="#1d1f1c" stroke-width="0.8"/>`,
-    `<line x1="${fmt(x0)}" y1="${fmt(base - lz)}" x2="${fmt(at(tip))}" y2="${fmt(base)}" stroke="#c2620f" stroke-width="0.5" stroke-dasharray="2 1.5"/>`,
-    `<line x1="${fmt(x0)}" y1="${fmt(base - lz)}" x2="${fmt(x0)}" y2="${fmt(base)}" stroke="#5f625c" stroke-width="0.4"/>`,
-    `<circle cx="${fmt(x0)}" cy="${fmt(base - lz)}" r="4" fill="#fce6cf" stroke="#c2620f" stroke-width="0.8"/>`,
-    `<rect x="${fmt(at(spec.radiusMm - GNOMON_POST_MM))}" y="${fmt(base - spec.heightMm)}" width="${fmt(GNOMON_POST_MM)}" height="${fmt(spec.heightMm)}" fill="#d6bd86" stroke="#1d1f1c" stroke-width="0.5"/>`,
-    `<line x1="${fmt(at(spec.radiusMm))}" y1="${fmt(base)}" x2="${fmt(at(tip))}" y2="${fmt(base)}" stroke="#1d1f1c" stroke-width="2.4"/>`,
-    `<text x="${fmt(x0 + 7)}" y="${fmt(base - lz + 1)}">light</text>`,
-    `<text x="${fmt(at(spec.radiusMm) + 3)}" y="${fmt(base - spec.heightMm + 1)}">gauge</text>`,
-    `<text x="${fmt(at(tip))}" y="${fmt(base - 4)}" text-anchor="middle">tip</text>`,
-    `<path d="M${fmt(x0)} ${fmt(base + 5)} v5 M${fmt(x0)} ${fmt(base + 7.5)} H${fmt(at(tip))} M${fmt(at(tip))} ${fmt(base + 5)} v5" fill="none" stroke="#2f5bb8" stroke-width="0.6"/>`,
-    `<text x="${fmt(at(tip / 2))}" y="${fmt(base + 15)}" text-anchor="middle" fill="#1b3d7a">measure this</text>`,
-    '</svg>',
-  ].join('');
-}
+/** Why the light is measured by hand. */
+const NO_GAUGE = {
+  'too-high': 'for a light this high a tape measure is as exact.',
+  'too-low': 'this light is too close to the surface for one.',
+  bed: 'it would not fit your printer.',
+  'print-height': 'it would not fit your printer.',
+} as const;
 
 /** Above this many plates a kit is a job of weeks: the guide splits it up. */
 const MANY_PLATES = 10;
@@ -203,26 +175,28 @@ function reach(input: GuideInput): { room: number; farthest: number } {
   };
 }
 
+/** How wide and how high the shadow comes out, mm: the check that needs one tape measure. */
+function shadowSize({ profile }: Assembly): { width: number; height: number } {
+  let [left, right, down, up] = [0, 0, 0, 0];
+  profile.runs.forEach((runs, i) => {
+    const far = runs.at(-1)?.b ?? 0;
+    const a = binAngle(profile.bins, i);
+    left = Math.min(left, far * Math.cos(a));
+    right = Math.max(right, far * Math.cos(a));
+    down = Math.min(down, far * Math.sin(a));
+    up = Math.max(up, far * Math.sin(a));
+  });
+  return { width: right - left, height: up - down };
+}
+
 function buildGuide(input: GuideInput): Part[] {
-  const { assembly, manifest, placement, layout, gnomon } = input;
+  const { assembly, manifest, placement, layout, measuring } = input;
   const { scene, metrics } = assembly;
   const { board, lamp } = scene;
   const surface = manifest.mounting === 'surface';
   /** What the blocks are fixed to, in a sentence. */
   const ground = surface ? 'surface' : 'board';
-  const parts: Part[] = [];
-  const heading = (level: 1 | 2 | 3, text: string): void => {
-    parts.push({ kind: 'heading', level, text });
-  };
-  const paragraph = (text: string): void => {
-    parts.push({ kind: 'paragraph', text });
-  };
-  const bullets = (items: readonly string[], ordered = false): void => {
-    parts.push({ kind: 'list', ordered, items });
-  };
-  const note = (tone: Tone, text: string): void => {
-    parts.push({ kind: 'note', tone, text });
-  };
+  const { parts, heading, paragraph, bullets, note } = writer();
   let stepNo = 0;
   const step = (text: string): void => {
     stepNo++;
@@ -237,8 +211,8 @@ function buildGuide(input: GuideInput): Part[] {
   const holeBottom = mm(lamp.y + board.height / 2);
   // To see whether there is room, a tenth of a millimetre says nothing.
   const wholeMm = (v: number): string => mm(Math.ceil(v));
-  const tip = shadowTipRadius(gnomon.spec, lz);
-  const useGauge = gaugeWorks(gnomon.spec, lz, rayToBoardEdge(scene, gnomon.angle));
+  const plan = measuring.gauge.ok ? measuring.gauge.plan : null;
+  const { ring } = measuring;
   const plates = manifest.plates;
   const plateFiles =
     plates === 1 ? '`plate-1.stl`' : `\`plate-1.stl\` to \`plate-${String(plates)}.stl\``;
@@ -246,7 +220,22 @@ function buildGuide(input: GuideInput): Part[] {
   const pages = layout.pageCount;
   const manyPages = pages > MANY_PAGES;
   const { room, farthest } = reach(input);
-  const circle = markingCircle(room, farthest);
+  // The circle has to pass well outside the ring's corners, for a direction to be read off it.
+  const circle = markingCircle(room, farthest, ring ? ring.halfMm * Math.SQRT2 + 30 : 0);
+  /** What to measure for a point: from the middle or, with the ring, from its rim or in from the circle. */
+  const marked = (at: PolarPosition): { mm: number; inward: boolean } => {
+    if (!ring) return { mm: at.distanceMm, inward: false };
+    const { mm: far, from } = measuredWithRing(at, ring, circle.radiusMm);
+    return { mm: far, inward: from === 'circle' };
+  };
+  const distance = (at: PolarPosition): string => {
+    const m = marked(at);
+    return `${m.mm.toFixed(1)}${m.inward ? ' †' : ''}`;
+  };
+  // Under the ring a dot takes a line drawn for it: with most of them there, paper is less work.
+  const covered = placement.flatMap((p) => [p.at, p.farCorner]).filter((at) => marked(at).inward);
+  const paperFirst = ring !== null && !manyPages && covered.length > placement.length;
+  const underRing = covered.length > 0;
   const heaviest = manifest.pieces.reduce<KitManifest['pieces'][number] | null>(
     (most, p) => (most === null || p.massGrams > most.massGrams ? p : most),
     null,
@@ -309,7 +298,7 @@ function buildGuide(input: GuideInput): Part[] {
       `**A lamp fitting** no wider than ${hole} mm where it meets the surface, that holds the bulb pointing straight away from it. You must be able to bring the middle of the light to ${mm(lz)} mm from the surface.`,
       filamentNeeds,
       `**Something to fix the blocks with** that suits your surface and the filament: see "Fix the blocks" before you buy it.`,
-      '**A tape measure, a ruler, thin string that does not stretch, a pin, stiff card, a soft pencil** and, for a wall, a plumb line.',
+      `**A tape measure, a ruler, thin string that does not stretch, a soft pencil, tape that comes off your surface cleanly**${ring ? '' : ', **a pin and stiff card**'} and, for a wall, a spirit level.`,
       '**A steady ladder and a second person** for a ceiling.',
     ]);
   } else {
@@ -323,56 +312,102 @@ function buildGuide(input: GuideInput): Part[] {
   }
 
   heading(2, 'Get the lamp right');
-  if (useGauge) {
-    step('Print the gauge');
+  if (plan || ring) {
+    const what = plan ? (ring ? 'the gauge and the ring' : 'the gauge') : 'the ring';
+    const files = [...(plan ? [GAUGE_FILE] : []), ...(ring ? RING_FILES : [])].map(
+      (f) => `\`${f}\``,
+    );
+    step(`Print ${what}`);
     paragraph(
-      'Print `gnomon.stl`, and nothing else yet. It is a small post on a foot that tells you how high your light really is. The blocks are cut for one exact height, so blocks printed too early may be wasted.',
+      [
+        `Print ${files.length > 1 ? `${files.slice(0, -1).join(', ')} and ${files.at(-1) ?? ''}` : (files[0] ?? '')}, and nothing else yet: flat side down, no supports, 0.2 mm layers.`,
+        ...(plan
+          ? [
+              'The gauge shows how high your light really is and how wide it glows. The numbers are easiest to read in a light filament that lets no light through.',
+            ]
+          : []),
+        ...(ring
+          ? [
+              'The ring goes round the lamp fitting, lamp and all, and stands in for the middle of the lamp, which you cannot reach.',
+            ]
+          : []),
+        'The blocks are cut for one exact height, so blocks printed too early may be wasted.',
+      ].join(' '),
     );
   }
   if (surface) {
-    step('Mark the middle of the lamp');
-    bullets(
-      [
-        '**Switch the power off at the fuse box** before you work at the fitting, and take the bulb out.',
-        'Everything is measured from the point on the surface right behind the middle of the bulb. Hold a ruler or a tight string across the middle of the socket, and mark where it passes the edge of the fitting on both sides. Do the same at a right angle to it.',
-        'Join the marks to a cross whose lines run well past the fitting on all four sides. You need them to find the middle again once it is covered.',
-        `Choose which way is **up** in the picture. On a wall that is up; on a ceiling, take the way you face when you look at it most. Seen like that, the picture reaches ${wholeMm(board.width / 2 + lamp.x)} mm to the left of the middle, ${wholeMm(board.width / 2 - lamp.x)} mm to the right, ${wholeMm(board.height / 2 - lamp.y)} mm up and ${wholeMm(board.height / 2 + lamp.y)} mm down. Check that there is room.`,
-      ],
-      true,
-    );
+    const edge = manifest.lampHole.diameterMm / 2;
+    const beyond = (v: number): string => wholeMm(Math.max(0, v - edge));
+    const up = `Choose which way is **up** in the picture. On a wall that is up; on a ceiling, take the way you face when you look at it most. Seen like that, the picture reaches about ${beyond(board.width / 2 + lamp.x)} mm to the left of the fitting, ${beyond(board.width / 2 - lamp.x)} mm to the right, ${beyond(board.height / 2 - lamp.y)} mm up and ${beyond(board.height / 2 + lamp.y)} mm down. Check that there is room.`;
+    if (ring) {
+      step('Put the ring round the lamp');
+      bullets(
+        [
+          up,
+          'With the lamp off and cool, lay the two halves flat on the surface round the fitting, so that they close to a square. The arrow points up. On a wall, hold a spirit level along one side.',
+          plan
+            ? 'Tape the two halves to each other, and the ring lightly to the surface. Its place need not be exact yet: the light itself will show it.'
+            : 'Tape the two halves to each other. Shift the ring until the gap between it and the fitting is the same all round, then tape it down firmly. It stays there until every block is marked.',
+        ],
+        true,
+      );
+    } else if (!plan) {
+      step('Mark the middle of the lamp');
+      bullets(
+        [
+          '**Switch the power off at the fuse box** before you work at the fitting, and take the bulb out.',
+          'Lay a ruler or a tight string across the widest part of the fitting, and mark where it passes the edge on both sides. Do the same at a right angle to it.',
+          'Join the marks to a cross whose lines run well past the fitting on all four sides.',
+          up,
+        ],
+        true,
+      );
+    } else {
+      step('Choose which way is up');
+      paragraph(up);
+    }
   } else {
     step('Cut the lamp hole');
     paragraph(
       `Mark the middle of the hole ${holeLeft} mm from the left edge of the board and ${holeBottom} mm from the bottom edge. Draw a cross through it that runs well past the hole, so that you can find the middle again later. Cut the hole ${hole} mm wide. Fit the holder from behind and put the bulb in, so that the middle of its glowing part is about ${mm(lz)} mm above the board.`,
     );
   }
-  if (useGauge) {
+  if (plan) {
     step('Measure the light');
-    bullets(
-      [
-        ...(surface ? ['Put the bulb back and the power on.'] : []),
-        `${surface ? 'Hold the gauge flat against the surface' : 'Stand the gauge on the board'} with the foot pointing at the lamp and the far side of the post ${mm(gnomon.spec.radiusMm)} mm from the middle of the lamp.`,
-        'Make the room dark and switch the lamp on.',
-        `Measure from the middle of the lamp to the tip of the post's shadow. If the light is at the planned height, that is ${mm(tip)} mm.`,
-      ],
-      true,
-    );
-    parts.push({
-      kind: 'figure',
-      svg: gaugeSvg(gnomon.spec, lz),
-      caption: 'Measure from the middle of the lamp to the tip of the shadow.',
-      md: '',
-    });
-    step('Set the height in the app');
+    if (ring) {
+      bullets(
+        [
+          'Push the tab of the gauge into the slot in the middle of one side of the ring, wall toward the lamp, and hold or tape the gauge flat to the surface.',
+          'Switch the lamp on and make the room dim, not dark: you have to see the numbers. Do not touch the bulb, it is hot. **Three spots of light** fall on the scales behind the wall, one through each window in it.',
+          'Compare the left and the right spot. If they do not read the same, push the ring, gauge and all, toward the side that reads **less**, by about half the difference. Go on until they agree within 1 mm.',
+          'Do the same on a side of the ring next to that one, then check the first side once more. Now the middle of the ring is right behind the light. **Tape the ring down firmly. It stays there until every block is marked.**',
+          readTheSpots(),
+        ],
+        true,
+      );
+    } else {
+      bullets(
+        [
+          ...readingSteps(manifest.mounting),
+          ...(surface
+            ? [
+                'The gauge also finds the middle of the lamp. Turn it until the left and the right spot agree within 1 mm, and mark the surface at its middle: at the tab, and at the line 20 of the middle scale at its far end. Take the gauge away and draw a line through both marks. Do it again from a side at about a right angle.',
+                'The two lines meet right behind the light. Run both well past the fitting on all four sides.',
+              ]
+            : []),
+        ],
+        true,
+      );
+    }
+    parts.push(gaugeFigure(plan, lz));
+    step('Check the height in the app');
     paragraph(
-      `If you measured ${mm(tip)} mm, within 2 mm, go on to the next step. If not, move the lamp ${surface ? 'closer to the surface or farther from it' : 'up or down'} and measure again, or keep the lamp where it is and let the app fit the blocks to it: ${openKit}, open "More options", type your figure under "Measure the lamp height" and press "Set height". Then download the kit again and use the new one from here on.`,
+      `${sentence(openKit)}, open "Measure your lamp", choose size ${String(plan.size.number)} and type the four numbers. It says how high the light is and how wide it glows. **If the height is ${mm(lz)} mm, within ${String(lzTolerance)} mm, go on to the next step.** If not, move the lamp by the difference and read the gauge again, or keep the lamp where it is and press "Use these". Then download the kit again and use the new one from here on.${ring ? ` The ring can stay if the new guide also has one ${mm(2 * ring.halfMm)} mm wide.` : ''}`,
     );
   } else {
     step('Measure the light');
     paragraph(
-      surface
-        ? `Put the bulb back and leave it off. Measure from the surface straight out to the middle of the glowing part inside the bulb: not to the end of the glass, and not from the edge of the fitting. It should be ${mm(lz)} mm, within ${String(lzTolerance)} mm. (You do not need \`gnomon.stl\`: the gauge only works for a light close to the surface.)`
-        : `Measure straight from the board to the middle of the glowing part, with the bulb in place and the lamp off. It should be ${mm(lz)} mm, within ${String(lzTolerance)} mm. (You do not need \`gnomon.stl\`: the gauge only works for a light a little above it.)`,
+      `${surface ? 'With the lamp off and cool, measure' : 'With the bulb in place and the lamp off, measure'} from the ${ground} straight out to the middle of the glowing part inside the bulb, not to the end of the glass. It should be ${mm(lz)} mm, within ${String(lzTolerance)} mm. (There is no printed gauge in this kit: ${NO_GAUGE[measuring.gauge.ok ? 'bed' : measuring.gauge.why]})`,
     );
     step('Set the height in the app');
     paragraph(
@@ -393,7 +428,7 @@ function buildGuide(input: GuideInput): Part[] {
       `This kit is ${String(plates)} plates and ${filament}. Do not print it all and then start building:`,
     );
     bullets([
-      '**Mark every block first**, before you fix any. The string has to lie flat on its way from the lamp, and a block in its path is in the way.',
+      `**Mark every block first**, before you fix any. The ${ring ? 'tape' : 'string'} has to lie flat on its way from the lamp, and a block in its path is in the way.`,
       '**Print plate 1 alone** and fix it. It shows whether the blocks fit their marks, whether the filament keeps the light out and whether they hold, while there is little to do again.',
       `**Then go on in batches of about ${String(BATCH_PLATES)} plates**: print them, number the blocks, fix them, and only then print the next. The "Plate" column of the table says which blocks are due, and \`placement.csv\` can be sorted by it.`,
       '**In each batch start nearest the lamp and work outward**, so that you never reach over blocks that are still setting.',
@@ -406,10 +441,10 @@ function buildGuide(input: GuideInput): Part[] {
   );
   step('Mark where the blocks go');
   const paper = (): void => {
-    heading(3, surface ? 'With paper instead' : 'With paper');
-    if (surface) {
+    heading(3, 'With paper');
+    if (surface && !paperFirst) {
       paragraph(
-        `\`template.pdf\` is optional. It shows the same places at full size on ${count(pages, 'page')} of ${paperName} that you tape together${manyPages ? ', which is a lot of paper to keep true: at this size the string is easier and more exact' : ', which is quick for a small picture on a wall'}.`,
+        `\`template.pdf\` is optional. It shows the same places at full size on ${count(pages, 'page')} of ${paperName} that you tape together${manyPages ? ', which is a lot of paper to keep true: at this size a tape measure is easier and more exact' : ', which is quick for a small picture on a wall'}.`,
       );
     }
     bullets(
@@ -417,7 +452,9 @@ function buildGuide(input: GuideInput): Part[] {
         `Print \`template.pdf\` on ${paperName} paper at 100 % (actual size): ${count(pages, 'page')}. Its first page shows how the others go together. (\`template.svg\` is the same on one sheet, for a copy shop.)`,
         'Check the printed 100 mm line with a ruler. If it is not exactly 100 mm, change the print scale and print again.',
         surface
-          ? 'Tape the pages together and hang them on the surface, with the cross on the middle of the lamp and the UP line pointing up. Cut the paper away where the fitting is.'
+          ? ring
+            ? 'Tape the pages together and cut out the dashed square round the lamp. Keep what you cut out. Pass the paper over the lamp, so that the ring sits in the opening, and hang it with the UP line on the side with the arrow. Then take the ring off and tape the square back in its place, with the middle cut away for the fitting.'
+            : 'Tape the pages together and hang them on the surface, with the cross on the middle of the lamp and the UP line pointing up. Cut the paper away where the fitting is.'
           : layout.wholeBoard
             ? 'Tape the pages together and lay them on the board, with the drawn edges on the edges of the board and the cross on the middle of the lamp hole.'
             : 'Tape the pages together and lay them on the board, with the cross on the middle of the lamp hole and the UP line pointing straight up.',
@@ -427,35 +464,64 @@ function buildGuide(input: GuideInput): Part[] {
     );
     note('warning', `Do not ${surface ? 'fix' : 'glue'} blocks to the paper. It creeps and lifts.`);
   };
+  const withRing = (r: CentreRing): void => {
+    heading(3, 'With a tape measure from the ring');
+    bullets(
+      [
+        'Leave the ring where it is and switch the lamp off.',
+        `**Draw a circle round the lamp.** Lay a loop of thin string round the raised edge of the ring and put the pencil in it, so that the pencil is ${mm(circle.radiusMm - r.rimMm)} mm from that edge when the loop is tight. Keep it tight and draw all the way round.`,
+        'Mark **up** on the circle: the point that is equally far from the two upper corners of the ring.',
+        `On this circle **1 degree is ${mm(circle.mmPerDegree)} mm** along the line, so a soft tape measure laid along it reads the angle. Start at the up mark and go clockwise, as you see it when you face the wall or look up at the ceiling. Mark every 10 degrees (every ${mm(10 * circle.mmPerDegree)} mm).`,
+        'For each block, find its angle in the table. Push the end of the tape against the outside of the raised edge at that angle (the ring has a line every 5 degrees), lay it over the same angle on the circle, and make a dot at the distance in the table. The **groove** of the block goes there.',
+        "Do the same for the block's **far corner**, the corner farthest from its groove. Two dots fix the block. Write its number between them.",
+        ...(underRing
+          ? [
+              '**Distances with a † are for dots under the ring.** Draw a line from the circle to the ring at their angle. When all other dots are done, take the ring off, draw the lines on toward the lamp, and measure these distances along them **from the circle inward**.',
+            ]
+          : []),
+        'Where two corners look equally far, the plate map (`plate-1.svg` and so on) shows the right one with a small circle.',
+      ],
+      true,
+    );
+  };
   const string = (): void => {
     heading(3, 'With a string from the lamp');
     bullets(
       [
         surface
-          ? 'With the power off and the bulb out, tape stiff card over the fitting. Draw your cross on it, by laying a ruler along the lines that you ran past the fitting, and push a pin through the point where they meet. Tie a thin string that does not stretch to the pin.'
+          ? 'With the power off at the fuse box and the bulb out, tape stiff card over the fitting. Draw your two lines on it, by laying a ruler along the ends that run past the fitting, and push a pin through the point where they meet. Tie a thin string that does not stretch to the pin.'
           : 'Take the bulb out. Tape stiff card over the hole and push a pin through it at the exact middle, where the lines of your cross meet. Tie a thin string that does not stretch to the pin.',
         surface
-          ? 'Draw the **up line**: from the pin straight to the top of the picture. On a wall use a plumb line. On a ceiling draw it the way you chose as up.'
+          ? 'Draw the **up line**: from the pin straight to the top of the picture. On a wall use a spirit level. On a ceiling draw it the way you chose as up.'
           : 'Draw the **up line**: from the pin straight to the top edge of the board, at a right angle to it.',
         `Draw a circle of ${mm(circle.radiusMm)} mm radius round the pin with the string. On this circle **1 degree is ${mm(circle.mmPerDegree)} mm** along the line, so a soft tape measure laid along it reads the angle. Start at the up line and go clockwise, as you see it when you ${surface ? 'face the wall or look up at the ceiling' : 'face the board'}. Mark every 10 degrees (every ${mm(10 * circle.mmPerDegree)} mm).`,
         'For each block, find its angle in the table on the circle, pull the string tight over that point, and measure the distance along the string from the pin. Make a dot: the **groove** of the block goes there.',
         "Do the same for the block's **far corner**, the corner farthest from its groove. Two dots fix the block. Write its number between them.",
         ...(surface
           ? [
-              'Distances count along the surface. Where the fitting stands out from it, the string slants near the lamp and reads too long: for the blocks close to the fitting, lay a ruler on the surface instead, along the string, and measure from the lines of your cross.',
+              'Distances count along the surface. Where the fitting stands out from it, the string slants near the lamp and reads too long: for the blocks close to the fitting, lay a ruler on the surface instead, along the string, and measure from your two lines.',
             ]
           : []),
-        'Where two corners look equally far, the plate map (`plate-1.svg` and so on) shows the right one with a ring.',
+        'Where two corners look equally far, the plate map (`plate-1.svg` and so on) shows the right one with a small circle.',
       ],
       true,
     );
   };
   if (surface) {
-    paragraph(
-      'Use a string from the middle of the lamp and the table under "Where every block goes". It needs no paper, works at any size, and two dots fix every block.',
-    );
-    string();
-    paper();
+    if (paperFirst) {
+      paragraph(
+        `Use the paper template: most blocks of this picture stand where the ring is now, and paper shows them all at once, on ${count(pages, 'page')}. The other way needs no printing.`,
+      );
+      paper();
+      withRing(ring);
+    } else {
+      paragraph(
+        `Use ${ring ? 'the ring' : 'a string from the middle of the lamp'} and the table under "Where every block goes". It needs no paper, works at any size, and two dots fix every block.`,
+      );
+      if (ring) withRing(ring);
+      else string();
+      paper();
+    }
   } else {
     paragraph(
       manyPages
@@ -468,6 +534,7 @@ function buildGuide(input: GuideInput): Part[] {
   if (surface) {
     step('Fix the blocks');
     bullets([
+      ...(ring ? ['Take the ring off, once every block is marked.'] : []),
       'Hold each block up dry first, flat side to the surface, on its own number.',
       '**The groove faces the lamp.** It is the small notch down one wall. The top slopes, so a block that is turned round casts the wrong shadow.',
       'Fix one block at a time, starting next to the lamp and working outward.',
@@ -492,19 +559,36 @@ function buildGuide(input: GuideInput): Part[] {
     ]);
   }
   step('Check the shadow');
+  const shadow = shadowSize(assembly);
+  const lampBack = ring
+    ? ''
+    : `Take the pin and the card away, put the bulb back${surface ? ' and the power on' : ''}. `;
   paragraph(
-    `Take the pin and the card away, put the bulb back${surface ? ' and the power on' : ''}, make the room dark and switch the lamp on. The shadow should draw the picture. Light between the blocks close to the lamp is normal. A dent in the outline means that a block has moved: find the block in line between the lamp and the dent.`,
+    `${lampBack}Make the room dark and switch the lamp on. The shadow should draw the picture, about **${wholeMm(shadow.width)} mm wide and ${wholeMm(shadow.height)} mm high**. Its edge is sharpest close to the lamp and softer far out: measure to the middle of the soft edge. Light between the blocks close to the lamp is normal.`,
   );
+  paragraph('If something is off, look at the whole outline first, then at single blocks:');
+  bullets([
+    '**Too big all round:** the light is too low. Move it away from the ' +
+      ground +
+      ' a little. **Too small all round:** move it closer. Do this before you touch a block.',
+    '**Too far out on one side and short on the other:** the light is not over the middle. Shift or straighten the bulb toward the side where the shadow reaches too far.',
+    '**One dent or one bump:** a block has moved. It is the one in line between the lamp and that place.',
+    '**Soft everywhere:** the bulb glows too wide. Take one with a smaller glowing part.',
+  ]);
 
   heading(2, 'How exact it must be');
   const enlarged = Math.max(1, Math.round(1 / assembly.clusterSize));
-  const byString = stringTolerance(farthest, circle.radiusMm);
+  // With the ring the tape turns about its rim, not about the middle.
+  const start = ring?.rimMm ?? 0;
+  const byString = stringTolerance(farthest - start, circle.radiusMm - start);
   // Half a millimetre a seam, over the seams between the lamp and the farthest page.
   const byPaper = Math.ceil(1 + 0.5 * Math.floor(Math.max(layout.rows, layout.cols) / 2));
   bullets([
     `Height of the light: within ${String(lzTolerance)} mm. This matters most.`,
-    `Middle of the ${surface ? 'lamp' : 'lamp hole'}: within 1 mm.`,
-    `Blocks: within ${String(byString)} mm with the string, or ${String(byPaper)} mm with paper. That is what each way can give at this size when you read the tape to 1 mm, and it is enough.`,
+    ring && plan
+      ? 'Middle of the ring: the left and the right spot within 1 mm of each other, on two sides.'
+      : `Middle of the ${surface ? 'lamp' : 'lamp hole'}: within 1 mm.`,
+    `Blocks: within ${String(byString)} mm with the ${ring ? 'ring' : 'string'}, or ${String(byPaper)} mm with paper. That is what each way can give at this size when you read the tape to 1 mm, and it is enough.`,
     `**Take the most care with the outermost blocks**, the ones with no other block between them and the edge of the picture. They draw the outline, and 1 mm there moves the edge of the shadow by about ${String(enlarged)} mm. The blocks nearer the lamp only keep light from coming through between them: a millimetre or two there does not show.`,
     'Every block: the groove toward the lamp.',
     'The 100 mm line on the template, if you use it: within 0.5 mm.',
@@ -523,15 +607,15 @@ function buildGuide(input: GuideInput): Part[] {
       caption:
         sheet.part === 0
           ? 'The whole picture. Each number is the map that shows that part larger. Not to scale.'
-          : `${several ? `Map ${String(sheet.part)}. ` : ''}Dot: groove. Ring: far corner. Dashed: the up line. Not to scale.`,
+          : `${several ? `Map ${String(sheet.part)}. ` : ''}Dot: groove. Circle: far corner. Dashed: the up line. Not to scale.`,
       md:
         i === 0
-          ? 'The maps are in `guide.html`. The template (`template.svg`) shows every block with its number, a dot at its groove and a ring at its far corner.'
+          ? 'The maps are in `guide.html`. The template (`template.svg`) shows every block with its number, a dot at its groove and a small circle at its far corner.'
           : '',
     });
   });
   paragraph(
-    `Angles are degrees clockwise from the up line, seen facing the ${ground}. Distances are in mm from the middle of the lamp. The same table is in \`placement.csv\` for a spreadsheet.`,
+    `Angles are degrees clockwise from the up line, seen facing the ${ground}. Distances are in mm from ${ring ? 'the outside of the raised edge of the ring' : 'the middle of the lamp'}${underRing ? '; those with a † are measured inward from the circle, for dots under the ring' : ''}. The same table is in \`placement.csv\` for a spreadsheet.`,
   );
   // One digit more where a tenth of a degree would be a whole millimetre.
   const digits = farthest > 600 ? 2 : 1;
@@ -543,9 +627,9 @@ function buildGuide(input: GuideInput): Part[] {
       'Plate',
       ...(several ? ['Map'] : []),
       'Groove angle',
-      'Groove distance',
+      ring ? 'Groove, from the ring' : 'Groove distance',
       'Far corner angle',
-      'Far corner distance',
+      ring ? 'Far corner, from the ring' : 'Far corner distance',
       'Height',
       'Weight',
     ],
@@ -557,9 +641,9 @@ function buildGuide(input: GuideInput): Part[] {
         String(p?.plate ?? 0),
         ...(several ? [String(mapOf.get(r.block) ?? '')] : []),
         angleText(r.at.angleDeg, digits),
-        r.at.distanceMm.toFixed(1),
+        distance(r.at),
         angleText(r.farCorner.angleDeg, digits),
-        r.farCorner.distanceMm.toFixed(1),
+        distance(r.farCorner),
         (p?.maxHeightMm ?? 0).toFixed(1),
         grams(p?.massGrams ?? 0),
       ];
@@ -575,7 +659,15 @@ function buildGuide(input: GuideInput): Part[] {
     words: [0, 1],
     rows: [
       ['`guide.html`, `guide.md`', 'This guide'],
-      ['`gnomon.stl`', 'The gauge for the height of the light'],
+      ...(plan ? [[`\`${GAUGE_FILE}\``, 'The gauge that measures the lamp']] : []),
+      ...(ring
+        ? [
+            [
+              RING_FILES.map((f) => `\`${f}\``).join(', '),
+              `The two halves of the ring round the lamp, ${mm(2 * ring.halfMm)} mm wide`,
+            ],
+          ]
+        : []),
       [plateFiles, 'The blocks, ready to slice'],
       [
         plates === 1 ? '`plate-1.svg`' : '`plate-1.svg` and so on',
@@ -585,7 +677,7 @@ function buildGuide(input: GuideInput): Part[] {
       [
         '`template.pdf`',
         surface
-          ? `Optional: the places of the blocks at full size on ${paperName} pages`
+          ? `${paperFirst ? 'The' : 'Optional: the'} places of the blocks at full size on ${paperName} pages`
           : `The board at full size on ${paperName} pages`,
       ],
       ['`template.svg`', 'The same on one sheet'],
@@ -596,130 +688,6 @@ function buildGuide(input: GuideInput): Part[] {
     ],
   });
   return parts;
-}
-
-function renderMarkdown(parts: readonly Part[]): string {
-  const out: string[] = [];
-  for (const p of parts) {
-    switch (p.kind) {
-      case 'heading':
-        out.push(`${'#'.repeat(p.level)} ${p.text}`);
-        break;
-      case 'paragraph':
-        out.push(p.text);
-        break;
-      case 'note':
-        out.push(`> ${p.text}`);
-        break;
-      case 'list':
-        out.push(p.items.map((t, i) => `${p.ordered ? `${String(i + 1)}.` : '-'} ${t}`).join('\n'));
-        break;
-      case 'table':
-        out.push(
-          [
-            `| ${p.head.join(' | ')} |`,
-            `|${p.head.map((_, i) => (p.words.includes(i) ? '---' : '---:')).join('|')}|`,
-            ...p.rows.map((r) => `| ${r.join(' | ')} |`),
-          ].join('\n'),
-        );
-        break;
-      case 'figure':
-        if (p.md !== '') out.push(p.md);
-        break;
-    }
-  }
-  return out.join('\n\n') + '\n';
-}
-
-/** The only inline markup the guide uses: `**strong**`, `` `file` `` and an escaped star. */
-function inlineHtml(text: string): string {
-  return escapeXml(text)
-    .replace(/&apos;/g, '’')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`(.+?)`/g, '<code>$1</code>')
-    .replace(/\\\*/g, '*');
-}
-
-/**
- * The app's palette and type scale (src/styles/tokens.css), light only: this
- * page is for paper. Fonts fall back to the system's, since the file must work
- * without a network.
- */
-const STYLE = `
-:root{color-scheme:light;--page:#f4f3ef;--sheet:#fff;--rule:#e4e1d9;--ink:#1d1f1c;--muted:#5f625c;--fill:#efede7;--info-bg:#e6eefc;--info-ink:#1b3d7a;--warn-bg:#fce6cf;--warn-ink:#7a3a08;--display:"Bricolage Grotesque","Avenir Next","Segoe UI",system-ui,sans-serif;--ui:"Figtree",system-ui,-apple-system,"Segoe UI",sans-serif}
-*{box-sizing:border-box}
-body{margin:0;background:var(--page);color:var(--ink);font:400 16px/1.5 var(--ui)}
-main{max-width:800px;margin:24px auto;padding:32px 40px;background:var(--sheet);border-radius:16px}
-h1,h2,h3{font-family:var(--display);line-height:1.2;break-after:avoid}
-h1{font-size:28px;margin:0 0 12px}
-h2{font-size:20px;margin:32px 0 10px;padding-top:16px;border-top:1px solid var(--rule)}
-h3{font-size:17px;margin:20px 0 6px}
-p{margin:0 0 10px}
-ul,ol{margin:0 0 12px;padding-left:22px}
-li{margin:0 0 6px;break-inside:avoid}
-code{font:14px ui-monospace,"SF Mono",Menlo,Consolas,monospace;background:var(--fill);border-radius:6px;padding:1px 5px}
-.note{margin:0 0 10px;padding:10px 14px;border-radius:12px;break-inside:avoid}
-.note.info{background:var(--info-bg);color:var(--info-ink)}
-.note.warning{background:var(--warn-bg);color:var(--warn-ink)}
-.scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:14px;font-variant-numeric:tabular-nums}
-thead{display:table-header-group}
-th,td{padding:6px 8px;border-bottom:1px solid var(--rule);text-align:right;vertical-align:top}
-th{color:var(--muted);font-weight:600}
-.word{text-align:left}
-tr{break-inside:avoid}
-figure{margin:0 0 14px;break-inside:avoid}
-figure svg{display:block;width:100%}
-figcaption{color:var(--muted);font-size:13px;margin-top:6px}
-@media (max-width:640px){main{margin:0;padding:20px 16px;border-radius:0}}
-@page{margin:15mm}
-@media print{body{background:none;font-size:11pt}main{max-width:none;margin:0;padding:0}.note{border:1px solid currentColor}.scroll{overflow:visible}}
-`.trim();
-
-function renderHtml(parts: readonly Part[], title: string): string {
-  const cell = (tag: 'td' | 'th', words: readonly number[], text: string, i: number): string =>
-    `<${tag}${tag === 'th' ? ' scope="col"' : ''}${words.includes(i) ? ' class="word"' : ''}>${inlineHtml(text)}</${tag}>`;
-  const body = parts.map((p): string => {
-    switch (p.kind) {
-      case 'heading':
-        return `<h${String(p.level)}>${inlineHtml(p.text)}</h${String(p.level)}>`;
-      case 'paragraph':
-        return `<p>${inlineHtml(p.text)}</p>`;
-      case 'note':
-        return `<p class="note ${p.tone}">${inlineHtml(p.text)}</p>`;
-      case 'list': {
-        const tag = p.ordered ? 'ol' : 'ul';
-        return `<${tag}>\n${p.items.map((t) => `<li>${inlineHtml(t)}</li>`).join('\n')}\n</${tag}>`;
-      }
-      case 'table':
-        return [
-          '<div class="scroll"><table>',
-          `<thead><tr>${p.head.map((t, i) => cell('th', p.words, t, i)).join('')}</tr></thead>`,
-          '<tbody>',
-          ...p.rows.map((r) => `<tr>${r.map((t, i) => cell('td', p.words, t, i)).join('')}</tr>`),
-          '</tbody></table></div>',
-        ].join('\n');
-      case 'figure':
-        return `<figure>${p.svg}<figcaption>${inlineHtml(p.caption)}</figcaption></figure>`;
-    }
-  });
-  return [
-    '<!doctype html>',
-    '<html lang="en">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${escapeXml(title)}</title>`,
-    `<style>${STYLE}</style>`,
-    '</head>',
-    '<body>',
-    '<main>',
-    ...body,
-    '</main>',
-    '</body>',
-    '</html>',
-    '',
-  ].join('\n');
 }
 
 export interface Guide {

@@ -38,6 +38,15 @@ describe('a project file', () => {
     expect(await readProjectFile(new Blob([written]))).toEqual(inZip);
   });
 
+  it('opens from a kit of an earlier version, with the gauge that one had', async () => {
+    const old = zip([
+      { name: 'cat-shadow-kit/gnomon.stl', data: new Uint8Array(84) },
+      { name: 'cat-shadow-kit/assembly.json', data: bytesOf('{"gnomon":{"heightMm":25}}') },
+      { name: 'cat-shadow-kit/project.json', data: bytesOf(written) },
+    ]);
+    expect(await readProjectFile(new Blob([new Uint8Array(old)]))).toEqual(parseProject(written));
+  });
+
   it('says what is wrong with a file that is not one', async () => {
     await expect(readProjectFile(new Blob(['x']))).rejects.toThrow(/isn't a kit from this app/);
     await expect(readProjectFile(new Blob(['{"a":1}']))).rejects.toThrow(/isn't a kit/);

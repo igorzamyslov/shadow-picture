@@ -5,13 +5,15 @@
  */
 
 import { pieceMaxHeight } from '../core/cone';
-import { type TriangleMesh, translateMesh } from '../core/mesh';
-import { type Assembly, type Ring } from '../core/types';
+import { type TriangleMesh } from '../core/mesh';
+import { type Assembly, type Ring, type Scene } from '../core/types';
 import { meshToStlBinary } from '../io/stl';
-import { type Group, chooseGnomonAngle, templateDrawing } from './drawing';
-import { GNOMON_FOOT_LENGTH_MM, type GnomonOptions, gnomonMesh, gnomonSpec } from './gnomon';
+import { type Group, templateDrawing } from './drawing';
+import { gaugeSheetHtml } from './gaugeSheet';
 import { guide } from './guide';
 import { type KitManifest, buildManifest } from './manifest';
+import { type MeasuringBed, type MeasuringParts, measuringParts } from '../core/centreRing';
+import { measuringFiles } from './measuring';
 import {
   type OrientationMark,
   type PartOptions,
@@ -61,7 +63,6 @@ export interface BuildKitOptions {
   readonly mounting?: Mounting;
   /** Lamp hole diameter, or the fitting's on a wall or ceiling, mm. Default 30 (E14). */
   readonly holderDiameterMm?: number;
-  readonly gnomon?: GnomonOptions;
   /** Blank border round the board on `template.svg`, mm. */
   readonly templateMarginMm?: number;
 }
@@ -83,7 +84,7 @@ interface KitLayout {
   readonly manifest: KitManifest;
   readonly footprints: ReadonlyMap<number, Ring>;
   readonly marks: ReadonlyMap<number, OrientationMark | null>;
-  readonly gnomonAngle: number;
+  readonly measuring: MeasuringParts;
   readonly placement: readonly BlockPlacement[];
   readonly drawing: readonly Group[];
   readonly tiles: TileLayout;
@@ -130,16 +131,14 @@ function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
   );
   const problems = nestingProblems(nesting, heights);
   const placement = placementTable(assembly, marks);
-  const spec = gnomonSpec(options.gnomon);
-  const gnomonAngle = chooseGnomonAngle(assembly, spec);
-  const gnomon = { spec, angle: gnomonAngle };
   const holderDiameterMm = options.holderDiameterMm ?? DEFAULT_HOLDER_DIAMETER_MM;
   const mounting = options.mounting ?? 'board';
+  const measuring = measuringParts(scene, mounting, holderDiameterMm, nesting.bed);
   const drawing = templateDrawing({
     assembly,
     footprints,
     marks,
-    gnomon,
+    ring: measuring.ring,
     holderDiameterMm,
     mounting,
     flagNoGroove: part.notch !== false,
@@ -155,7 +154,7 @@ function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
     placement,
     problems,
     holderDiameterMm,
-    gnomon,
+    measuring,
     ...(options.project ? { project: options.project } : {}),
   });
   const { width, depth, height } = nesting.bed;
@@ -164,7 +163,7 @@ function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
     manifest,
     footprints,
     marks,
-    gnomonAngle,
+    measuring,
     placement,
     drawing,
     tiles,
@@ -201,7 +200,7 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
   const plan = planKit(assembly, options);
   const { nesting, manifest, drawing, tiles } = plan;
   const { scene } = assembly;
-  const spec = gnomonSpec(options.gnomon);
+  const { ring } = plan.measuring;
   const points = new Map(
     assembly.pieces.map((piece) => [
       piece.id,
@@ -222,24 +221,12 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
       ring: plan.footprints.get(p.id) ?? p.footprint,
       ...marksOf(p.id),
     })),
-    gnomon: { spec, angle: plan.gnomonAngle },
+    measuring: plan.measuring,
   });
   const files: ExportedFile[] = [
     { name: 'guide.html', content: words.html, mime: 'text/html' },
     { name: 'guide.md', content: words.markdown, mime: 'text/markdown' },
-    {
-      name: 'gnomon.stl',
-      // Foot centred on the origin, for the slicer; the frame is in gnomon.ts.
-      content: meshToStlBinary(
-        translateMesh(gnomonMesh(spec), {
-          x: -(spec.radiusMm - GNOMON_FOOT_LENGTH_MM / 2),
-          y: 0,
-          z: 0,
-        }),
-        `shadow-picture gauge h=${String(spec.heightMm)} r=${String(spec.radiusMm)}`,
-      ),
-      mime: 'model/stl',
-    },
+    ...measuringFiles(plan.measuring),
   ];
   for (let plate = 1; plate <= nesting.plateCount; plate++) {
     const ids = nesting.placements.filter((p) => p.plate === plate).map((p) => String(p.id));
@@ -270,10 +257,14 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
     },
     {
       name: 'placement.csv',
-      content: placementCsv(plan.placement, (id) => ({
-        plate: byId.get(id)?.plate ?? 0,
-        grams: byId.get(id)?.massGrams ?? 0,
-      })),
+      content: placementCsv(
+        plan.placement,
+        (id) => ({
+          plate: byId.get(id)?.plate ?? 0,
+          grams: byId.get(id)?.massGrams ?? 0,
+        }),
+        ring?.rimMm,
+      ),
       mime: 'text/csv',
     },
     {
@@ -292,12 +283,33 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
   return { files, summary: plan.summary };
 }
 
+/**
+ * The gauge by itself with the page that says how to use it, to measure a lamp
+ * before there is a kit. Empty when no gauge can be made for this lamp.
+ */
+export function gaugeKit(
+  scene: Scene,
+  mounting: Mounting,
+  fittingMm: number,
+  bed: MeasuringBed,
+): ExportedFile[] {
+  const { gauge } = measuringParts(scene, mounting, fittingMm, bed);
+  if (!gauge.ok) return [];
+  return [
+    ...measuringFiles({ gauge, ring: null }),
+    {
+      name: 'lamp-gauge.html',
+      content: gaugeSheetHtml(gauge.plan, scene.lamp.heightMm, mounting),
+      mime: 'text/html',
+    },
+  ];
+}
+
 /** Just the files; `makeKit` also returns the summary and the problems. */
 export function buildKit(assembly: Assembly, options: BuildKitOptions = {}): ExportedFile[] {
   return [...makeKit(assembly, options).files];
 }
 
-export type { GnomonOptions } from './gnomon';
 export type { KitManifest, ManifestPiece } from './manifest';
 export type { PartOptions } from './parts';
 export type { BlockPlacement } from './placement';

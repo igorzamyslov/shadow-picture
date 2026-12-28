@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { meshPitchFor } from '../core/scale';
-import { type Assembly } from '../core/types';
+import { type Assembly, type Scene } from '../core/types';
 import type * as Exporters from '../export/index';
 import { type BuildKitOptions, type KitSummary } from '../export/index';
 import { downloadBlob } from '../io/imageLoader';
@@ -49,6 +49,7 @@ function kitOptions(
 
 const NOT_COUNTED =
   'Something went wrong while counting the blocks. Shuffle them, then download again.';
+const NO_GAUGE = 'Something went wrong while making the gauge. Try again.';
 const NOT_MADE = 'Something went wrong while making the files. Shuffle the blocks, then try again.';
 
 /** The exporters come on their own, and may not: the connection dropped, or the app was updated. */
@@ -82,6 +83,10 @@ export interface KitBuild {
   readonly closeDownload: () => void;
   readonly download: () => Promise<void>;
   readonly forgetDownloaded: () => void;
+  /** Save the lamp gauge by itself, for the light this scene has. */
+  readonly downloadGauge: (scene: Scene) => Promise<void>;
+  readonly gaugeSaving: boolean;
+  readonly gaugeError: string | null;
 }
 
 /** `current` is the result of what the page holds now, or null while there is none. */
@@ -94,6 +99,8 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
   const [saving, setSaving] = useState(false);
   const [downloadError, setDownloadError] = useState<KitBuild['downloadError']>(null);
   const [downloaded, setDownloaded] = useState<KitBuild['downloaded']>(null);
+  const [gaugeSaving, setGaugeSaving] = useState(false);
+  const [gaugeError, setGaugeError] = useState<string | null>(null);
   /** The Download dialog's count: only the one asked for last may land in it. */
   const countChoice = useRef(0);
 
@@ -170,7 +177,26 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
     }
   };
 
+  const downloadGauge = async (scene: Scene): Promise<void> => {
+    setGaugeSaving(true);
+    setGaugeError(null);
+    try {
+      const kit = await loadExport();
+      const bed = { width: bedWidthMm, depth: bedDepthMm, height: bedHeightMm };
+      const files = kit.gaugeKit(scene, mounting, fittingMm, bed);
+      const archive = zip(files.map((f) => ({ name: `lamp-gauge/${f.name}`, data: f.content })));
+      downloadBlob(new Blob([archive], { type: 'application/zip' }), 'lamp-gauge.zip');
+    } catch (e) {
+      setGaugeError(plainWords(e, NO_GAUGE));
+    } finally {
+      setGaugeSaving(false);
+    }
+  };
+
   return {
+    downloadGauge,
+    gaugeSaving,
+    gaugeError,
     counted,
     kitFor,
     kitSummary,

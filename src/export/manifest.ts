@@ -5,7 +5,7 @@
 
 import { bounds, centroid } from '../core/polygon';
 import { type Assembly, type PieceRole, type Ring, type Vec2 } from '../core/types';
-import { type GnomonSpec, shadowTipRadius } from './gnomon';
+import { type MeasuringParts } from '../core/centreRing';
 import { type OrientationMark } from './parts';
 import { type BlockPlacement, type PolarPosition } from './placement';
 import { type Nesting } from './plate';
@@ -73,13 +73,10 @@ export interface KitManifest {
   /** On `surface` the lamp hole is the room kept free for the fitting. */
   readonly mounting: Mounting;
   readonly lampHole: { readonly x: number; readonly y: number; readonly diameterMm: number };
-  readonly gnomon: {
-    readonly heightMm: number;
-    readonly radiusMm: number;
-    readonly angleDeg: number;
-    readonly expectedShadowRadiusMm: number | null;
-    readonly formula: string;
-  };
+  /** The lamp gauge in the kit; null when the light is out of its reach. */
+  readonly gauge: { readonly size: number; readonly holeHeightMm: number } | null;
+  /** The centre ring: half its side and the radius of its rim; null without one. */
+  readonly centreRing: { readonly halfMm: number; readonly rimMm: number } | null;
   readonly bed: Nesting['bed'];
   readonly plates: number;
   /** The kit has a `project.json` the app can open. */
@@ -95,7 +92,7 @@ export interface ManifestInput {
   readonly nesting: Nesting;
   readonly marks: ReadonlyMap<number, OrientationMark | null>;
   readonly holderDiameterMm: number;
-  readonly gnomon: { readonly spec: GnomonSpec; readonly angle: number };
+  readonly measuring: MeasuringParts;
   /** Tallest point of each block, mm. */
   readonly heights: ReadonlyMap<number, number>;
   readonly grams: ReadonlyMap<number, number>;
@@ -134,7 +131,7 @@ const roundPolar = (p: PolarPosition): PolarPosition => ({
 });
 
 export function buildManifest(input: ManifestInput): KitManifest {
-  const { assembly, nesting, marks, holderDiameterMm, gnomon, project } = input;
+  const { assembly, nesting, marks, holderDiameterMm, measuring, project } = input;
   const { scene } = assembly;
   const placement = new Map(nesting.placements.map((p) => [p.id, p]));
   const table = new Map(input.placement.map((r) => [r.block, r]));
@@ -165,7 +162,7 @@ export function buildManifest(input: ManifestInput): KitManifest {
         : null,
     };
   });
-  const tip = shadowTipRadius(gnomon.spec, scene.lamp.heightMm);
+  const { gauge, ring } = measuring;
   return {
     format: 'shadow-picture-kit',
     version: 1,
@@ -178,13 +175,10 @@ export function buildManifest(input: ManifestInput): KitManifest {
     scene: toJson(scene),
     mounting: input.mounting,
     lampHole: { x: scene.lamp.x, y: scene.lamp.y, diameterMm: holderDiameterMm },
-    gnomon: {
-      heightMm: gnomon.spec.heightMm,
-      radiusMm: gnomon.spec.radiusMm,
-      angleDeg: round((gnomon.angle * 180) / Math.PI, 1),
-      expectedShadowRadiusMm: Number.isFinite(tip) ? round(tip, 1) : null,
-      formula: 'Lz = h·R/(R − r)',
-    },
+    gauge: gauge.ok
+      ? { size: gauge.plan.size.number, holeHeightMm: gauge.plan.size.outerMm }
+      : null,
+    centreRing: ring ? { halfMm: ring.halfMm, rimMm: round(ring.rimMm) } : null,
     bed: nesting.bed,
     plates: nesting.plateCount,
     hasProject: project !== undefined,

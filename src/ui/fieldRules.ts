@@ -1,13 +1,11 @@
 /**
  * The rules and words of the rail's fields, kept apart from the components so they can be tested
- * alone: what a typed number means, the sliders' values in words, and why the lamp measure cannot
- * be used yet.
+ * alone: what a typed number means, the sliders' values in words.
  */
 
-import { GAUGE_RADIUS_MM } from '../core/gauge';
 import { SOCKET_KEEP_OUT_MM } from '../core/scene';
 import { gapRange } from '../core/sizes';
-import { type Settings, lampHeightFromGnomon } from './settings';
+import { type Settings } from './settings';
 import { BOARD_MAX_MM, BOARD_MIN_MM } from './limits';
 import { lengthWords } from './words';
 
@@ -179,20 +177,4 @@ export function clusterWords(share: number): string {
   if (share <= 0.55) return 'Middling';
   if (share < 0.8) return 'Fairly spread';
   return 'Spread, far from the lamp';
-}
-
-/** Why the gnomon's figure cannot be used yet, or null when it can. */
-export function gnomonProblem(tip: string): string | null {
-  if (tip.trim() === '')
-    return `Enter where the tip of the shadow is, over ${String(GAUGE_RADIUS_MM)} mm from the lamp.`;
-  const typed = checkNumber(tip);
-  if (!typed.ok) return typed.message;
-  const height = lampHeightFromGnomon(typed.value);
-  if (height === null) {
-    return `The tip is always more than ${String(GAUGE_RADIUS_MM)} mm from the lamp. Measure from the middle of the lamp.`;
-  }
-  if (height > LAMP_MAX_MM) {
-    return `That puts the light ${height.toFixed(0)} mm up, and the most is ${lengthWords(LAMP_MAX_MM)}. Check that the post stands ${String(GAUGE_RADIUS_MM)} mm from the lamp, and measure again.`;
-  }
-  return null;
 }

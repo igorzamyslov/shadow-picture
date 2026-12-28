@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import { meshOpenEdges } from '../core/mesh';
 import { type Assembly } from '../core/types';
 import { zip } from '../io/zip';
-import { gnomonSpec } from './gnomon';
 import { makeKit, planKit } from './index';
 import { orientationMark } from './parts';
 import { PdfPage, pdfString, writePdf } from './pdf';
@@ -220,7 +219,7 @@ describe('template.pdf', () => {
 
   it('tiles only the part with blocks on a big board, and the guide turns to the string', () => {
     const base = headAssembly();
-    const five = makeKit(enlarged(5), { meshPitchMm: 50, gnomon: gnomonSpec() });
+    const five = makeKit(enlarged(5), { meshPitchMm: 50 });
     const text = (kit: typeof five): string =>
       kit.files.find((f) => f.name === 'guide.md')?.content as string;
     expect(five.summary.templatePages).toBeLessThanOrEqual(MANY_PAGES);

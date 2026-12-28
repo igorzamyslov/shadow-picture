@@ -704,6 +704,11 @@ export function App(): JSX.Element {
         change(() => reset);
         setResetWork(reset);
       }}
+      onGauge={(): void => {
+        void kit.downloadGauge(scene);
+      }}
+      gaugeSaving={kit.gaugeSaving}
+      gaugeError={kit.gaugeError}
       moreOpen={moreOpen}
       onMoreOpen={setMoreOpen}
       justReset={resetWork === work}
