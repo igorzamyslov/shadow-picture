@@ -243,7 +243,7 @@ async function type(label: string, value: string): Promise<void> {
 
 /** Open the page, choose the example and answer its solve. */
 async function solvedExample(change?: (a: Assembly) => Assembly): Promise<void> {
-  await press(/^Head(?!.*heart)/);
+  await press('Cat');
   await reply(StubWorker.last, await nextRequest(0), change);
 }
 

@@ -51,7 +51,7 @@ describe('answers and failures', () => {
   });
 
   it('recovers from a failure with Retry, and reads the failure out with its fix', async () => {
-    await press(/^Head(?!.*heart)/);
+    await press('Cat');
     await fail(StubWorker.last, await nextRequest(0), 'boom');
     expect(heading()).toBe("The blocks couldn't be worked out");
     const alert = [...host.querySelectorAll('[role="alert"]')].map((e) => e.textContent).join();
@@ -65,7 +65,7 @@ describe('answers and failures', () => {
   });
 
   it('starts a fresh worker when the script did not load', async () => {
-    await press(/^Head(?!.*heart)/);
+    await press('Cat');
     await nextRequest(0);
     const dead = StubWorker.last;
     await act(async () => {
@@ -83,14 +83,14 @@ describe('answers and failures', () => {
     await solvedExample(matching(0.98));
     await press('Shuffle the blocks');
     await fail(StubWorker.last, await nextRequest(1), 'boom');
-    await press(/^Head and heart$/);
+    await press(/^Portrait and heart$/);
     expect(heading()).toBe('Working out the blocks…');
     await nextRequest(2);
     expect(heading()).toBe('Working out the blocks…');
   });
 
   it('names a silhouette with nothing dark in it, and takes it away', async () => {
-    await press(/^Head and heart/);
+    await press(/^Portrait and heart/);
     await fail(StubWorker.last, await nextRequest(0), 'x', 'silhouette-empty');
     expect(status()).toContain('The silhouette has nothing dark in it.');
     expect(buttons('Invert the silhouette')).toHaveLength(1);
@@ -210,7 +210,7 @@ describe('undo and redo', () => {
   });
 
   it('go through the silhouette, the shuffle and back to the first visit', async () => {
-    await press(/^Head and heart/);
+    await press(/^Portrait and heart/);
     await press('Remove silhouette');
     await press('Undo');
     expect(buttons('Remove silhouette')).toHaveLength(1);
@@ -219,7 +219,7 @@ describe('undo and redo', () => {
     expect(button('Undo').getAttribute('aria-disabled')).toBe('true');
     expect(button('Undo').title).toBe('Nothing to undo');
     await press('Redo');
-    expect(shownName()).toBe('Head (example)');
+    expect(shownName()).toBe('Portrait');
   });
 
   it('take back Reset all, there or in the header', async () => {
@@ -286,7 +286,7 @@ describe('on a phone', () => {
     );
     await mount();
     expect(host.querySelector('.k-sheet')).toBeNull();
-    await press(/^Head(?!.*heart)/);
+    await press('Cat');
     const sheet = host.querySelector('.k-sheet');
     expect(sheet?.querySelector('h2')?.textContent).toBe('Picture');
     await press('Picture, size and blocks');

@@ -6,9 +6,9 @@
 import { useCallback, useRef, useState } from 'react';
 import { fileFromDataUrl, readPictureFile } from '../io/imageLoader';
 import { plainWords } from '../io/plainError';
+import { type Example, outlineImage } from './examples';
 import { type HistoryState } from './history';
 import { type Picture, examplePicture, makePicture } from './picture';
-import { headExample, heartExample } from './pictures';
 import { type StoredPicture, readProjectFile } from './project';
 import { type Printer, designOf, printerOf } from './settings';
 import { type FileKind } from './useFilePickers';
@@ -43,7 +43,7 @@ export interface PictureFiles {
   readonly loadPicture: (file: File) => void;
   readonly loadSilhouette: (file: File) => void;
   readonly removeSilhouette: () => void;
-  readonly loadExample: (withHeart: boolean) => void;
+  readonly loadExample: (example: Example) => void;
   readonly openKit: (file: File) => void;
   /** What is still being read will not land. */
   readonly forget: () => void;
@@ -110,15 +110,20 @@ export function usePictureFiles(
     change((w) => (w.silhouette ? { ...w, silhouette: null } : w));
   };
 
-  const loadExample = (withHeart: boolean): void => {
+  const loadExample = ({ picture, silhouette }: Example): void => {
     pictureChoice.current++;
     silhouetteChoice.current++;
     preloadViewer();
     setFileErrors({});
     onNewPicture();
-    const head = examplePicture('Head (example)', headExample());
-    const heart = withHeart ? examplePicture('Heart (example)', heartExample()) : null;
-    change((w) => ({ ...w, picture: head, silhouette: heart }));
+    const opened = {
+      picture: examplePicture(picture.name, outlineImage(picture.outline)),
+      silhouette:
+        silhouette === undefined
+          ? null
+          : examplePicture(silhouette.name, outlineImage(silhouette.outline)),
+    };
+    change((w) => ({ ...w, ...opened }));
   };
 
   /**

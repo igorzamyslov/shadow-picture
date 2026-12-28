@@ -1,5 +1,5 @@
 /**
- * Turning pictures into board-sized masks, plus the built-in examples.
+ * Turning pictures into board-sized masks.
  *
  * The board takes its aspect from the picture, so the picture maps onto the
  * board edge to edge. A silhouette is a second picture on the same board: it
@@ -7,19 +7,16 @@
  * stretching a heart into a 3:2 board would make it a different heart.
  */
 
-import { fixtureMask } from '../core/fixtures';
 import {
   type GridSpec,
   type Mask,
   type RasterImage,
   createMask,
-  gridForBoard,
-  rasterizeRing,
   resampleMask,
 } from '../core/raster';
-import { type BoardExtents, type Vec2 } from '../core/types';
+import { type BoardExtents } from '../core/types';
 
-/** Mask → black-on-white RGBA, so examples flow through the same path as files. */
+/** Mask → black-on-white RGBA, as a file's pixels come. */
 export function maskToRaster(mask: Mask): RasterImage {
   const data = new Uint8ClampedArray(mask.width * mask.height * 4);
   for (let i = 0; i < mask.data.length; i++) {
@@ -55,38 +52,6 @@ export function fitMask(mask: Mask, width: number, height: number): Mask {
 /** The picture's mask on `grid`: the board already has the picture's aspect. */
 export function boardMask(mask: Mask, grid: GridSpec): Mask {
   return resampleMask(mask, grid.width, grid.height);
-}
-
-const EXAMPLE_PX = 512;
-const EXAMPLE_BOARD: BoardExtents = { width: 400, height: 400 };
-
-/** The head in profile — the reference target the core was tuned on. */
-export function headExample(): RasterImage {
-  return maskToRaster(fixtureMask('head', gridForBoard(EXAMPLE_BOARD, EXAMPLE_PX)));
-}
-
-/**
- * A heart for mosaic mode (photos 3–4), about a third of the board across and
- * centred, which is where the head example's lamp lands.
- */
-export function heartExample(): RasterImage {
-  const grid = gridForBoard(EXAMPLE_BOARD, EXAMPLE_PX);
-  const ring: Vec2[] = [];
-  const k = 200;
-  const scale = 4.4;
-  // The classic heart curve; sampled clockwise in t, so reverse for CCW.
-  for (let i = k - 1; i >= 0; i--) {
-    const t = (i * 2 * Math.PI) / k;
-    ring.push({
-      x: scale * 16 * Math.sin(t) ** 3,
-      y:
-        scale * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) +
-        10,
-    });
-  }
-  const mask = createMask(grid.width, grid.height);
-  rasterizeRing(grid, ring, mask);
-  return maskToRaster(mask);
 }
 
 /**

@@ -119,6 +119,8 @@ describe('tokens.css', () => {
         ['--changed-ink', '--changed-bg'],
         ['--ok', '--fit-bg'],
         ['--changed-ink', '--sheet'],
+        // An example's corner: the picture its blocks form.
+        ['--scene-block', '--scene-board-lit'],
       ] as const) {
         expect(
           contrast(resolve(scheme, ink), resolve(scheme, ground)),
@@ -178,6 +180,9 @@ describe('touch targets', () => {
     expect(ruleFor('.k-seg__item', kit)).toMatch(/height:\s*var\(--control-h\)/);
     expect(ruleFor('.k-chip', kit)).toMatch(/height:\s*var\(--control-h\)/);
     expect(ruleFor('.link', app)).toMatch(/min-height:\s*var\(--control-h\)/);
+    expect(ruleFor('.example', app)).toMatch(/min-height:\s*var\(--control-h\)/);
+    expect(ruleFor('.example-pick', app)).toMatch(/(?<!-)width:\s*var\(--control-h\)/);
+    expect(ruleFor('.example-pick', app)).toMatch(/(?<!-)height:\s*var\(--control-h\)/);
     expect(ruleFor('input[type="range"]', base)).toMatch(/min-height:\s*var\(--control-h\)/);
     expect(ruleFor('.k-field__box', kit)).toMatch(/height:\s*var\(--field-h-compact\)/);
     expect(declarations(tokens).get('--field-h-compact')).toBe('44px');
@@ -191,7 +196,7 @@ describe('touch targets', () => {
         const target = selectors
           .split(',')
           .some((sel) =>
-            /(?:button|\.k-btn[\w-]*|\.k-chip|\.k-seg__item|\.link|\.k-iconbtn|\.example)(?:\[[^\]]*\]|:[\w-]+)*\s*$/.test(
+            /(?:button|\.k-btn[\w-]*|\.k-chip|\.k-seg__item|\.link|\.k-iconbtn|\.example(?:-pick)?)(?:\[[^\]]*\]|:[\w-]+)*\s*$/.test(
               sel.trim(),
             ),
           );

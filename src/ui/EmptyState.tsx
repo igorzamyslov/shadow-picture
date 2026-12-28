@@ -1,20 +1,19 @@
 /**
  * The first visit's stage (the insert generator's "Let's build an insert for your game"): its own
- * h1, one line of what to do, a large drop area, and the two examples as tiles.
+ * h1, one line of what to do, a large drop area, and the examples as a row of tiles.
  */
 
-import { type JSX, useEffect, useMemo, useRef } from 'react';
-import { rasterToDataUrl } from '../io/imageLoader';
+import { type JSX, useEffect, useRef } from 'react';
+import { ExampleThumb } from './ExampleThumb';
+import { EXAMPLES, type Example } from './examples';
 import { Button } from './kit/Button';
 import { Icon } from './kit/icons';
 import { KitButton } from './KitButton';
-import { THUMB_PX } from './picture';
-import { headExample, heartExample } from './pictures';
 
 export interface EmptyStateProps {
   /** Ask for a picture. */
   readonly onChoose: () => void;
-  readonly onExample: (withSilhouette: boolean) => void;
+  readonly onExample: (example: Example) => void;
   /** Ask for a kit downloaded before, to go on with. */
   readonly onKit: () => void;
   /** A file that could not be read. */
@@ -27,13 +26,6 @@ export function EmptyState({ onChoose, onExample, onKit, error }: EmptyStateProp
   useEffect(() => {
     if (error !== null) errorRef.current?.scrollIntoView({ block: 'nearest' });
   }, [error]);
-  const thumbs = useMemo(
-    () => ({
-      head: rasterToDataUrl(headExample(), THUMB_PX),
-      heart: rasterToDataUrl(heartExample(), THUMB_PX),
-    }),
-    [],
-  );
   return (
     <div className="empty">
       <h1 className="empty__title">Make a picture out of shadow</h1>
@@ -55,38 +47,23 @@ export function EmptyState({ onChoose, onExample, onKit, error }: EmptyStateProp
         </p>
       )}
       <h2 className="empty__examples-title">Or start from an example</h2>
+      <p className="empty__examples-line">
+        Where there are two pictures, the blocks form the small one and cast the large one.
+      </p>
       <div className="empty__examples">
-        <button
-          type="button"
-          className="example"
-          onClick={(): void => {
-            onExample(false);
-          }}
-        >
-          <span className="example__pics">
-            <img src={thumbs.head} alt="" />
-          </span>
-          <span className="example__text">
-            <span className="example__name">Head</span>
-            <span className="example__line">A profile as scattered blocks</span>
-          </span>
-        </button>
-        <button
-          type="button"
-          className="example"
-          onClick={(): void => {
-            onExample(true);
-          }}
-        >
-          <span className="example__pics">
-            <img src={thumbs.head} alt="" />
-            <img src={thumbs.heart} alt="" />
-          </span>
-          <span className="example__text">
-            <span className="example__name">Head and heart</span>
-            <span className="example__line">The blocks form a heart; lit, they cast the head</span>
-          </span>
-        </button>
+        {EXAMPLES.map((example) => (
+          <button
+            key={example.name}
+            type="button"
+            className="example"
+            onClick={(): void => {
+              onExample(example);
+            }}
+          >
+            <ExampleThumb example={example} />
+            <span className="example__name">{example.name}</span>
+          </button>
+        ))}
       </div>
     </div>
   );

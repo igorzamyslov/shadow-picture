@@ -16,6 +16,8 @@ import { flushSync } from 'react-dom';
 import { GAUGE_RADIUS_MM } from '../core/gauge';
 import { defaultGapFor, gapRange } from '../core/sizes';
 import { type Scene } from '../core/types';
+import { ExampleThumb } from './ExampleThumb';
+import { EXAMPLES, type Example } from './examples';
 import { BackTo, ChangedDot, NumberField, Slider } from './Fields';
 import {
   PRINTER_FIELD_IDS,
@@ -77,7 +79,7 @@ export interface ControlsProps {
   readonly onPictureReject: (message: string) => void;
   readonly onSilhouetteReject: (message: string) => void;
   readonly onClearSilhouette: () => void;
-  readonly onExample: (withSilhouette: boolean) => void;
+  readonly onExample: (example: Example) => void;
   readonly onShuffle: () => void;
   readonly onLookPicture: (look: Look) => void;
   readonly onLookSilhouette: (look: Look) => void;
@@ -175,28 +177,27 @@ export function Controls(props: ControlsProps): JSX.Element {
         onInvert={props.onInvertPicture}
         onReject={props.onPictureReject}
       />
-      <p className="rail-examples">
-        Or try an example:{' '}
-        <button
-          type="button"
-          className="link"
-          onClick={(): void => {
-            props.onExample(false);
-          }}
-        >
-          Head
-        </button>
-        {' · '}
-        <button
-          type="button"
-          className="link"
-          onClick={(): void => {
-            props.onExample(true);
-          }}
-        >
-          Head and heart
-        </button>
-      </p>
+      <div className="rail-picker" role="group" aria-labelledby="rail-picker">
+        <p id="rail-picker" className="rail-examples">
+          Or try an example
+        </p>
+        <div className="rail-picker__row">
+          {EXAMPLES.map((example) => (
+            <button
+              key={example.name}
+              type="button"
+              className="example-pick"
+              aria-label={example.name}
+              title={example.name}
+              onClick={(): void => {
+                props.onExample(example);
+              }}
+            >
+              <ExampleThumb example={example} />
+            </button>
+          ))}
+        </div>
+      </div>
       <p className="rail-examples">
         Or go on with one you made:{' '}
         <KitButton

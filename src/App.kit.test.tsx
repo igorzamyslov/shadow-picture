@@ -6,6 +6,7 @@ import {
   asked,
   button,
   buttons,
+  darkShare,
   digest,
   downloadKit,
   downloads,
@@ -26,15 +27,20 @@ import {
   tick,
   until,
 } from './App.testutil';
+import { fixtureMask } from './core/fixtures';
 import { solve } from './core/solve';
 import { crc32 } from './io/zip';
 import { SETTINGS_KEY } from './ui/persist';
+import { examplePicture } from './ui/picture';
+import { maskToRaster } from './ui/pictures';
+import { makeProject } from './ui/project';
+import { DEFAULT_SETTINGS } from './ui/settings';
 import { type SolveRequest } from './worker/solve.worker';
 
 describe('from a picture to a kit', () => {
   it('solves an example, says how well it matches and downloads a zip', async () => {
     expect(heading()).toBe('Make a picture out of shadow');
-    await press(/^Head(?!.*heart)/);
+    await press('Cat');
     expect(heading()).toBe('Working out the blocks…');
     // The button that chose the picture is gone: the keyboard is on the heading, not on the page.
     expect(document.activeElement?.tagName).toBe('H1');
@@ -78,7 +84,7 @@ describe('from a picture to a kit', () => {
 
 describe('a kit opened again', () => {
   it('gives the same blocks', async () => {
-    await press(/^Head and heart/);
+    await press(/^Portrait and heart/);
     await press('Shuffle the blocks');
     await slide('How many blocks', [0.4]);
     await tick('Invert the silhouette');
@@ -88,7 +94,7 @@ describe('a kit opened again', () => {
     const blob = await downloadKit();
 
     for (let i = 0; i < 3; i++) await press('Undo');
-    await press(/^Reset|^Head$/);
+    await press(/^Reset|^Cat$/);
     await drop(new File([blob], 'head-shadow-kit.zip', { type: 'application/zip' }));
     await until('the kit', () => field('How many blocks').value === '0.4');
     const again = await settledRequest();
@@ -99,12 +105,23 @@ describe('a kit opened again', () => {
     expect(kit(again)).toBe(kit(first));
   }, 60_000);
 
+  it('opens one made from an example the app no longer has', async () => {
+    const grid = { width: 200, height: 200, board: { width: 400, height: 400 } };
+    const drawn = fixtureMask('head', grid);
+    const head = examplePicture('Head (example)', maskToRaster(drawn));
+    const text = JSON.stringify(makeProject(DEFAULT_SETTINGS, head, null));
+    await drop(new File([text], 'project.json', { type: 'application/json' }));
+    await until('the kit', () => shownName() === 'Head (example)');
+    const dark = drawn.data.reduce((n, v) => n + v, 0) / drawn.data.length;
+    expect(darkShare(await nextRequest(0))).toBeCloseTo(dark, 2);
+  });
+
   it('says plainly when the file is not one', async () => {
     await solvedExample();
     await drop(new File(['{}'], 'notes.json', { type: 'application/json' }));
     await until('the answer', () => host.textContent.includes("The kit couldn't be opened."));
     expect(host.textContent).toContain("That file isn't a kit from this app.");
-    expect(shownName()).toBe('Head (example)');
+    expect(shownName()).toBe('Cat');
   });
 });
 

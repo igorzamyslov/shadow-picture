@@ -145,6 +145,31 @@
   font-size: var(--text-xs);
 }
 
+.rail-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+
+.rail-picker__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+}
+
+.example-pick {
+  flex: none;
+  width: var(--control-h);
+  height: var(--control-h);
+  margin: 0;
+  padding: var(--s-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-icon);
+  background: var(--sheet);
+  color: var(--ink);
+  cursor: pointer;
+}
+
 .link {
   display: inline-flex;
   align-items: center;
@@ -169,11 +194,6 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--text-xs);
-}
-
-.rail-examples + .rail-examples {
-  /* Two lines of one thought: their 44 px targets are the gap. */
-  margin-top: calc(-1 * var(--s-12));
 }
 
 /* ---- Picture field ---- */
@@ -627,7 +647,7 @@
   flex-direction: column;
   align-items: center;
   width: 100%;
-  max-width: 720px;
+  max-width: 840px;
   margin: auto;
   padding: var(--stage-pad-focus);
   text-align: center;
@@ -670,66 +690,82 @@
 }
 
 .empty__examples-title {
-  margin: var(--s-32) 0 var(--s-12);
+  margin: var(--s-24) 0 0;
   font: 700 var(--h2-section) / 1.2 var(--font-display);
 }
 
+.empty__examples-line {
+  margin: var(--s-4) 0 var(--s-12);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+/*
+ * Six in a row where each gets about 100 px, else three: a column is at least a third of the row
+ * while the row is under 660 px, and past that the second term is far below zero.
+ */
 .empty__examples {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s-12);
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(
+      max((100% - 5 * var(--s-10)) / 6, min((100% - 2 * var(--s-10)) / 3, (660px - 100%) * 999)),
+      1fr
+    )
+  );
+  gap: var(--s-10);
   width: 100%;
 }
 
 .example {
   display: flex;
-  gap: var(--s-14);
-  align-items: center;
-  min-height: var(--row-min);
+  flex-direction: column;
+  gap: var(--s-6);
+  min-width: 0;
+  min-height: var(--control-h);
   margin: 0;
-  padding: var(--s-12) var(--s-14);
+  padding: var(--s-6) var(--s-6) var(--s-10);
   border: 1px solid var(--rule);
   border-radius: var(--r-card);
-  background: var(--row);
-  color: inherit;
+  background: var(--sheet);
+  color: var(--ink);
   font: inherit;
-  text-align: left;
   cursor: pointer;
 }
 
-.example:hover {
+.example:hover,
+.example-pick:hover {
   border-color: var(--line-strong);
 }
 
-.example__pics {
-  display: flex;
-  flex: none;
-  gap: var(--s-4);
-}
-
-.example__pics img {
-  width: 52px;
-  height: 52px;
-  padding: var(--s-3);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-icon);
-  background: var(--paper-white);
-}
-
-.example__text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  min-width: 0;
-}
-
 .example__name {
-  font-weight: 600;
+  font: 600 var(--text-xs) / 1.25 var(--font-ui);
 }
 
-.example__line {
-  color: var(--muted);
-  font-size: var(--text-xs);
+/* The shadow in ink; the picture its blocks form as they are, wood on a dark board. */
+.example-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.example-thumb__shadow {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.example-thumb__blocks {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 36%;
+  height: 36%;
+  padding: 3%;
+  border-radius: var(--r-cell);
+  background: var(--scene-board-lit);
+  color: var(--scene-block);
 }
 
 /* ---- A file dragged over the page ---- */
@@ -797,10 +833,6 @@
 
   .empty__title {
     font-size: var(--h1-first-phone);
-  }
-
-  .empty__examples {
-    grid-template-columns: 1fr;
   }
 
   /* The picture's name says more than the app's once there is one, and there is room for one. */

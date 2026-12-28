@@ -31,6 +31,7 @@ import {
   tick,
   until,
 } from './App.testutil';
+import { EXAMPLES } from './ui/examples';
 import { SETTINGS_KEY } from './ui/persist';
 
 describe('choosing pictures', () => {
@@ -49,8 +50,25 @@ describe('choosing pictures', () => {
     expect(host.textContent).toContain('It is 32 × 24 pixels');
   });
 
+  it('changes to another example from the small ones beside it, silhouette and all', async () => {
+    await press('Hare and moon');
+    expect(shownName()).toBe('Hare');
+    expect(buttons('Remove silhouette')).toHaveLength(1);
+    const group = host.querySelector('.rail-picker');
+    const names = [...(group?.querySelectorAll('button') ?? [])].map((b) =>
+      b.getAttribute('aria-label'),
+    );
+    expect(names).toEqual(EXAMPLES.map((e) => e.name));
+    await press('Horse');
+    expect(shownName()).toBe('Horse');
+    expect(buttons('Remove silhouette')).toHaveLength(0);
+    await press('Undo');
+    expect(shownName()).toBe('Hare');
+    expect(buttons('Remove silhouette')).toHaveLength(1);
+  });
+
   it('puts the keyboard on the way to a new silhouette after Remove', async () => {
-    await press(/^Head and heart/);
+    await press(/^Portrait and heart/);
     await press('Remove silhouette');
     expect(document.activeElement?.textContent).toBe('Choose a file for the silhouette');
   });
@@ -174,7 +192,7 @@ describe('a picture of one plain colour', () => {
   });
 
   it('is told of a silhouette too, which can go', async () => {
-    await press(/^Head and heart/);
+    await press(/^Portrait and heart/);
     await dropOn('silhouette', chosen('plain.png'));
     await finishReading('plain.png', null, greySquare(0, 0));
     expect(heading()).toBe('This silhouette is one plain colour');
