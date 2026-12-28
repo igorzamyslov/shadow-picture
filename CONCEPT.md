@@ -262,18 +262,18 @@ never where the cone is below `h_min` (except reported mosaic overhang).
 dependency-free store-only writer, since browsers drop files downloaded one
 after another):
 
-| file                          | what it is                                                                                                                                                                                          |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `guide.html`, `guide.md`      | The build in order: print the gauge, set up the lamp and check its height, print, place, fix, light. With maps, the accuracy each step needs, how much there is to print, and what to do in batches |
-| `lamp-gauge.stl`              | The gauge that measures the lamp (§6.1), where the light is in its reach and it fits the bed                                                                                                        |
-| `centre-ring-1.stl`, `-2.stl` | On a surface: the two halves of the ring that finds the middle of the light (§6.1)                                                                                                                  |
-| `plate-N.stl`                 | Blocks nested on the printer's bed, base down, never rotated (bed +y is picture +y)                                                                                                                 |
-| `plate-N.svg`                 | Map of which block sits where on that plate                                                                                                                                                         |
-| `template.pdf`                | The picture at full size on A4 or Letter pages that overlap, with marks to join them by and a page that shows how they go together                                                                  |
-| `template.svg`                | The same on one sheet: footprints with their numbers and groove marks, the lamp hole or the fitting, the ring's square to cut out, a 100 mm line                                                    |
-| `placement.csv`               | For every block: angle (clockwise from up) and distance from the lamp of two of its points, its plate and its weight                                                                                |
-| `assembly.json`               | Manifest: every figure behind the kit, the solver's diagnostics too, for programs                                                                                                                   |
-| `project.json`                | Settings, seed and the pictures (as data URLs), to open the kit in the app again                                                                                                                    |
+| file                     | what it is                                                                                                                                                                                          |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `guide.html`, `guide.md` | The build in order: print the gauge, set up the lamp and check its height, print, place, fix, light. With maps, the accuracy each step needs, how much there is to print, and what to do in batches |
+| `lamp-gauge.stl`         | The gauge that measures the lamp (§6.1), the same in every kit, where the light is in its reach and it fits the bed                                                                                 |
+| `centre-ring-N.stl`      | On a surface: the parts of the ring, two or more, that finds the middle of the light (§6.1)                                                                                                         |
+| `plate-N.stl`            | Blocks nested on the printer's bed, base down, never rotated (bed +y is picture +y)                                                                                                                 |
+| `plate-N.svg`            | Map of which block sits where on that plate                                                                                                                                                         |
+| `template.pdf`           | The picture at full size on A4 or Letter pages that overlap, with marks to join them by and a page that shows how they go together                                                                  |
+| `template.svg`           | The same on one sheet: footprints with their numbers and groove marks, the lamp hole or the fitting, the ring's square to cut out, a 100 mm line                                                    |
+| `placement.csv`          | For every block: angle (clockwise from up) and distance from the lamp of two of its points, its plate and its weight                                                                                |
+| `assembly.json`          | Manifest: every figure behind the kit, the solver's diagnostics too, for programs                                                                                                                   |
+| `project.json`           | Settings, seed and the pictures (as data URLs), to open the kit in the app again                                                                                                                    |
 
 The app counts the plates, pages and filament before the download, and names any
 block that does not fit the bed.
@@ -307,37 +307,63 @@ its own outline.
 
 ### 6.1 Measuring the lamp (`src/core/gauge.ts`, `src/core/centreRing.ts`)
 
-A wall with three small windows stands on a flat scale. A window at height `h` under
-a light at `L` throws its spot sideways by `M = L/(L − h)`, whatever the distance and
-direction of the lamp. The outer windows are 56 mm apart, so the left and the right
-reading give `M`, and `M` gives `L`. Their difference is `2·(M − 1)·y` for a lamp `y`
-off the gauge's middle line: equal readings find the axis. The middle window, a little
-higher, is a pinhole camera: its spot is `M·window + (M − 1)·glow` wide.
+One part for every lamp: two plates, 169 × 89 and 169 × 50 mm, joined to an L. One lies on
+the surface with its scales up, the other stands toward the lamp with small windows in it.
+A window at height `h` under a light at `L` throws its spot sideways by `M = L/(L − h)`,
+whatever the distance and direction of the lamp. The outer windows of a line are 76 or
+82 mm apart, so the left and the right reading give `M`, and `M` gives `L`. Their
+difference is `2·(M − 1)·y` for a lamp `y` off the gauge's middle line: equal readings find
+the axis. The middle window is a pinhole camera: its spot is `M·window + (M − 1)·glow` wide.
 
-Nine sizes (windows 15 to 89 mm up) cover lights from about 25 to 225 mm; only the
-size and the four readings enter the sums. How far the scale reaches back depends on
-the fitting and the bed. Above 225 mm a tape read to a few millimetres is as good.
+**Lines.** A window reads only lights 1.6 to 4.2 times as high as itself: lower ones throw
+the outer spots off the scale, higher ones hardly move them. So there are several lines,
+each a third higher than the one before: 13.2, 17.8, 23.9, 32 and 43 mm up in the low way
+(wide plate flat), 45, 58 and 75 mm in the tall way (narrow plate flat), whose numbers are
+all 100 more. The middle window of each line stands aside by its own amount (0, 8, −15, 15,
+−8; 15, −15, 8). The outer readings say where each line's middle spot would be, and the one
+that is there names the line. Nobody has to say which line or which way it was.
 
-**The ring** lies round a fitting in two halves, so that it goes on with the lamp in
-place. Each side has a slot for the gauge. With left = right on two sides that meet,
-its middle is behind the light. A loop of string round its rim then pulls straight
-out from there, and a tape butted against it measures from it.
+Dead ends: a wider baseline on the same plate _narrows_ what a line reads, since its spots
+start nearer the edge; and low windows alone cannot do lights over 11 cm, where one mark is
+5 % of the height from a window 40 mm up. Hence the second way to stand.
+
+**The ring** lies round a fitting, in two halves or, where the bed is small, in four or
+eight parts, so that it goes on with the lamp in place. On a bed of 180 mm that serves
+every fitting up to 400 mm. Each side has a tab for the notch in the gauge. With left =
+right on two sides that meet, its middle is behind the light. A loop of string round its rim
+then pulls straight out from there, and a tape butted against it measures from it.
 
 Accuracy, by a ray model of the glow, checked in a test against the shadow simulation;
-lights of 34 to 200 mm, wall 0 to 150 mm from the axis (as near as it can stand, 50,
-75, 100, 150), the eye losing the spot at 7 to 25 % of its brightest, every reading
-rounded and then off by up to one mark, lamp up to 3 mm off the middle line:
+lights of 28 to 205 mm, wall 25 to 150 mm from the axis, the eye losing the spot at 7 to
+25 % of its brightest, every reading rounded and then off by up to one mark, lamp up to
+3 mm off the middle line, 28 000 readings:
 
-| glow (wide × tall) | height, median / p95 | glow width told | its error, median / p90 | within 30 % |
-| ------------------ | -------------------- | --------------- | ----------------------- | ----------- |
-| 5 × 3 mm           | 0.9 / 2.9 %          | 15 to 26 %      | 40 to 52 / 74 to 88 %   | 12 to 26 %  |
-| 8 × 4 mm           | 0.9 / 2.9 %          | 51 to 74 %      | 15 to 17 / 38 to 45 %   | 69 to 81 %  |
-| 12 × 5 mm          | 0.9 / 2.8 %          | 92 to 98 %      | 12 to 14 / 28 to 32 %   | 88 to 92 %  |
-| 16 × 8 mm          | 1.0 to 1.6 / 3.5 %   | over 99 %       | 11 / 25 %               | 95 %        |
+| wall from the lamp | height, median / p95 |
+| ------------------ | -------------------- |
+| 25 to 80 mm        | 1.0 / 3.2 %          |
+| 100 to 150 mm      | 1.8 / 4.9 %          |
 
-Ranges are lights under 60 mm and over. Where the width is not told, the app says so and
-keeps the one it has. Aiming 5° off does not change the height. A tall glow close to
-the surface is the worst case: 8 × 10 mm has p95 5 %, and a light at 26 mm 6 %.
+| glow (wide × tall) | height, median / p95 | glow width told | its error, median |
+| ------------------ | -------------------- | --------------- | ----------------- |
+| 5 × 3 mm           | 1.0 / 3.6 %          | 12 / 8 %        | 60 to 70 %        |
+| 8 × 4 mm           | 1.0 / 3.8 %          | 40 / 28 %       | 30 %              |
+| 12 × 5 mm          | 1.3 / 4.0 %          | 67 / 55 %       | 15 to 18 %        |
+| 16 × 8 mm          | 1.7 / 4.6 %          | 83 / 74 %       | 13 to 16 %        |
+
+"Told" is for lights under 60 mm / over. Nine gauges of different sizes, each for its own
+heights, gave 0.9 / 3.2 % on the same readings and told the glow of higher lights more often
+and an 8 mm glow twice as closely: the price of one gauge. Where the width is not told, the
+app says so and keeps the one it has.
+
+Limits: under 3 cm nothing lands on the scales, and a light of 3 to 4 cm needs the gauge
+within 8 to 10 cm. Up to 250 mm it stays within 5 % from close by. The left and the right
+spot may differ by 5 mm; past that the app asks to turn the gauge.
+
+**Misreadings.** The right line was named in every one of those readings. A left or right
+spot from another line is refused in over nine cases of ten. A _middle_ spot from the next
+line nearer the wall is not: half pass without the glow, one in six with it, and the height
+is then a third off. So the app names the window it takes the spot to come from, to be
+covered with a pencil: the spot goes out, or the line was wrong.
 
 What an error does to the match, head picture, solved for the wrong lamp and lit by the
 right one (400 mm at 40 mm; 3 m at 110 mm is within a point of it):
@@ -355,10 +381,10 @@ shadow's size, which corrects what is left.
 
 Left out: **the glass**, since the bulb's name gives it (G45 is 45 mm); **the fitting's
 width**, which only has to be wide enough, and the ring has 4 mm to spare; **reading a
-photo**, since four numbers are quicker than a photo at an angle, though the gauge's
+photo**, since three to five numbers are quicker than a photo at an angle, though the gauge's
 corners and windows are at known places should it come. **The glow's height** is not
 measured. Not for frosted bulbs or closed shades, which throw one wide patch; long LED
-strips smear the spots, which the "from" and "to" of the middle one show.
+strips smear the spots, which the "Glow from" and "Glow to" show.
 
 ## 7. Interface
 
