@@ -9,6 +9,30 @@ New entries go under "Unreleased" until a version is cut.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- **Measure your lamp.** Download a small gauge by itself, print it and stand it anywhere beside the
+  lit lamp. Read four numbers off it, type them in, and the app sets how high the light is and how
+  wide it glows. You need no ruler and need not know where the middle of the lamp is. Numbers that
+  contradict each other are refused, with the one to read again.
+- **A ring for walls and ceilings.** The kit has a flat ring in two halves that goes round the lamp
+  fitting with the lamp in place. With the gauge it finds the middle of the light, and every block is
+  then measured from the ring, not from a point under the fitting.
+- **A check of the finished shadow.** The guide says how wide and high the shadow should be, and what
+  to change first when it is not.
+
+### Changed
+
+- The guide for a small picture round a big fitting starts with the paper template, and the table in
+  `placement.csv` also has the distances from the ring.
+
+### Removed
+
+- The old gauge, a single post that needed a measured distance from the lamp. Kits made with it
+  still open.
+
 ## [0.1.5] - 2026-12-28
 
 ### Changed

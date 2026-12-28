@@ -32,8 +32,11 @@ printer. Bulbs with long LED strips blur the picture.
 - **Any size up to 10 m.** Type it in mm, cm, m, feet or inches. The height of the light and the
   gap between the blocks follow the size until you set your own.
 - **Board, wall or ceiling.** For a wall or a ceiling the blocks keep clear of the fitting, and the
-  guide places them with a string instead of paper, gives the weight of each and says how to work
-  in batches.
+  guide places them with a printed ring round it and a tape measure, gives the weight of each and
+  says how to work in batches.
+- **Measures your lamp.** Download a small gauge under "Measure your lamp", print it and stand it
+  anywhere beside the lit lamp. Four numbers read off it tell how high the light is and how wide it
+  glows, with no ruler and without knowing where the middle of the lamp is.
 - **Silhouettes.** Give a second picture and the blocks themselves form it with the lamp off, while
   their shadow still draws the first.
 - **Pictures are prepared for you.** The app finds what counts as dark, turns light-on-dark
@@ -54,7 +57,8 @@ printer. Bulbs with long LED strips blur the picture.
 | File                         | What it is                                                                   |
 | ---------------------------- | ---------------------------------------------------------------------------- |
 | `guide.html`, `guide.md`     | The build, step by step, with maps and a table of where every block goes     |
-| `gnomon.stl`                 | A gauge for the height of the light, for lamps close to the surface          |
+| `lamp-gauge.stl`             | A small gauge that measures the lamp, for a light up to about 22 cm out      |
+| `centre-ring-N.stl`          | Wall or ceiling: a ring round the fitting that finds the middle of the light |
 | `plate-N.stl`, `plate-N.svg` | The blocks laid out on print beds, no supports; which block is which on each |
 | `template.pdf`               | The places of the blocks at full size, on A4 or Letter pages                 |
 | `template.svg`               | The same on one sheet                                                        |
