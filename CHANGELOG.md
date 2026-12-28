@@ -9,6 +9,15 @@ New entries go under "Unreleased" until a version is cut.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-28
+
+### Changed
+
+- **New examples.** Six drawn pictures take the place of the old head: a portrait, a cat, a hare, a
+  songbird, a tree and a horse. In three of them the blocks form a picture too: a heart, a moon and
+  an apple. They stand as a gallery on the first visit and as a row of small pictures beside your
+  own. Kits made from the old examples still open.
+
 ## [0.1.0] - 2026-12-24
 
 The first public version.
