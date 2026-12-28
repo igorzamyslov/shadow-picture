@@ -1,7 +1,7 @@
 {
   "name": "shadow-picture",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "description": "Generate 3D-printable sculptures whose shadow forms a target image.",
@@ -22,8 +22,8 @@
   "dependencies": {
     "@fontsource/bricolage-grotesque": "^5.3.2",
     "@fontsource/figtree": "^5.3.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "three": "^0.188.0"
   },
   "devDependencies": {
