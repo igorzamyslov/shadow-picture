@@ -16,11 +16,12 @@
 
 import { type Assembly } from '../core/types';
 import { type CentreRing, type MeasuringParts } from '../core/centreRing';
+import { MIDDLE_ZERO_MM } from '../core/gauge';
 import { binAngle } from '../core/profile';
 import { type Part, renderHtml, renderMarkdown, writer } from './document';
-import { gaugeFigure, readingSteps, readTheSpots } from './gaugeSheet';
+import { gaugeFigure, readTheGlow, readTheSpots, readingSteps, whichWay } from './gaugeSheet';
 import { type KitManifest } from './manifest';
-import { GAUGE_FILE, RING_FILES } from './measuring';
+import { GAUGE_FILE, ringFiles } from './measuring';
 import {
   type BlockPlacement,
   type PolarPosition,
@@ -139,6 +140,7 @@ function mapSvg(sheet: MapSheet): string {
 const NO_GAUGE = {
   'too-high': 'for a light this high a tape measure is as exact.',
   'too-low': 'this light is too close to the surface for one.',
+  'too-far': 'beside so wide a fitting it cannot stand close enough to the light.',
   bed: 'it would not fit your printer.',
   'print-height': 'it would not fit your printer.',
 } as const;
@@ -213,6 +215,8 @@ function buildGuide(input: GuideInput): Part[] {
   const wholeMm = (v: number): string => mm(Math.ceil(v));
   const plan = measuring.gauge.ok ? measuring.gauge.plan : null;
   const { ring } = measuring;
+  const joints = ring?.joints.length ?? 0;
+  const ringParts = joints === 2 ? 'two halves' : `${String(joints)} parts`;
   const plates = manifest.plates;
   const plateFiles =
     plates === 1 ? '`plate-1.stl`' : `\`plate-1.stl\` to \`plate-${String(plates)}.stl\``;
@@ -314,7 +318,7 @@ function buildGuide(input: GuideInput): Part[] {
   heading(2, 'Get the lamp right');
   if (plan || ring) {
     const what = plan ? (ring ? 'the gauge and the ring' : 'the gauge') : 'the ring';
-    const files = [...(plan ? [GAUGE_FILE] : []), ...(ring ? RING_FILES : [])].map(
+    const files = [...(plan ? [GAUGE_FILE] : []), ...(ring ? ringFiles(ring) : [])].map(
       (f) => `\`${f}\``,
     );
     step(`Print ${what}`);
@@ -344,10 +348,10 @@ function buildGuide(input: GuideInput): Part[] {
       bullets(
         [
           up,
-          'With the lamp off and cool, lay the two halves flat on the surface round the fitting, so that they close to a square. The arrow points up. On a wall, hold a spirit level along one side.',
+          `With the lamp off and cool, lay the ${ringParts} flat on the surface round the fitting, so that they close to a square${joints === 2 ? '' : ': in the order of their file names they go round clockwise, and the numbers on them rise'}. The arrow points up. On a wall, hold a spirit level along one side.`,
           plan
-            ? 'Tape the two halves to each other, and the ring lightly to the surface. Its place need not be exact yet: the light itself will show it.'
-            : 'Tape the two halves to each other. Shift the ring until the gap between it and the fitting is the same all round, then tape it down firmly. It stays there until every block is marked.',
+            ? `Tape the ${ringParts} to each other, and the ring lightly to the surface. Its place need not be exact yet: the light itself will show it.`
+            : `Tape the ${ringParts} to each other. Shift the ring until the gap between it and the fitting is the same all round, then tape it down firmly. It stays there until every block is marked.`,
         ],
         true,
       );
@@ -377,21 +381,23 @@ function buildGuide(input: GuideInput): Part[] {
     if (ring) {
       bullets(
         [
-          'Push the tab of the gauge into the slot in the middle of one side of the ring, wall toward the lamp, and hold or tape the gauge flat to the surface.',
-          'Switch the lamp on and make the room dim, not dark: you have to see the numbers. Do not touch the bulb, it is hot. **Three spots of light** fall on the scales behind the wall, one through each window in it.',
-          'Compare the left and the right spot. If they do not read the same, push the ring, gauge and all, toward the side that reads **less**, by about half the difference. Go on until they agree within 1 mm.',
+          whichWay(plan.way),
+          'Push the notch in the edge of the gauge over the tab in the middle of one side of the ring, the upright plate toward the lamp, and hold or tape the gauge flat to the surface.',
+          'Switch the lamp on and make the room dim, not dark: you have to see the numbers. Do not touch the bulb, it is hot. **Lines of three light spots** fall on the flat plate, one spot through each window.',
+          'Take the line farthest from the wall with all three spots on the scales, and compare its left and its right spot. If they do not read the same, push the ring, gauge and all, toward the side that reads **less**, by about half the difference. Go on until they agree within 1 mm.',
           'Do the same on a side of the ring next to that one, then check the first side once more. Now the middle of the ring is right behind the light. **Tape the ring down firmly. It stays there until every block is marked.**',
           readTheSpots(),
+          readTheGlow(),
         ],
         true,
       );
     } else {
       bullets(
         [
-          ...readingSteps(manifest.mounting),
+          ...readingSteps(manifest.mounting, plan.way),
           ...(surface
             ? [
-                'The gauge also finds the middle of the lamp. Turn it until the left and the right spot agree within 1 mm, and mark the surface at its middle: at the tab, and at the line 20 of the middle scale at its far end. Take the gauge away and draw a line through both marks. Do it again from a side at about a right angle.',
+                `The gauge also finds the middle of the lamp. Turn it until the left and the right spot of a line agree within 1 mm, and mark the surface at its middle: at the notch, and at the far end of the line ${String(plan.way.plus + MIDDLE_ZERO_MM)} on the middle scale. Take the gauge away and draw a line through both marks. Do it again from a side at about a right angle.`,
                 'The two lines meet right behind the light. Run both well past the fitting on all four sides.',
               ]
             : []),
@@ -402,7 +408,7 @@ function buildGuide(input: GuideInput): Part[] {
     parts.push(gaugeFigure(plan, lz));
     step('Check the height in the app');
     paragraph(
-      `${sentence(openKit)}, open "Measure your lamp", choose size ${String(plan.size.number)} and type the four numbers. It says how high the light is and how wide it glows. **If the height is ${mm(lz)} mm, within ${String(lzTolerance)} mm, go on to the next step.** If not, move the lamp by the difference and read the gauge again, or keep the lamp where it is and press "Use these". Then download the kit again and use the new one from here on.${ring ? ` The ring can stay if the new guide also has one ${mm(2 * ring.halfMm)} mm wide.` : ''}`,
+      `${sentence(openKit)}, open "Measure your lamp" and type the numbers. It says how high the light is, how wide it glows, and which window to cover with a pencil to check that you read the right line. **If the height is ${mm(lz)} mm, within ${String(lzTolerance)} mm, go on to the next step.** If not, move the lamp by the difference and read the gauge again, or keep the lamp where it is and press "Use these". Then download the kit again and use the new one from here on.${ring ? ` The ring can stay if the new guide also has one ${mm(2 * ring.halfMm)} mm wide.` : ''}`,
     );
   } else {
     step('Measure the light');
@@ -663,8 +669,10 @@ function buildGuide(input: GuideInput): Part[] {
       ...(ring
         ? [
             [
-              RING_FILES.map((f) => `\`${f}\``).join(', '),
-              `The two halves of the ring round the lamp, ${mm(2 * ring.halfMm)} mm wide`,
+              ringFiles(ring)
+                .map((f) => `\`${f}\``)
+                .join(', '),
+              `The ${ringParts} of the ring round the lamp, ${mm(2 * ring.halfMm)} mm wide`,
             ],
           ]
         : []),

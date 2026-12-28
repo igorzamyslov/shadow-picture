@@ -300,6 +300,10 @@
   gap: var(--s-12);
 }
 
+.opt-grid--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 /* What the lamp gauge's readings say. */
 .opt-says {
   margin: 0;

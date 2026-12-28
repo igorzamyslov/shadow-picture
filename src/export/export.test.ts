@@ -288,7 +288,7 @@ describe('manifest and instructions', () => {
       expect(p.maxHeightMm).toBeGreaterThan(0);
       expect(p.rotationDeg).toBe(0);
     }
-    expect(plan.manifest.gauge).toEqual({ size: 2, holeHeightMm: 19 });
+    expect(plan.manifest.gauge).toEqual({ way: 'low', windowHeightMm: 17.8 });
     expect(plan.manifest.centreRing).toBeNull();
   });
 

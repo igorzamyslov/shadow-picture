@@ -10,6 +10,7 @@ import { area, bounds, centroid } from '../core/polygon';
 import { type Assembly, type Ring, type Vec2 } from '../core/types';
 import { type OrientationMark } from './parts';
 import { referencePoints } from './placement';
+import { ringOutline } from './ringPart';
 import { type Mounting } from './template';
 
 export interface Pen {
@@ -202,17 +203,11 @@ function upGroup(input: DrawingInput): Group {
   };
 }
 
-/** The edge of the centre ring, to cut the paper out along. */
+/** The edge of the centre ring with its tabs, to cut the paper out along. */
 function ringGroups({ assembly, ring }: DrawingInput): Group[] {
   if (!ring) return [];
   const { x, y } = assembly.scene.lamp;
-  const h = ring.halfMm;
-  const square = [
-    { x: x - h, y: y - h },
-    { x: x + h, y: y - h },
-    { x: x + h, y: y + h },
-    { x: x - h, y: y + h },
-  ];
+  const square = ringOutline(ring).map((p) => ({ x: x + p.x, y: y + p.y }));
   return [
     {
       id: 'centre-ring',

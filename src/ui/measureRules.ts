@@ -5,90 +5,103 @@
 
 import {
   type GaugeProblem,
-  type GaugeSize,
   type LampMeasure,
-  GAUGE_SIZES,
   MIDDLE_SCALE,
   OUTER_SCALE,
-  gaugeSize,
+  TALL,
   measureLamp,
-  readsWell,
 } from '../core/gauge';
 import { checkNumber, formatNumber } from './fieldRules';
 import { type Design } from './settings';
 
 /** What is typed, in the order it is read. */
 export interface TypedReadings {
-  readonly size: string;
   readonly left: string;
+  readonly middle: string;
   readonly right: string;
-  readonly from: string;
-  readonly to: string;
+  /** Both, or neither: they are for the glow alone. */
+  readonly glowFrom: string;
+  readonly glowTo: string;
 }
-export const NOTHING_READ = { left: '', right: '', from: '', to: '' } as const;
+export const NOTHING_READ: TypedReadings = {
+  left: '',
+  middle: '',
+  right: '',
+  glowFrom: '',
+  glowTo: '',
+};
 
 export type Checked =
   /** Something is still to be typed: nothing to complain about yet. */
   | { readonly kind: 'incomplete'; readonly text: string }
   | { readonly kind: 'wrong'; readonly text: string }
-  | { readonly kind: 'read'; readonly size: GaugeSize; readonly measure: LampMeasure };
+  | { readonly kind: 'read'; readonly measure: LampMeasure };
 
-const NAMES = {
-  size: 'Size on the gauge',
+/** The names on the sheet, which are the labels of the fields. */
+export const READING_NAMES = {
   left: 'Left spot',
+  middle: 'Middle spot',
   right: 'Right spot',
-  from: 'Middle spot from',
-  to: 'Middle spot to',
-} as const;
+  glowFrom: 'Glow from',
+  glowTo: 'Glow to',
+} as const satisfies Record<keyof TypedReadings, string>;
 
 const RANGE = {
-  size: { min: 1, max: GAUGE_SIZES.length },
   left: OUTER_SCALE,
+  middle: MIDDLE_SCALE,
   right: OUTER_SCALE,
-  from: MIDDLE_SCALE,
-  to: MIDDLE_SCALE,
+  glowFrom: MIDDLE_SCALE,
+  glowTo: MIDDLE_SCALE,
 } as const;
 
-const ORDER = ['size', 'left', 'right', 'from', 'to'] as const;
+const ORDER = ['left', 'middle', 'right', 'glowFrom', 'glowTo'] as const;
 
-function problemWords(problem: GaugeProblem, size: GaugeSize): string {
-  const n = String(size.number);
-  switch (problem) {
-    case 'too-close':
-      return `The left and the right spot are too close together for size ${n}. Check the size and both spots. If they are right, your light is much higher than this gauge is for: type a rough height, then print the gauge again.`;
-    case 'too-far':
-      return `The left and the right spot are too far apart for size ${n}. Check the size and both spots. If they are right, your light is much lower than this gauge is for: type a rough height, then print the gauge again.`;
-    case 'midway':
-      return 'The middle spot is not where the left and the right one say it should be. Read all three again without moving the gauge, the middle one on its own scale.';
-    case 'narrow':
-      return 'The middle spot ends too soon after it starts. Read both of its ends again, out to where the light fades.';
-    case 'wide':
-      return 'The middle spot covers its whole scale. The glow is too wide for a clear shadow: take a clear bulb with a small glowing part.';
-  }
-}
+const PROBLEMS: Readonly<Record<GaugeProblem, string>> = {
+  'two-scales':
+    'Some numbers are over 100 and some are not. Read them all from the plate that lies flat.',
+  uneven:
+    'The left and the right spot are too different. Check that both are in the same line across, then turn the gauge until they read about the same.',
+  'too-close':
+    'The left and the right spot are too close together to tell the height. Read a line farther from the wall, or bring the gauge closer to the lamp or stand it the other way.',
+  'not-one-line':
+    'The middle spot does not go with the left and the right one. Read all three again from one line across, without moving the gauge.',
+  'glow-place':
+    'The spot you read for the glow is not where one can be. Read "Glow from" and "Glow to" again on the middle scale, or leave both empty.',
+  narrow:
+    '"Glow to" comes too soon after "Glow from". Read both ends of the spot again, out to where the light fades.',
+  wide: 'The spot you read for the glow is too wide for a clear shadow. Read it again, or take a clear bulb with a small glowing part.',
+};
 
 export function checkReadings(typed: TypedReadings): Checked {
-  const values = { size: 0, left: 0, right: 0, from: 0, to: 0 };
+  const values = { left: 0, middle: 0, right: 0, glowFrom: 0, glowTo: 0 };
   const missing = ORDER.filter((k) => typed[k].trim() === '');
   for (const k of ORDER) {
     if (missing.includes(k)) continue;
     const { min, max } = RANGE[k];
-    const check = checkNumber(typed[k], min, max);
-    if (!check.ok)
+    const [low, tall] = [0, TALL.plus].map((plus) => checkNumber(typed[k], min + plus, max + plus));
+    const check = low?.ok ? low : tall;
+    if (!check?.ok)
       return {
         kind: 'wrong',
-        text: `${NAMES[k]}: the gauge reads from ${String(min)} to ${String(max)}.`,
+        text: `${READING_NAMES[k]}: the scales read ${String(min)} to ${String(max)}, or ${String(min + TALL.plus)} to ${String(max + TALL.plus)}.`,
       };
     values[k] = check.value;
   }
-  const [first] = missing;
-  if (first) return { kind: 'incomplete', text: `Type "${NAMES[first]}" first.` };
-  const size = gaugeSize(values.size);
-  if (!size) return { kind: 'wrong', text: 'The size is a whole number, raised behind the wall.' };
-  const result = measureLamp(size, values);
+  const isGlow = (k: keyof TypedReadings): boolean => k === 'glowFrom' || k === 'glowTo';
+  const glowMissing = missing.filter(isGlow);
+  const first = missing.find((k) => !isGlow(k));
+  if (first) return { kind: 'incomplete', text: `Type "${READING_NAMES[first]}" first.` };
+  const [empty] = glowMissing;
+  if (empty && glowMissing.length === 1)
+    return {
+      kind: 'incomplete',
+      text: `Type "${READING_NAMES[empty]}" too, or leave both glow fields empty.`,
+    };
+  const { left, middle, right, glowFrom: from, glowTo: to } = values;
+  const result = measureLamp({ left, middle, right, glow: empty ? null : { from, to } });
   return result.ok
-    ? { kind: 'read', size, measure: result.measure }
-    : { kind: 'wrong', text: problemWords(result.problem, size) };
+    ? { kind: 'read', measure: result.measure }
+    : { kind: 'wrong', text: PROBLEMS[result.problem] };
 }
 
 const half = (v: number): number => Math.round(v * 2) / 2;
@@ -102,16 +115,32 @@ export function measuredDesign({ heightMm, glowMm }: LampMeasure): Partial<Desig
   };
 }
 
-/** "Light 62 mm above the surface; glow about 9 mm wide." and what is not so sure about it. */
-export function measureWords(size: GaugeSize, measure: LampMeasure, glowNow: number): string {
-  const { heightMm, glowMm, leastGlowMm } = measure;
-  const light = `Light ${formatNumber(half(heightMm))} mm above the surface`;
+/**
+ * The one mistake the numbers cannot always show is a middle spot from another line. Which
+ * window it comes from can be seen, though: with that one covered, the spot is gone.
+ */
+export function lineCheck({ way, line }: LampMeasure): string {
+  const nth = ['lowest', 'second', 'third', 'fourth', 'fifth'][way.lines.indexOf(line)];
+  return `To check the line, cover the ${nth ?? ''} middle window, counted up from the surface, with a pencil. The middle spot you read has to go out. If it stays, read all three again from one line.`;
+}
+
+/** Past this share of the height, a mark misread matters: say how to do better. */
+const ROUGH = 0.03;
+
+/** "Light 62 mm above the surface, give or take 2 mm; glow about 9 mm wide." and what is not so sure about it. */
+export function measureWords(measure: LampMeasure, glowNow: number): string {
+  const { heightMm, heightOffMm, glowMm, leastGlowMm } = measure;
+  const light = `Light ${formatNumber(half(heightMm))} mm above the surface, give or take ${String(Math.max(1, Math.round(heightOffMm)))} mm`;
+  const keeps = `so its width stays at ${formatNumber(glowNow)} mm.`;
   const glow =
-    glowMm === null
-      ? `. The glow is too small to measure here (under about ${String(Math.ceil(leastGlowMm))} mm), so its width stays at ${formatNumber(glowNow)} mm.`
-      : `; glow about ${String(Math.round(glowMm))} mm wide.`;
-  const better = readsWell(size, heightMm)
-    ? ''
-    : ` This size is made for ${String(size.fromMm)} to ${String(size.toMm)} mm, so take this as a first guess: use it, then print the gauge again and read once more.`;
+    glowMm !== null
+      ? `; glow about ${String(Math.round(glowMm))} mm wide.`
+      : leastGlowMm === null
+        ? `. You did not read the glow, ${keeps}`
+        : `. The glow is too small to measure here (under about ${String(Math.ceil(leastGlowMm))} mm), ${keeps}`;
+  const better =
+    heightOffMm > ROUGH * heightMm
+      ? ' A line farther from the wall would tell the height better, and so would a place closer to the lamp.'
+      : '';
   return light + glow + better;
 }

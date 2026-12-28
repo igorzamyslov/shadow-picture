@@ -73,8 +73,8 @@ export interface KitManifest {
   /** On `surface` the lamp hole is the room kept free for the fitting. */
   readonly mounting: Mounting;
   readonly lampHole: { readonly x: number; readonly y: number; readonly diameterMm: number };
-  /** The lamp gauge in the kit; null when the light is out of its reach. */
-  readonly gauge: { readonly size: number; readonly holeHeightMm: number } | null;
+  /** How the lamp gauge in the kit stands for this light, and the line to read; null when the light is out of its reach. */
+  readonly gauge: { readonly way: 'low' | 'tall'; readonly windowHeightMm: number } | null;
   /** The centre ring: half its side and the radius of its rim; null without one. */
   readonly centreRing: { readonly halfMm: number; readonly rimMm: number } | null;
   readonly bed: Nesting['bed'];
@@ -175,9 +175,7 @@ export function buildManifest(input: ManifestInput): KitManifest {
     scene: toJson(scene),
     mounting: input.mounting,
     lampHole: { x: scene.lamp.x, y: scene.lamp.y, diameterMm: holderDiameterMm },
-    gauge: gauge.ok
-      ? { size: gauge.plan.size.number, holeHeightMm: gauge.plan.size.outerMm }
-      : null,
+    gauge: gauge.ok ? { way: gauge.plan.way.name, windowHeightMm: gauge.plan.line.highMm } : null,
     centreRing: ring ? { halfMm: ring.halfMm, rimMm: round(ring.rimMm) } : null,
     bed: nesting.bed,
     plates: nesting.plateCount,

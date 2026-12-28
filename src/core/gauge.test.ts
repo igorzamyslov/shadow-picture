@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GAUGE_FROM_MM,
   GAUGE_REACH_MM,
-  GAUGE_SIZES,
+  type GaugeProblem,
   type GaugeReadings,
-  type GaugeSize,
-  HOLE_OFFSET_MM,
-  SCALE_LIFT_MM,
+  LOW,
+  MOST_UNEVEN_MM,
+  TALL,
+  TALL_FROM_MM,
   chooseGauge,
+  gaugeTooBig,
   measureLamp,
-  nearestToLamp,
 } from './gauge';
-import { type GaugeSetup, seenSpot } from './gauge.testutil';
+import { type GaugeSetup, lineReadings, look, onMarks, seenSpot } from './gauge.testutil';
 import { rasterizeAssembly } from './heightfield';
 import { buildProfile } from './profile';
 import { createMask, gridAtResolution, rasterizeRing } from './raster';
@@ -19,48 +21,49 @@ import { renderShadow } from './simulate';
 import { suggestLampHeight } from './sizes';
 import { type Scene } from './types';
 
-const BED = { width: 210, depth: 210, height: 250 };
+/** The room on the smallest bed the gauge is made for, 180 mm square. */
+const BED = { width: 170, depth: 170, height: 180 };
 const sceneAt = (heightMm: number): Scene => {
   const scene = defaultScene(1);
   return { ...scene, lamp: { ...scene.lamp, heightMm } };
 };
-function planFor(heightMm: number, distance = 0) {
-  const choice = chooseGauge(sceneAt(heightMm), BED, distance);
-  if (!choice.ok) throw new Error(`no gauge at ${String(heightMm)}: ${choice.why}`);
-  return choice.plan;
-}
-
-/** What somebody reads who loses the light at `edge` of its brightest. */
-function readingsOf(setup: GaugeSetup, edge = 0.15): GaugeReadings {
-  const left = seenSpot(setup, 'left', edge, 60);
-  const right = seenSpot(setup, 'right', edge, 60);
-  const middle = seenSpot(setup, 'middle', edge, 60);
-  return {
-    left: -(left.from + left.to) / 2,
-    right: (right.from + right.to) / 2,
-    from: middle.from + 20,
-    to: middle.to + 20,
-  };
-}
-const onMarks = (r: GaugeReadings, off: readonly number[] = [0, 0, 0, 0]): GaugeReadings => ({
-  left: Math.round(r.left) + (off[0] ?? 0),
-  right: Math.round(r.right) + (off[1] ?? 0),
-  from: Math.round(r.from) + (off[2] ?? 0),
-  to: Math.round(r.to) + (off[3] ?? 0),
+const lit = (heightMm: number, more: Partial<GaugeSetup> = {}): GaugeSetup => ({
+  way: heightMm < TALL_FROM_MM ? LOW : TALL,
+  heightMm,
+  distance: 50,
+  aside: 0,
+  glowWidth: 8,
+  glowHeight: 4,
+  ...more,
 });
-function measured(size: GaugeSize, r: GaugeReadings) {
-  const result = measureLamp(size, r);
+/** What is read by somebody who first tries the way meant for the light, then the other. */
+function seen(setup: GaugeSetup, edge?: number) {
+  const other = setup.way === LOW ? TALL : LOW;
+  return look(setup, edge) ?? look({ ...setup, way: other }, edge);
+}
+function measured(r: GaugeReadings) {
+  const result = measureLamp(r);
   if (!result.ok) throw new Error(result.problem);
   return result.measure;
 }
 const quantile = (v: readonly number[], p: number): number =>
   [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.floor(p * v.length))] ?? NaN;
 
+const HEIGHTS = [31, 34, 38, 43, 49, 56, 64, 73, 84, 96, 110, 126, 144, 165, 188, 205];
+/** Every reading a mark off, one way or the other. */
+const MISREAD = [
+  [0, 0, 0, 0, 0],
+  [1, 0, 0, 0, 1],
+  [0, -1, 1, -1, 0],
+  [-1, 1, -1, 1, 0],
+] as const;
+
 describe('the ray model of the gauge', () => {
   it('throws light where the solver’s own shadow simulation does', () => {
-    // A thin wall as wide as the outer holes are apart: its shadow's sides are where they throw light.
+    // A thin wall as wide as the outer windows are apart: its shadow's sides are where they throw light.
     const base = defaultScene(1, 300);
     const [light, high, distance] = [50, 25, 30];
+    const half = LOW.outerMm;
     const scene: Scene = { ...base, lamp: { ...base.lamp, heightMm: light, emitterAxialMm: 0 } };
     const grid = gridAtResolution(scene.board, 0.5);
     const board = createMask(grid.width, grid.height);
@@ -78,10 +81,10 @@ describe('the ray model of the gauge', () => {
     const wall = {
       id: 0,
       footprint: [
-        { x: distance, y: -HOLE_OFFSET_MM },
-        { x: distance + 1, y: -HOLE_OFFSET_MM },
-        { x: distance + 1, y: HOLE_OFFSET_MM },
-        { x: distance, y: HOLE_OFFSET_MM },
+        { x: distance, y: -half },
+        { x: distance + 1, y: -half },
+        { x: distance + 1, y: half },
+        { x: distance, y: half },
       ],
       role: 'rim',
       plane: { z0: high, gx: 0, gy: 0 },
@@ -97,9 +100,11 @@ describe('the ray model of the gauge', () => {
     let side = 0;
     while (darkAt(side) > 0.5) side += 0.1;
 
-    const size: GaugeSize = { ...planFor(50).size, outerMm: light * (1 - distance / row) };
+    const first = LOW.lines[0];
+    if (!first) throw new Error('no line');
     const spot = seenSpot(
-      { size, light, distance, aside: 0, glowWidth: 8, glowHeight: 0 },
+      { ...lit(light + LOW.liftMm), distance, glowHeight: 0 },
+      { ...first, highMm: light * (1 - distance / row) },
       'right',
       0.5,
       200,
@@ -109,123 +114,191 @@ describe('the ray model of the gauge', () => {
 });
 
 describe('a lamp read off the gauge', () => {
-  it('comes back within 3 % in height, wherever the gauge stands and however the eye judges', () => {
+  it('comes back within about 3 % in height, from the right line, up to 80 mm from the lamp', () => {
     const height: number[] = [];
     const glow: number[] = [];
-    for (const lz of [34, 40, 49, 63, 89, 110, 141, 200])
-      for (const distance of [0, 50, 100, 150])
-        for (const glowWidth of [5, 8, 12]) {
-          const plan = planFor(lz, distance);
-          const setup = {
-            size: plan.size,
-            light: lz - SCALE_LIFT_MM,
-            distance: Math.max(distance, nearestToLamp(sceneAt(lz), plan.size)),
-            aside: 2,
-            glowWidth,
-            glowHeight: 4,
-          };
+    let [read, unread, wrongLine, refused] = [0, 0, 0, 0];
+    for (const heightMm of HEIGHTS)
+      for (const distance of [30, 40, 50, 65, 80])
+        for (const [glowWidth, glowHeight] of [
+          [5, 3],
+          [12, 5],
+        ] as const)
           for (const edge of [0.07, 0.25]) {
-            const read = readingsOf(setup, edge);
-            for (const off of [
-              [0, 0, 0, 0],
-              [1, 0, 0, 1],
-              [0, -1, -1, 0],
-              [-1, 1, 1, 0],
-            ]) {
-              const m = measured(plan.size, onMarks(read, off));
-              height.push(Math.abs(m.heightMm / lz - 1));
-              if (m.glowMm !== null && glowWidth >= 8)
-                glow.push(Math.abs(m.glowMm / glowWidth - 1));
+            const setup = lit(heightMm, { distance, aside: 2, glowWidth, glowHeight });
+            const spots = seen(setup, edge);
+            if (!spots) {
+              // The lowest light from far off, or a big glow close by whose spots run together.
+              unread++;
+              expect(glowWidth, `${String(heightMm)} from ${String(distance)}`).toBe(12);
+              continue;
+            }
+            for (const off of MISREAD) {
+              read++;
+              const result = measureLamp(onMarks(spots.readings, off));
+              if (!result.ok) {
+                refused++;
+                continue;
+              }
+              const { measure } = result;
+              if (measure.line !== spots.line) wrongLine++;
+              height.push(Math.abs(measure.heightMm / heightMm - 1));
+              if (measure.glowMm !== null && glowWidth === 12)
+                glow.push(Math.abs(measure.glowMm / glowWidth - 1));
             }
           }
-        }
-    expect(quantile(height, 0.5)).toBeLessThan(0.012);
-    expect(quantile(height, 0.95)).toBeLessThan(0.03);
+    expect(unread).toBeLessThan(4);
+    expect(wrongLine).toBe(0);
+    expect(refused / read).toBeLessThan(0.04);
+    expect(quantile(height, 0.5)).toBeLessThan(0.015);
+    expect(quantile(height, 0.95)).toBeLessThan(0.035);
     expect(quantile(glow, 0.5)).toBeLessThan(0.2);
   });
 
+  it('reads on past its best, less exactly: from 15 cm off, and up to 250 mm high', () => {
+    const errors: number[] = [];
+    for (const [heightMm, distance] of [
+      [60, 125],
+      [90, 150],
+      [130, 150],
+      [170, 125],
+      [225, 80],
+      [250, 80],
+    ] as const) {
+      const spots = seen(lit(heightMm, { distance }));
+      if (!spots) throw new Error(`nothing to read at ${String(heightMm)}`);
+      for (const off of MISREAD) {
+        const result = measureLamp(onMarks(spots.readings, off));
+        if (result.ok) errors.push(Math.abs(result.measure.heightMm / heightMm - 1));
+      }
+    }
+    expect(errors.length).toBeGreaterThan(15);
+    expect(quantile(errors, 0.95)).toBeLessThan(0.1);
+  });
+
+  it('needs the light 3 cm up, and the gauge no farther off than that allows', () => {
+    expect(seen(lit(30, { distance: 35 }))).not.toBeNull();
+    expect(seen(lit(30, { distance: 100 }))).toBeNull();
+    expect(seen(lit(26, { distance: 35 }))).toBeNull();
+  });
+
   it('does not care where it is aimed', () => {
-    for (const lz of [40, 110]) {
-      const { size } = planFor(lz, 60);
-      const at = (degrees: number): number =>
-        measured(
-          size,
-          readingsOf({
-            size,
-            light: lz - SCALE_LIFT_MM,
-            distance: 60,
-            aside: 60 * Math.tan((degrees * Math.PI) / 180),
-            glowWidth: 8,
-            glowHeight: 4,
-          }),
-        ).heightMm;
-      for (const degrees of [-5, 5]) expect(Math.abs(at(degrees) / at(0) - 1)).toBeLessThan(0.02);
+    for (const heightMm of [40, 110, 180]) {
+      const at = (degrees: number): number => {
+        const aside = 60 * Math.tan((degrees * Math.PI) / 180);
+        const spots = seen(lit(heightMm, { distance: 60, aside }));
+        if (!spots) throw new Error('nothing to read');
+        return measured(spots.readings).heightMm;
+      };
+      for (const degrees of [-2, 2]) expect(Math.abs(at(degrees) / at(0) - 1)).toBeLessThan(0.02);
     }
   });
 
   it('reads the same left and right only with the lamp on its middle line', () => {
-    const { size } = planFor(63, 60);
-    const setup = { size, light: 62, distance: 60, glowWidth: 8, glowHeight: 4 };
-    const middle = readingsOf({ ...setup, aside: 0 });
+    const middle = seen(lit(63))?.readings;
+    const off = seen(lit(63, { aside: 3 }))?.readings;
+    if (!middle || !off) throw new Error('nothing to read');
     expect(Math.abs(middle.left - middle.right)).toBeLessThan(0.6);
     // The lamp is to the right: the left spot reads more, and the gauge has to go to the right.
-    const off = readingsOf({ ...setup, aside: 4 });
-    expect(off.left - off.right).toBeGreaterThan(4);
+    expect(off.left - off.right).toBeGreaterThan(3);
   });
 
-  it('says a glow is too small to measure instead of guessing', () => {
-    const { size } = planFor(40);
-    const read = readingsOf({
-      size,
-      light: 39,
-      distance: 25,
-      aside: 0,
-      glowWidth: 2,
-      glowHeight: 2,
-    });
-    expect(measured(size, onMarks(read)).glowMm).toBeNull();
+  it('says a glow is too small to measure instead of guessing, and does without one', () => {
+    const spots = seen(lit(40, { distance: 30, glowWidth: 2, glowHeight: 2 }));
+    if (!spots) throw new Error('nothing to read');
+    const small = measured(onMarks(spots.readings));
+    expect(small.glowMm).toBeNull();
+    expect(small.leastGlowMm).toBeGreaterThan(2);
+    const without = measured({ ...onMarks(spots.readings), glow: null });
+    expect(without).toMatchObject({ glowMm: null, leastGlowMm: null, heightMm: small.heightMm });
   });
 
   it('refuses readings that contradict each other, and names what is wrong', () => {
-    const { size } = planFor(40);
-    const good = { left: 56, right: 56, from: 14, to: 26 };
-    expect(measureLamp(size, good).ok).toBe(true);
-    const problem = (r: Partial<GaugeReadings>): string => {
-      const result = measureLamp(size, { ...good, ...r });
+    const spots = seen(lit(62, { distance: 42 }));
+    if (!spots) throw new Error('nothing to read');
+    const good = onMarks(spots.readings);
+    const glow = good.glow ?? { from: 0, to: 0 };
+    expect(measureLamp(good).ok).toBe(true);
+    const problem = (r: Partial<GaugeReadings>): GaugeProblem | 'none' => {
+      const result = measureLamp({ ...good, ...r });
       return result.ok ? 'none' : result.problem;
     };
-    expect(problem({ left: 35, right: 35 })).toBe('too-close');
-    expect(problem({ left: 81, right: 81 + 40 })).toBe('too-far');
-    expect(problem({ left: 66 })).toBe('midway');
-    expect(problem({ from: 26, to: 14 })).toBe('narrow');
-    expect(problem({ from: 0, to: 40 })).toBe('wide');
+    expect(problem({ left: good.left + 100 })).toBe('two-scales');
+    expect(problem({ left: good.right + MOST_UNEVEN_MM + 1 })).toBe('uneven');
+    expect(problem({ left: 47, right: 47 })).toBe('too-close');
+    expect(problem({ middle: good.middle + 5 })).toBe('not-one-line');
+    expect(problem({ glow: { from: glow.to, to: glow.from } })).toBe('narrow');
+    expect(problem({ glow: { from: 0, to: 60 } })).toBe('wide');
+    expect(problem({ glow: { from: 0, to: 10 } })).toBe('glow-place');
+  });
+
+  it('mostly notices a spot taken from the next line', () => {
+    let [noticed, all] = [0, 0];
+    for (const heightMm of HEIGHTS) {
+      const setup = lit(heightMm);
+      const light = heightMm - setup.way.liftMm;
+      const rows = setup.way.lines
+        .filter((l) => light > 1.7 * l.highMm && light < 3.6 * l.highMm)
+        .map((l) => lineReadings(setup, l));
+      rows.slice(1).forEach((far, i) => {
+        const near = rows[i];
+        if (!near) return;
+        for (const mixed of [
+          { ...far, middle: near.middle },
+          { ...near, middle: far.middle },
+          { ...far, right: near.right },
+          { ...near, right: far.right },
+        ]) {
+          all++;
+          const r = measureLamp(onMarks({ ...mixed, glow: null }));
+          if (!r.ok || Math.abs(r.measure.heightMm / heightMm - 1) < 0.08) noticed++;
+        }
+      });
+    }
+    expect(all).toBeGreaterThan(40);
+    expect(noticed / all).toBeGreaterThan(0.75);
   });
 });
 
-describe('the gauge to print', () => {
-  it('fits the light of every picture size up to the largest', () => {
-    for (const board of [200, 400, 1000, 3000, 10_000]) {
-      const lz = suggestLampHeight(board, 250);
-      const { size } = planFor(lz);
-      expect(size.fromMm * 0.9, String(board)).toBeLessThanOrEqual(lz);
-      expect(size.toMm * 1.1, String(board)).toBeGreaterThanOrEqual(lz);
+describe('one gauge', () => {
+  it('has a line for the light of every picture size up to the largest', () => {
+    for (const board of [250, 400, 1000, 3000, 10_000]) {
+      const heightMm = suggestLampHeight(board, BED.height);
+      const choice = chooseGauge(sceneAt(heightMm), BED);
+      expect(choice.ok, String(board)).toBe(true);
+      if (choice.ok) expect(choice.plan.distanceMm).toBeLessThan(70);
     }
   });
 
-  it('says why there is none', () => {
-    const why = (lz: number, bed = BED): string => {
-      const c = chooseGauge(sceneAt(lz), bed);
-      return c.ok ? 'fits' : c.why;
+  it('leaves no height out between its lowest and its highest, and says why past them', () => {
+    const why = (heightMm: number, distance = 0): string => {
+      const c = chooseGauge(sceneAt(heightMm), BED, distance);
+      return c.ok ? c.plan.way.name : c.why;
     };
-    expect(why(15)).toBe('too-low');
-    expect(why(GAUGE_REACH_MM * 1.2)).toBe('too-high');
-    expect(why(40, { ...BED, width: 140, depth: 140 })).toBe('bed');
-    expect(why(200, { ...BED, height: 60 })).toBe('print-height');
+    for (let h = GAUGE_FROM_MM; h <= GAUGE_REACH_MM; h++)
+      expect(['low', 'tall'], String(h)).toContain(why(h));
+    expect(why(60)).toBe('low');
+    expect(why(180)).toBe('tall');
+    expect(why(20)).toBe('too-low');
+    expect(why(300)).toBe('too-high');
+    expect(why(40, 200)).toBe('too-far');
   });
 
-  it('has sizes whose ranges meet, so that no height falls between two', () => {
-    GAUGE_SIZES.slice(1).forEach((s, i) => {
-      expect(s.fromMm).toBeLessThanOrEqual((GAUGE_SIZES[i]?.toMm ?? 0) + 1);
-    });
+  it('prints on a bed of 180 mm, and is refused only for one smaller than itself', () => {
+    expect(gaugeTooBig(BED)).toBeNull();
+    expect(gaugeTooBig({ ...BED, width: 90 })).toBeNull();
+    expect(gaugeTooBig({ ...BED, width: 168, depth: 168 })).toBe('bed');
+    expect(gaugeTooBig({ ...BED, depth: 80 })).toBe('bed');
+    expect(gaugeTooBig({ ...BED, height: 40 })).toBe('print-height');
+  });
+
+  it('gives its two scales no number in common', () => {
+    expect(TALL.plus).toBeGreaterThan(84);
+    // Lines far enough apart in both ways: a third higher than the one before.
+    for (const { lines } of [LOW, TALL])
+      lines.slice(1).forEach((l, i) => {
+        expect(l.highMm / (lines[i]?.highMm ?? 0)).toBeLessThan(1.36);
+        expect(Math.abs(l.asideMm - (lines[i]?.asideMm ?? 0))).toBeGreaterThanOrEqual(8);
+      });
   });
 });

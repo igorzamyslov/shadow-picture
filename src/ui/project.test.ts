@@ -47,6 +47,18 @@ describe('a project file', () => {
     expect(await readProjectFile(new Blob([new Uint8Array(old)]))).toEqual(parseProject(written));
   });
 
+  it('opens from a kit made when the gauge came in nine sizes', async () => {
+    const old = zip([
+      { name: 'cat-shadow-kit/lamp-gauge.stl', data: new Uint8Array(84) },
+      {
+        name: 'cat-shadow-kit/assembly.json',
+        data: bytesOf('{"gauge":{"size":2,"holeHeightMm":19}}'),
+      },
+      { name: 'cat-shadow-kit/project.json', data: bytesOf(written) },
+    ]);
+    expect(await readProjectFile(new Blob([new Uint8Array(old)]))).toEqual(parseProject(written));
+  });
+
   it('says what is wrong with a file that is not one', async () => {
     await expect(readProjectFile(new Blob(['x']))).rejects.toThrow(/isn't a kit from this app/);
     await expect(readProjectFile(new Blob(['{"a":1}']))).rejects.toThrow(/isn't a kit/);

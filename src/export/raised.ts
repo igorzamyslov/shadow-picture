@@ -61,30 +61,142 @@ export function rect(x0: number, y0: number, x1: number, y1: number): Ring {
   ];
 }
 
-export const DIGIT_STROKE_MM = 0.9;
+/** The line a digit is drawn with, mm: two passes of a usual nozzle and more. */
+export const DIGIT_STROKE_MM = 1.1;
 /** Width of a digit over its height, and the space after it. */
-const DIGIT_WIDTH = 0.54;
-const DIGIT_SPACE_MM = 0.9;
+const DIGIT_WIDTH = 0.56;
+const DIGIT_SPACE_MM = 0.75;
 
-/**
- * The strokes of each digit on a frame one wide and two high, as from and to.
- * They stop short of each other's ends so that no two make one edge.
- */
-const STROKES: Readonly<Record<string, string>> = {
-  0: 'abcdef',
-  1: 'bc',
-  2: 'abged',
-  3: 'abgcd',
-  4: 'fgbc',
-  5: 'afgcd',
-  6: 'afgedc',
-  7: 'abc',
-  8: 'abcdefg',
-  9: 'abcdfg',
-};
+/** Points of an ellipse from one angle to another, degrees counter-clockwise from the right. */
+function arc(cx: number, cy: number, rx: number, ry: number, from: number, to: number): Vec2[] {
+  const steps = Math.max(2, Math.ceil(Math.abs(to - from) / 20));
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const a = ((from + ((to - from) * i) / steps) * Math.PI) / 180;
+    return { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) };
+  });
+}
+
+interface Stroke {
+  readonly path: readonly Vec2[];
+  readonly closed?: boolean;
+}
+
+/** The middle lines of each digit's strokes, in a box `w` wide and `h` high from the origin. */
+function digitStrokes(digit: string, w: number, h: number): Stroke[] {
+  const c = w / 2;
+  const p = (x: number, y: number): Vec2 => ({ x, y });
+  // Straight strokes run half their width past their corners, so that these come out square.
+  const line = (a: readonly [number, number], b: readonly [number, number]): Stroke => ({
+    path: [p(a[0] * w, a[1] * h), p(b[0] * w, b[1] * h)],
+  });
+  // Two bowls, the upper one a little smaller, that share the line where they meet.
+  const [low, high] = [0.27 * h, 0.23 * h];
+  const ring = (cx: number, cy: number, rx: number, ry: number): Stroke => ({
+    path: arc(cx, cy, rx, ry, 0, 360).slice(0, -1),
+    closed: true,
+  });
+  const six: Stroke[] = [
+    ring(c, low, c, low),
+    { path: [...arc(w, low, w, h - low, 180, 118), p(0.8 * w, h)] },
+  ];
+  switch (digit) {
+    case '0':
+      return [
+        {
+          path: [...arc(c, h - c, c, c, 0, 180), ...arc(c, c, c, c, 180, 360)],
+          closed: true,
+        },
+      ];
+    case '1':
+      return [line([0.6, 1.1], [0.6, -0.1]), line([0.1, 0.74], [0.62, 0.98])];
+    case '2':
+      return [
+        { path: [...arc(c, h - c, c, c, 165, -35), p(0.08 * w, 0.04 * h)] },
+        line([-0.17, 0], [1.17, 0]),
+      ];
+    case '3':
+      return [
+        { path: arc(c, h - high, 0.92 * c, high, 150, -90) },
+        { path: arc(c, low, c, low, 90, -150) },
+      ];
+    case '4':
+      return [
+        line([0.66, 1.08], [0.02, 0.27]),
+        line([-0.12, 0.27], [1.2, 0.27]),
+        line([0.76, 0.56], [0.76, -0.1]),
+      ];
+    case '5':
+      return [
+        line([-0.02, 1], [1.12, 1]),
+        line([0.14, 1.02], [0.08, 0.46]),
+        { path: arc(c, 0.32 * h, c, 0.32 * h, 140, -145) },
+      ];
+    case '6':
+      return six;
+    case '7':
+      return [line([-0.17, 1], [1.17, 1]), line([0.98, 0.98], [0.32, -0.1])];
+    case '8':
+      return [ring(c, h - high, 0.88 * c, high), ring(c, low, c, low)];
+    case '9':
+      return six.map(({ path, ...more }) => ({
+        path: path.map((q) => p(w - q.x, h - q.y)),
+        ...more,
+      }));
+    default:
+      return [];
+  }
+}
+
+/** A line of even width along a path, as cells that meet along whole edges. */
+function ribbon({ path, closed = false }: Stroke, width: number): Ring[] {
+  const n = path.length;
+  const sides = path.map((at, i): readonly [Vec2, Vec2] => {
+    const before = path[closed ? (i + n - 1) % n : Math.max(0, i - 1)] ?? at;
+    const after = path[closed ? (i + 1) % n : Math.min(n - 1, i + 1)] ?? at;
+    const unit = (a: Vec2, b: Vec2): Vec2 | null => {
+      const l = Math.hypot(b.x - a.x, b.y - a.y);
+      return l < 1e-9 ? null : { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
+    };
+    const into = unit(before, at) ?? unit(at, after) ?? { x: 1, y: 0 };
+    const out = unit(at, after) ?? into;
+    const bend = 1 + into.x * out.x + into.y * out.y;
+    // Mitred, but not to a spike where the path turns sharply.
+    const k = width / 2 / Math.max(0.45, bend);
+    const side = { x: -(into.y + out.y) * k, y: (into.x + out.x) * k };
+    return [
+      { x: at.x + side.x, y: at.y + side.y },
+      { x: at.x - side.x, y: at.y - side.y },
+    ];
+  });
+  const cells: Ring[] = [];
+  for (let i = 0; i + 1 < n + (closed ? 1 : 0); i++) {
+    const [a, b] = [sides[i], sides[(i + 1) % n]];
+    if (a && b) cells.push([a[1], b[1], b[0], a[0]]);
+  }
+  return cells;
+}
 
 export const numberWidth = (text: string, heightMm: number): number =>
   text.length * heightMm * DIGIT_WIDTH + (text.length - 1) * DIGIT_SPACE_MM;
+
+/** The outlines of a number, each stroke a set of cells; its middle at `at`, read with +y up. */
+export function numberCells(
+  text: string,
+  at: Vec2,
+  heightMm: number,
+  strokeMm = DIGIT_STROKE_MM,
+): Ring[][] {
+  const w = heightMm * DIGIT_WIDTH;
+  const x0 = at.x - numberWidth(text, heightMm) / 2 + strokeMm / 2;
+  const y0 = at.y - heightMm / 2 + strokeMm / 2;
+  return Array.from(text).flatMap((digit, i) =>
+    digitStrokes(digit, w - strokeMm, heightMm - strokeMm).map((stroke) =>
+      ribbon(stroke, strokeMm).map((cell) =>
+        cell.map((q) => ({ x: q.x + x0 + i * (w + DIGIT_SPACE_MM), y: q.y + y0 })),
+      ),
+    ),
+  );
+}
 
 /** A number standing up from `z`, its middle at `at`, read with +y up. */
 export function raisedNumber(
@@ -93,30 +205,13 @@ export function raisedNumber(
   heightMm: number,
   z: number,
   riseMm: number,
+  strokeMm = DIGIT_STROKE_MM,
 ): TriangleMesh[] {
-  const w = heightMm * DIGIT_WIDTH;
-  const s = DIGIT_STROKE_MM;
-  const out: TriangleMesh[] = [];
-  Array.from(text).forEach((digit, i) => {
-    const x0 = at.x - numberWidth(text, heightMm) / 2 + i * (w + DIGIT_SPACE_MM);
-    const x1 = x0 + w;
-    const y0 = at.y - heightMm / 2;
-    const y1 = at.y + heightMm / 2;
-    // A hair between the ends of the strokes and their sides keeps their edges apart.
-    const e = 0.02;
-    const bars: Record<string, Ring> = {
-      a: rect(x0 + e, y1 - s, x1 - e, y1),
-      g: rect(x0 + e, at.y - s / 2, x1 - e, at.y + s / 2),
-      d: rect(x0 + e, y0, x1 - e, y0 + s),
-      f: rect(x0, at.y - e, x0 + s, y1 - e),
-      b: rect(x1 - s, at.y - e, x1, y1 - e),
-      e: rect(x0, y0 + e, x0 + s, at.y + 2 * e),
-      c: rect(x1 - s, y0 + e, x1, at.y + 2 * e),
-    };
-    for (const name of STROKES[digit] ?? '') {
-      const bar = bars[name];
-      if (bar) out.push(prism(bar, z - SINK_MM, z + riseMm));
-    }
-  });
-  return out;
+  return numberCells(text, at, heightMm, strokeMm).map((cells) =>
+    cellSolid(
+      cells,
+      (p) => ({ ...p, z: z - SINK_MM }),
+      (p) => ({ ...p, z: z + riseMm }),
+    ),
+  );
 }

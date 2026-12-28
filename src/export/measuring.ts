@@ -1,14 +1,14 @@
 /**
- * The parts that measure the lamp for one design: the gauge, and on a wall or a
- * ceiling the ring it stands against. The app, the gauge's own download and the
+ * The parts that measure the lamp: the gauge, one for every lamp, and on a wall or
+ * a ceiling the ring it stands against. The app, the gauge's own download and the
  * kit all take them from here, so they are the same parts.
  */
 
-import { type MeasuringParts } from '../core/centreRing';
+import { type CentreRing, type MeasuringParts } from '../core/centreRing';
 import { type TriangleMesh, meshBounds, translateMesh } from '../core/mesh';
 import { meshToStlBinary } from '../io/stl';
 import { gaugeMesh } from './gaugePart';
-import { ringHalfMesh } from './ringPart';
+import { ringPartMesh } from './ringPart';
 
 /** A part as a file, its corner on the origin as slicers like it. */
 function stl(mesh: TriangleMesh, title: string): ArrayBuffer {
@@ -17,34 +17,29 @@ function stl(mesh: TriangleMesh, title: string): ArrayBuffer {
 }
 
 export const GAUGE_FILE = 'lamp-gauge.stl';
-export const RING_FILES = ['centre-ring-1.stl', 'centre-ring-2.stl'] as const;
+export const ringFiles = ({ joints }: CentreRing): string[] =>
+  joints.map((_, i) => `centre-ring-${String(i + 1)}.stl`);
 
-export function measuringFiles({ gauge, ring }: MeasuringParts): {
+interface PrintFile {
   readonly name: string;
   readonly content: ArrayBuffer;
   readonly mime: string;
-}[] {
-  const mime = 'model/stl';
+}
+const mime = 'model/stl';
+
+export const gaugeFile = (): PrintFile => ({
+  name: GAUGE_FILE,
+  content: stl(gaugeMesh(), 'shadow-picture lamp gauge'),
+  mime,
+});
+
+export function measuringFiles({ gauge, ring }: MeasuringParts): PrintFile[] {
   return [
-    ...(gauge.ok
-      ? [
-          {
-            name: GAUGE_FILE,
-            content: stl(
-              gaugeMesh(gauge.plan),
-              `shadow-picture lamp gauge size ${String(gauge.plan.size.number)}`,
-            ),
-            mime,
-          },
-        ]
-      : []),
+    ...(gauge.ok ? [gaugeFile()] : []),
     ...(ring
-      ? RING_FILES.map((name, i) => ({
+      ? ringFiles(ring).map((name, i) => ({
           name,
-          content: stl(
-            ringHalfMesh(ring, i === 0 ? 1 : 2),
-            `shadow-picture centre ring half ${String(i + 1)}`,
-          ),
+          content: stl(ringPartMesh(ring, i), `shadow-picture centre ring part ${String(i + 1)}`),
           mime,
         }))
       : []),

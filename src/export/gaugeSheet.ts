@@ -1,96 +1,198 @@
 /**
- * How to read the lamp gauge: the drawing and the steps, shared by the kit's
- * guide and by the one-page sheet that comes with the gauge on its own. Nothing
+ * How to read the lamp gauge: the drawings and the steps, shared by the kit's
+ * guide and by the short sheet that comes with the gauge on its own. Nothing
  * here asks for the middle of the lamp or for a distance from it.
  */
 
 import {
-  GAUGE_HALF_WIDTH_MM,
+  BASE_DEPTH_MM,
+  GAUGE_REACH_MM,
+  GAUGE_WIDTH_MM,
+  type GaugeLine,
   type GaugePlan,
-  MIDDLE_SCALE,
-  NUMBERS_MM,
-  SCALE_LIFT_MM,
-  outerSpot,
+  type GaugeWay,
+  LOW,
+  MIDDLE_WINDOW_MM,
+  MOST_UNEVEN_MM,
+  OUTER_SCALE,
+  TALL,
+  TALL_FROM_MM,
+  WALL_HEIGHT_MM,
+  spotFactor,
 } from '../core/gauge';
 import { renderHtml, writer } from './document';
-import { WALL_HALF_MM, baseCells, scaleMarks } from './gaugePart';
+import { openings, scaleMarks, scaleNumbers } from './gaugePart';
 import { GAUGE_FILE } from './measuring';
 import { fmt } from './svg';
 import { type Mounting } from './template';
 
-/** The gauge from above with its three spots of light, and the four places to read. */
-export function gaugeSvg(plan: GaugePlan, heightMm: number): string {
-  const light = heightMm - SCALE_LIFT_MM;
-  const side = outerSpot(plan.size, light);
-  const middleM = light / (light - plan.size.middleMm);
-  const half = 1.2 * middleM + 3 * (middleM - 1);
-  const end = plan.depthMm - NUMBERS_MM;
-  const spotAt = (share: number): number => plan.scaleFromMm + share * (end - plan.scaleFromMm);
-  const top = 30;
-  const X = (x: number): number => GAUGE_HALF_WIDTH_MM + 6 + x;
-  const Y = (y: number): number => top + y;
-  const w = 2 * GAUGE_HALF_WIDTH_MM + 12;
-  const h = top + plan.depthMm + 22;
-  const text = (x: number, y: number, t: string, more = ''): string =>
-    `<text x="${fmt(x)}" y="${fmt(y)}" text-anchor="middle"${more}>${t}</text>`;
-  const spot = (x: number, y: number, rx: number, lean: number): string =>
-    `<ellipse cx="${fmt(X(x))}" cy="${fmt(Y(y))}" rx="${fmt(rx)}" ry="6" fill="#ffe9a8" stroke="#c2620f" stroke-width="0.4" transform="rotate(${fmt(lean)} ${fmt(X(x))} ${fmt(Y(y))})"/>`;
-  /** From a place on a scale down to the words that say what to read there. */
-  const lead = (x: number, y: number, tx: number): string =>
-    `<path d="M${fmt(X(x))} ${fmt(Y(y))} V${fmt(Y(plan.depthMm + 3))} L${fmt(X(tx))} ${fmt(Y(plan.depthMm + 8))}" fill="none" stroke="#2f5bb8" stroke-width="0.6"/>`;
-  const at = Y(plan.depthMm + 13);
-  const blue = ' fill="#1b3d7a"';
+const FONT = 'font-family="Helvetica, Arial, sans-serif"';
+const LIGHT = 'fill="#ffe9a8" stroke="#c2620f"';
+/** The glow the drawings show, mm. */
+const DRAWN_GLOW_MM = 8;
+
+/** What the sheet draws: a usual light, close by. */
+const SAMPLE = { heightMm: 62, distanceMm: 42 } as const;
+function samplePlan(): GaugePlan {
+  const line = LOW.lines[2];
+  if (!line) throw new Error('the low way has five lines');
+  return { way: LOW, line, distanceMm: SAMPLE.distanceMm };
+}
+
+interface DrawnSpot {
+  readonly x: number;
+  readonly y: number;
+  readonly rx: number;
+  readonly ry: number;
+}
+
+/** The spots of one line where this light throws them. */
+function lineSpots(way: GaugeWay, line: GaugeLine, light: number, distance: number): DrawnSpot[] {
+  const m = light / (light - line.highMm);
+  const y = (m - 1) * distance;
+  const ry = Math.max(1.6, ((line.windowMm / 2 + 1.5) * m * distance) / (light - line.highMm));
+  const f = spotFactor(line, light);
+  return [-way.outerMm, line.asideMm, way.outerMm].map((x) => ({
+    x: x * f,
+    y,
+    rx: (m * MIDDLE_WINDOW_MM + (m - 1) * DRAWN_GLOW_MM) / 2,
+    ry,
+  }));
+}
+
+/** The gauge from above with its lines of light, and the places to read. */
+export function gaugeSvg({ way, line, distanceMm }: GaugePlan, heightMm: number): string {
+  const light = heightMm - way.liftMm;
+  const W = GAUGE_WIDTH_MM / 2;
+  const depth = way === LOW ? BASE_DEPTH_MM : WALL_HEIGHT_MM;
+  const top = 18;
+  const X = (x: number): string => fmt(W + 4 + x);
+  const Y = (y: number): string => fmt(top + y);
+  const h = top + depth + 26;
+  const on = ({ x, y, rx, ry }: DrawnSpot): boolean =>
+    Math.abs(x) + rx <= W && y + ry <= way.scaleTo && y > 3;
+  const lines = way.lines
+    .filter((l) => light > 1.3 * l.highMm)
+    .map((l) => ({ l, spots: lineSpots(way, l, light, distanceMm) }));
+  const spot = ({ x, y, rx, ry }: DrawnSpot, faint: boolean): string =>
+    `<ellipse cx="${X(x)}" cy="${Y(y)}" rx="${fmt(rx)}" ry="${fmt(ry)}" ${LIGHT} stroke-width="0.4"${faint ? ' opacity="0.45"' : ''}/>`;
+  const read = lineSpots(way, line, light, distanceMm);
+  const [left, middle, right] = read;
+  // The farthest on the middle scale, whatever line it is in.
+  const glow = lines
+    .map(({ l, spots }) => ({ l, at: spots[1] }))
+    .filter(({ at }) => at && on(at) && Math.abs(at.x) + at.rx < 40)
+    .at(-1)?.at;
+  if (!left || !middle || !right || !glow) return '';
+  const lead = (x: number, y: number, tx: number, ty: number): string =>
+    `<path d="M${X(x)} ${Y(y)} V${Y(depth + 2)} L${X(tx)} ${Y(ty - 5)}" fill="none" stroke="#2f5bb8" stroke-width="0.5"/>`;
+  const says = (x: number, y: number, t: string): string =>
+    `<text x="${X(x)}" y="${Y(y)}" text-anchor="middle" fill="#1b3d7a">${t}</text>`;
+  const row = depth + 12;
+  const below = depth + 22;
+  // The glow's own words go below, so that they never meet the middle spot's.
+  const aside = Math.max(-44, Math.min(44, glow.x));
+  const holes = openings(way === LOW ? TALL : LOW).map(({ near: { from, to } }) => ({
+    x: -to.x,
+    y: from.y,
+    w: to.x - from.x,
+    h: to.y - from.y,
+  }));
+  const label = `The gauge from above, standing the ${way.name} way, with lines of light spots on its scales and the places to read`;
   return [
-    `<svg viewBox="0 0 ${fmt(w)} ${fmt(h)}" role="img" aria-label="The gauge from above, with three spots of light on its scales and the four places to read" font-family="Helvetica, Arial, sans-serif" font-size="5" fill="#1d1f1c">`,
-    `<circle cx="${fmt(X(0))}" cy="10" r="6" fill="#fce6cf" stroke="#c2620f" stroke-width="0.8"/>`,
-    `<text x="${fmt(X(9))}" y="12">lamp</text>`,
-    ...baseCells(plan).map(
-      (cell) =>
-        `<path d="M${cell.map((p) => `${fmt(X(p.x))} ${fmt(Y(-p.y))}`).join('L')}Z" fill="#e9e4d8" stroke="#e9e4d8" stroke-width="0.2"/>`,
+    `<svg viewBox="0 0 ${fmt(2 * W + 8)} ${fmt(h)}" role="img" aria-label="${label}" ${FONT} font-size="5" fill="#1d1f1c">`,
+    `<circle cx="${X(0)}" cy="7" r="5" fill="#fce6cf" stroke="#c2620f" stroke-width="0.8"/>`,
+    `<text x="${X(8)}" y="9">lamp</text>`,
+    `<rect x="${X(-W)}" y="${Y(0)}" width="${fmt(2 * W)}" height="${fmt(depth)}" fill="#ece7db"/>`,
+    ...scaleMarks(way).flatMap((m) =>
+      m.runs.map(
+        ([from, to]) =>
+          `<line x1="${X(m.x)}" y1="${Y(from)}" x2="${X(m.x)}" y2="${Y(to)}" stroke="#8d897c" stroke-width="${m.ten ? '0.6' : '0.2'}"/>`,
+      ),
     ),
-    spot(-side, spotAt(0.45), 6, 30),
-    spot(side, spotAt(0.45), 6, -30),
-    spot(0, spotAt(0.6), half, 0),
-    ...scaleMarks(plan).map(
-      (m) =>
-        `<line x1="${fmt(X(m.x))}" y1="${fmt(Y(m.from))}" x2="${fmt(X(m.x))}" y2="${fmt(Y(m.to))}" stroke="#8d897c" stroke-width="${m.numbered ? '0.5' : '0.2'}"/>`,
+    ...holes.map(
+      (o) =>
+        `<rect x="${X(o.x)}" y="${Y(o.y)}" width="${fmt(o.w)}" height="${fmt(o.h)}" fill="#ffffff" stroke="#8d897c" stroke-width="0.3"/>`,
     ),
-    ...scaleMarks(plan).flatMap((m) =>
-      m.numbered ? [text(X(m.x), Y(plan.depthMm - 2.6), String(m.value))] : [],
+    ...lines.flatMap(({ l, spots }) => spots.filter(on).map((s) => spot(s, l !== line))),
+    ...scaleNumbers(way).map(
+      (n) =>
+        `<text x="${X(n.x)}" y="${Y(n.at + 2)}" text-anchor="middle" font-weight="bold">${String(n.value)}</text>`,
     ),
-    `<rect x="${fmt(X(-WALL_HALF_MM))}" y="${fmt(Y(0))}" width="${fmt(2 * WALL_HALF_MM)}" height="2.4" fill="#5f625c"/>`,
-    text(X(0), Y(10), `size ${String(plan.size.number)}`),
-    lead(-side, spotAt(0.45), -side),
-    lead(side, spotAt(0.45), side),
-    lead(-half, spotAt(0.6), -half - 3),
-    lead(half, spotAt(0.6), half + 3),
-    text(X(-side), at, 'left: middle', blue),
-    text(X(side), at, 'right: middle', blue),
-    text(X(-half - 5), at, 'from', blue),
-    text(X(half + 5), at, 'to', blue),
+    `<rect x="${X(-W)}" y="${Y(-1.6)}" width="${fmt(2 * W)}" height="2.4" fill="#5f625c"/>`,
+    `<path d="M${X(left.x)} ${Y(left.y)} H${X(right.x)}" stroke="#2f5bb8" stroke-width="0.4" stroke-dasharray="2 1.5"/>`,
+    lead(left.x, left.y, left.x, row),
+    lead(middle.x, middle.y, middle.x, row),
+    lead(right.x, right.y, right.x, row),
+    lead(glow.x - glow.rx, glow.y, aside - 14, below),
+    lead(glow.x + glow.rx, glow.y, aside + 14, below),
+    says(left.x, row, 'Left spot'),
+    says(middle.x, row, 'Middle spot'),
+    says(right.x, row, 'Right spot'),
+    says(aside - 14, below, 'Glow from'),
+    says(aside + 14, below, 'Glow to'),
+    '</svg>',
+  ].join('');
+}
+
+/** The two ways to stand the gauge, from the side. */
+export function waysSvg(): string {
+  const ground = 104;
+  const panel = (x: number, way: GaugeWay, lamp: number, title: string): string => {
+    const [flat, up] =
+      way === LOW ? [BASE_DEPTH_MM, WALL_HEIGHT_MM] : [WALL_HEIGHT_MM, BASE_DEPTH_MM];
+    const wall = x + 48;
+    // A line whose light lands on the plate from where the lamp is drawn.
+    const line = way.lines.at(way === LOW ? -1 : 0)?.highMm ?? 0;
+    const lands = ((wall - x - 14) * line) / (lamp - line);
+    return [
+      `<line x1="${fmt(x)}" y1="${String(ground)}" x2="${fmt(x + 142)}" y2="${String(ground)}" stroke="#8d897c" stroke-width="1"/>`,
+      `<path d="M${fmt(x + 14)} ${fmt(ground - lamp)} L${fmt(wall + lands)} ${fmt(ground - 2)}" stroke="#c2620f" stroke-width="0.6" stroke-dasharray="3 2"/>`,
+      `<circle cx="${fmt(x + 14)}" cy="${fmt(ground - lamp)}" r="5" fill="#fce6cf" stroke="#c2620f" stroke-width="0.8"/>`,
+      `<path d="M${fmt(wall)} ${fmt(ground - up)} V${fmt(ground - 1.2)} H${fmt(wall + flat)}" fill="none" stroke="#5f625c" stroke-width="2.4"/>`,
+      `<text x="${fmt(x + 71)}" y="${String(ground + 9)}" text-anchor="middle">${title}</text>`,
+    ].join('');
+  };
+  return [
+    `<svg viewBox="0 0 300 118" style="display:block;max-width:420px;margin:0 auto" role="img" aria-label="The two ways to stand the gauge, from the side: low with the wide plate flat, tall with the wide plate up" ${FONT} font-size="6" fill="#1d1f1c">`,
+    panel(4, LOW, 80, `low way: up to about ${String(TALL_FROM_MM / 10)} cm`),
+    panel(154, TALL, 98, 'tall way: higher'),
     '</svg>',
   ].join('');
 }
 
 /** What to read once the gauge lies right. */
 export const readTheSpots = (): string =>
-  `Read four numbers. A raised line is an even millimetre, the gap after it an odd one, and the tall lines have the numbers. **"Left spot" and "Right spot": where their middle is. "Middle spot from" and "Middle spot to": where the middle one starts and ends**, on its own scale from ${String(MIDDLE_SCALE.min)} to ${String(MIDDLE_SCALE.max)}, out to where the light fades into the dark.`;
+  `Find the line across that is **farthest from the wall with all three spots wholly on the scales**, and read the middle of each: **"Left spot", "Middle spot" and "Right spot"**. All three have to be from the same line. A raised line is an even millimetre, the gap after it an odd one, and the taller lines are the tens. The outer scales read outward from ${String(OUTER_SCALE.min)}.`;
+
+export const readTheGlow = (): string =>
+  'For the width of the glow, take the farthest spot on the middle scale that lies wholly on it, often one line farther back, and read where it starts and where it ends, out to where the light fades into the dark: **"Glow from" and "Glow to"**. You can leave these two out: the height matters far more.';
+
+/** Which plate to lay flat, when the light's height is not known, and when it is. */
+export const whichWay = (way: GaugeWay | null): string =>
+  way === null
+    ? `Choose how it stands. **The low way**, with the wide plate flat, is for a light up to about ${String(TALL_FROM_MM / 10)} cm from the surface. **The tall way**, with the narrow plate flat and the wide one up, is for a higher one. If you are not sure, try one: where no line of three spots lies on the scales, take the other. Always read the plate that lies flat.`
+    : way === LOW
+      ? 'Stand the gauge **the low way**, with the wide plate flat and the narrow one up. You read the wide plate.'
+      : 'Stand the gauge **the tall way**, with the narrow plate flat and the wide one up. You read the narrow plate, where all numbers are over 100.';
 
 /** How to set the gauge by the lamp and read it, as steps. */
-export function readingSteps(mounting: Mounting): string[] {
+export function readingSteps(mounting: Mounting, way: GaugeWay | null): string[] {
   const surface = mounting === 'surface';
   return [
+    whichWay(way),
     surface
-      ? 'Hold the gauge flat against the surface beside the fitting, wall toward the lamp, as close as it goes. Tape over its open places and its far edge keeps it there and leaves your hands free.'
-      : 'Lay the gauge flat on the board beside the lamp, wall toward the lamp, as close to the bulb as it goes without touching.',
-    'Switch the lamp on and make the room dim, not dark: you have to see the numbers. Do not touch the bulb, it is hot. **Three spots of light** fall on the scales behind the wall, one through each window in it.',
-    'Turn or push the gauge until the left and the right spot read about the same. It need not be exact, and you need no distance from the lamp. If the spots fall past the end of the scales, bring the gauge closer; if they fall short of them, move it away.',
+      ? 'Hold the gauge against the surface beside the fitting, the upright plate toward the lamp, as close as it goes. Tape over its ends and its far edge keeps it there and leaves your hands free.'
+      : 'Put the gauge on the board beside the lamp, the upright plate toward the lamp, as close to the bulb as it goes without touching.',
+    'Switch the lamp on and make the room dim, not dark: you have to see the numbers. Do not touch the bulb, it is hot. **Lines of three light spots** fall on the flat plate, one spot through each window.',
+    `Turn or push the gauge until the left and the right spot of a line read about the same. Up to ${String(MOST_UNEVEN_MM)} mm apart is fine, and you need no distance from the lamp. If hardly a line lies on the scales, move the gauge a little closer or farther away.`,
     readTheSpots(),
+    readTheGlow(),
   ];
 }
 
 const FIGURE_CAPTION =
-  'The gauge from above. Read the middle of the left and of the right spot, and both ends of the middle one.';
+  'The gauge from above. Dashed: the line across to read, the farthest with all three spots on the scales. The glow is read from the farthest spot on the middle scale.';
 
 export const gaugeFigure = (plan: GaugePlan, heightMm: number) =>
   ({
@@ -100,25 +202,26 @@ export const gaugeFigure = (plan: GaugePlan, heightMm: number) =>
     md: 'The drawing of the gauge is in `guide.html`.',
   }) as const;
 
-/** The one page that comes with the gauge when it is downloaded by itself. */
-export function gaugeSheetHtml(plan: GaugePlan, heightMm: number, mounting: Mounting): string {
+/** The short sheet that comes with the gauge when it is downloaded by itself. */
+export function gaugeSheetHtml(mounting: Mounting): string {
   const { parts, heading, paragraph, bullets, note } = writer();
   heading(1, 'Measure your lamp');
   paragraph(
-    `Print \`${GAUGE_FILE}\` as it lies: flat side down, no supports, 0.2 mm layers, in a filament that is light in colour and lets no light through. It is size ${String(plan.size.number)}, for a light ${String(plan.size.fromMm)} to ${String(plan.size.toMm)} mm from the surface.`,
+    `Print \`${GAUGE_FILE}\` as it lies: wide plate down, no supports, 0.2 mm layers, in a filament that is light in colour and lets no light through. One gauge serves lights up to ${String(GAUGE_REACH_MM / 10)} cm from the surface.`,
   );
-  bullets(readingSteps(mounting), true);
-  parts.push(gaugeFigure(plan, heightMm));
+  parts.push({ kind: 'figure', svg: waysSvg(), caption: 'The two ways to stand it.', md: '' });
+  bullets(readingSteps(mounting, null), true);
+  parts.push(gaugeFigure(samplePlan(), SAMPLE.heightMm));
   paragraph(
-    `In the app, open "Measure your lamp", choose size ${String(plan.size.number)}, type the four numbers and press "Use these". The app works out how high the light is and how wide it glows.`,
+    'In the app, open "Measure your lamp", type the numbers and press "Use these". The app finds out which line you read, how high the light is and how wide it glows. It also names the window your middle spot comes from: cover that one with a pencil, and the spot goes out if the line is right.',
   );
   note(
     'info',
-    'If the left and the right spot fall beside their scales, your light is not where this size expects it: closer to the surface if they lie farther out, farther from it if they lie farther in. Type a rough "Height of the light" under "More options" in the app and download the gauge again.',
+    'No line of three spots on the scales, however the gauge stands? Under about 3 cm the light is too close to the surface. Over 25 cm a tape measure is as exact. Beside a fitting wider than about 20 cm the gauge cannot get close enough.',
   );
   note(
     'info',
-    'One wide patch in place of three spots means that the whole glass glows: a frosted bulb, or a shade. Take a clear bulb with a small glowing part. Long streaks come from a tall glow, such as LED strips, which blur the picture. A mirrored top can add a second, fainter spot: read the bright one.',
+    'One wide patch in place of spots means that the whole glass glows: a frosted bulb, or a shade. Take a clear bulb with a small glowing part. Long streaks come from a tall glow, such as LED strips, which blur the picture. A mirrored top can add second, fainter spots: read the bright ones.',
   );
   return renderHtml(parts, 'Measure your lamp');
 }

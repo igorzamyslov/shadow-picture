@@ -6,14 +6,14 @@
 
 import { pieceMaxHeight } from '../core/cone';
 import { type TriangleMesh } from '../core/mesh';
-import { type Assembly, type Ring, type Scene } from '../core/types';
+import { type Assembly, type Ring } from '../core/types';
 import { meshToStlBinary } from '../io/stl';
 import { type Group, templateDrawing } from './drawing';
 import { gaugeSheetHtml } from './gaugeSheet';
 import { guide } from './guide';
 import { type KitManifest, buildManifest } from './manifest';
-import { type MeasuringBed, type MeasuringParts, measuringParts } from '../core/centreRing';
-import { measuringFiles } from './measuring';
+import { type MeasuringParts, measuringParts } from '../core/centreRing';
+import { gaugeFile, measuringFiles } from './measuring';
 import {
   type OrientationMark,
   type PartOptions,
@@ -285,21 +285,14 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
 
 /**
  * The gauge by itself with the page that says how to use it, to measure a lamp
- * before there is a kit. Empty when no gauge can be made for this lamp.
+ * before there is a kit. It is the same for every lamp.
  */
-export function gaugeKit(
-  scene: Scene,
-  mounting: Mounting,
-  fittingMm: number,
-  bed: MeasuringBed,
-): ExportedFile[] {
-  const { gauge } = measuringParts(scene, mounting, fittingMm, bed);
-  if (!gauge.ok) return [];
+export function gaugeKit(mounting: Mounting): ExportedFile[] {
   return [
-    ...measuringFiles({ gauge, ring: null }),
+    gaugeFile(),
     {
       name: 'lamp-gauge.html',
-      content: gaugeSheetHtml(gauge.plan, scene.lamp.heightMm, mounting),
+      content: gaugeSheetHtml(mounting),
       mime: 'text/html',
     },
   ];

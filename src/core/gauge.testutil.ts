@@ -1,18 +1,28 @@
 /**
  * A small ray model of the gauge under a real glow, to test its sums against:
- * how much of the glow each point of the scale sees through one hole, and
+ * how much of the glow each point of the scale sees through one window, and
  * what somebody would read there.
  */
 
-import { type GaugeSize, HOLE_OFFSET_MM, MIDDLE_HOLE, OUTER_HOLE } from './gauge';
+import {
+  FLARE,
+  type GaugeLine,
+  type GaugeReadings,
+  type GaugeWay,
+  MIDDLE_SCALE,
+  MIDDLE_WINDOW_MM,
+  MIDDLE_ZERO_MM,
+  OUTER_SCALE,
+  OUTER_WINDOW_MM,
+} from './gauge';
 import { defaultScene, emitterSamples } from './scene';
 import { type Vec3 } from './types';
 
 export interface GaugeSetup {
-  readonly size: GaugeSize;
-  /** The light over the scale, mm. */
-  readonly light: number;
-  /** From the wall to the lamp's axis, and how far aside of the middle line the lamp is, mm. */
+  readonly way: GaugeWay;
+  /** The light over the surface, mm. */
+  readonly heightMm: number;
+  /** From the wall to the lamp's axis, and how far right of the middle line the lamp is, mm. */
   readonly distance: number;
   readonly aside: number;
   readonly glowWidth: number;
@@ -20,7 +30,7 @@ export interface GaugeSetup {
 }
 
 /** Points of the glow, in the gauge's frame. */
-export function glowPoints(s: Omit<GaugeSetup, 'size'>, n: number): Vec3[] {
+function glowPoints(s: GaugeSetup, n: number): Vec3[] {
   const scene = defaultScene(1);
   return emitterSamples(
     {
@@ -29,7 +39,7 @@ export function glowPoints(s: Omit<GaugeSetup, 'size'>, n: number): Vec3[] {
         ...scene.lamp,
         x: -s.distance,
         y: s.aside,
-        heightMm: s.light,
+        heightMm: s.heightMm - s.way.liftMm,
         emitterLateralMm: s.glowWidth,
         emitterAxialMm: s.glowHeight,
       },
@@ -49,30 +59,38 @@ export interface Spot {
 }
 
 /**
- * Where the spot of one hole is seen to start and end, across the scale and
- * along it, for an eye that loses it at `edge` of its brightest.
+ * Where the spot of one window is seen to start and end, across the scale and
+ * along it, for an eye that loses it at `edge` of its brightest. The light has
+ * to pass the window on both sides of the wall, where it opens downward and sideways.
  */
 export function seenSpot(
   s: GaugeSetup,
-  hole: 'left' | 'middle' | 'right',
+  line: GaugeLine,
+  window: 'left' | 'middle' | 'right',
   edge: number,
-  samples = 100,
+  samples = 60,
 ): Spot {
-  const { widthMm, heightMm } = hole === 'middle' ? MIDDLE_HOLE : OUTER_HOLE;
-  const holeV = hole === 'middle' ? 0 : hole === 'left' ? -HOLE_OFFSET_MM : HOLE_OFFSET_MM;
-  const holeZ = hole === 'middle' ? s.size.middleMm : s.size.outerMm;
-  // Every point of the glow lights its own image of the hole: count them on a grid.
+  const { outerMm, thickMm } = s.way;
+  const widthMm = window === 'middle' ? MIDDLE_WINDOW_MM : OUTER_WINDOW_MM;
+  const at = { left: -outerMm, middle: line.asideMm, right: outerMm }[window];
+  const top = line.highMm + line.windowMm / 2;
+  const sill = line.highMm - line.windowMm / 2;
+  const farSill = sill - line.steepest * thickMm;
+  // Every point of the glow lights its own image of the window: count them on a grid.
   const counts = new Map<number, number>();
   let brightest = 0;
   for (const e of glowPoints(s, samples)) {
-    const lands = (z: number): number => (-e.x * z) / (e.z - z);
-    const u0 = Math.ceil(lands(holeZ - heightMm / 2) / PITCH_MM);
-    const u1 = Math.floor(lands(holeZ + heightMm / 2) / PITCH_MM);
+    const d = -e.x;
+    /** Where a ray comes down that crosses the wall's face `u` behind its lamp side at height z. */
+    const lands = (u: number, z: number): number => ((d + u) * e.z) / (e.z - z) - d;
+    const u0 = Math.ceil(Math.max(lands(0, sill), lands(thickMm, farSill)) / PITCH_MM);
+    const u1 = Math.floor(Math.min(lands(0, top), lands(thickMm, top)) / PITCH_MM);
     for (let i = u0; i <= u1; i++) {
-      const k = (i * PITCH_MM - e.x) / -e.x;
-      const across = (v: number): number => e.y + (v - e.y) * k;
-      const v0 = Math.ceil(across(holeV - widthMm / 2) / PITCH_MM);
-      const v1 = Math.floor(across(holeV + widthMm / 2) / PITCH_MM);
+      const reach = i * PITCH_MM + d;
+      const across = (v: number, u: number): number => e.y + ((v - e.y) * reach) / (d + u);
+      const [near, far] = [widthMm / 2, widthMm / 2 + FLARE * thickMm];
+      const v0 = Math.ceil(Math.max(across(at - near, 0), across(at - far, thickMm)) / PITCH_MM);
+      const v1 = Math.floor(Math.min(across(at + near, 0), across(at + far, thickMm)) / PITCH_MM);
       for (let j = v0; j <= v1; j++) {
         const key = i * COLUMNS + j + COLUMNS / 2;
         const c = (counts.get(key) ?? 0) + 1;
@@ -92,4 +110,77 @@ export function seenSpot(
     out.far = Math.max(out.far, i * PITCH_MM);
   }
   return out;
+}
+
+export interface Seen {
+  readonly readings: GaugeReadings;
+  readonly line: GaugeLine;
+}
+
+/** What one line shows: its three spots as numbers. */
+export function lineReadings(
+  s: GaugeSetup,
+  line: GaugeLine,
+  edge = 0.15,
+): Omit<GaugeReadings, 'glow'> & { readonly from: number; readonly to: number } {
+  const { plus } = s.way;
+  const mid = (w: 'left' | 'middle' | 'right'): Spot => seenSpot(s, line, w, edge);
+  const [l, m, r] = [mid('left'), mid('middle'), mid('right')];
+  return {
+    left: plus - (l.from + l.to) / 2,
+    middle: plus + MIDDLE_ZERO_MM + (m.from + m.to) / 2,
+    right: plus + (r.from + r.to) / 2,
+    from: plus + MIDDLE_ZERO_MM + m.from,
+    to: plus + MIDDLE_ZERO_MM + m.to,
+  };
+}
+
+/**
+ * What somebody reads who follows the sheet: the farthest line whose three spots lie wholly
+ * on the scales and apart from the line before, and the farthest such spot of the middle
+ * scale. Null when no line does.
+ */
+export function look(s: GaugeSetup, edge = 0.15): Seen | null {
+  const { way } = s;
+  const light = s.heightMm - way.liftMm;
+  let seen: GaugeLine | null = null;
+  let glowLine: GaugeLine | null = null;
+  let before = { line: -Infinity, middle: -Infinity };
+  for (const line of way.lines) {
+    if (light - s.glowHeight / 2 <= 1.15 * line.highMm) break;
+    const [l, m, r] = (['left', 'middle', 'right'] as const).map((w) => seenSpot(s, line, w, edge));
+    if (!l || !m || !r) break;
+    const inside = (p: Spot, from: number, to: number): boolean =>
+      Number.isFinite(p.from) &&
+      p.from >= from &&
+      p.to <= to &&
+      p.near >= way.scaleFrom &&
+      p.far <= way.scaleTo;
+    const middleOn = inside(m, -MIDDLE_ZERO_MM, MIDDLE_SCALE.max - MIDDLE_ZERO_MM);
+    if (middleOn && m.near > before.middle + PITCH_MM) glowLine = line;
+    const near = Math.min(l.near, m.near, r.near);
+    if (
+      middleOn &&
+      inside(l, -OUTER_SCALE.max, -OUTER_SCALE.min + 3) &&
+      inside(r, OUTER_SCALE.min - 3, OUTER_SCALE.max) &&
+      near > before.line + PITCH_MM
+    )
+      seen = line;
+    before = { line: Math.max(l.far, m.far, r.far), middle: m.far };
+  }
+  if (!seen || !glowLine) return null;
+  const { left, middle, right } = lineReadings(s, seen, edge);
+  const { from, to } = lineReadings(s, glowLine, edge);
+  return { line: seen, readings: { left, middle, right, glow: { from, to } } };
+}
+
+/** Read to whole marks, each off by so many. */
+export function onMarks(r: GaugeReadings, off: readonly number[] = []): GaugeReadings {
+  const at = (v: number, i: number): number => Math.round(v) + (off[i] ?? 0);
+  return {
+    left: at(r.left, 0),
+    middle: at(r.middle, 1),
+    right: at(r.right, 2),
+    glow: r.glow && { from: at(r.glow.from, 3), to: at(r.glow.to, 4) },
+  };
 }

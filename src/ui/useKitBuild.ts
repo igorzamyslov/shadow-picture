@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { meshPitchFor } from '../core/scale';
-import { type Assembly, type Scene } from '../core/types';
+import { type Assembly } from '../core/types';
 import type * as Exporters from '../export/index';
 import { type BuildKitOptions, type KitSummary } from '../export/index';
 import { downloadBlob } from '../io/imageLoader';
@@ -83,8 +83,8 @@ export interface KitBuild {
   readonly closeDownload: () => void;
   readonly download: () => Promise<void>;
   readonly forgetDownloaded: () => void;
-  /** Save the lamp gauge by itself, for the light this scene has. */
-  readonly downloadGauge: (scene: Scene) => Promise<void>;
+  /** Save the lamp gauge by itself. */
+  readonly downloadGauge: () => Promise<void>;
   readonly gaugeSaving: boolean;
   readonly gaugeError: string | null;
 }
@@ -177,13 +177,12 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
     }
   };
 
-  const downloadGauge = async (scene: Scene): Promise<void> => {
+  const downloadGauge = async (): Promise<void> => {
     setGaugeSaving(true);
     setGaugeError(null);
     try {
       const kit = await loadExport();
-      const bed = { width: bedWidthMm, depth: bedDepthMm, height: bedHeightMm };
-      const files = kit.gaugeKit(scene, mounting, fittingMm, bed);
+      const files = kit.gaugeKit(mounting);
       const archive = zip(files.map((f) => ({ name: `lamp-gauge/${f.name}`, data: f.content })));
       downloadBlob(new Blob([archive], { type: 'application/zip' }), 'lamp-gauge.zip');
     } catch (e) {

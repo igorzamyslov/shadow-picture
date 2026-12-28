@@ -152,9 +152,10 @@ describe('the words the kit’s guide quotes', () => {
     'More options',
     'Measure your lamp',
     'Left spot',
+    'Middle spot',
     'Right spot',
-    'Middle spot from',
-    'Middle spot to',
+    'Glow from',
+    'Glow to',
     'Use these',
     'Height of the light',
     'Where the lamp goes',
@@ -162,7 +163,7 @@ describe('the words the kit’s guide quotes', () => {
     'Across',
     'Up',
   ])('are on the page as they are: %s', (label) => {
-    const controls = ['ui/Controls.tsx', 'ui/MeasureLamp.tsx'].flatMap((f) =>
+    const controls = ['ui/Controls.tsx', 'ui/MeasureLamp.tsx', 'ui/measureRules.ts'].flatMap((f) =>
       texts(f, sources.get(f) ?? ''),
     );
     expect(controls.some((t) => t.text.trim() === label)).toBe(true);

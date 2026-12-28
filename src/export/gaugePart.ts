@@ -1,165 +1,134 @@
 /**
  * The lamp gauge as one printed part (`src/core/gauge.ts` says how it reads):
- * a flat base with three raised scales, and a wall across its front with the
- * three holes. It prints as it stands, without supports: the holes open
- * downward and sideways behind the wall, so that slanting light gets through,
- * and their tops are level over a few millimetres.
+ * two plates at a right angle, each with windows and, on its inner face, the
+ * scales for the light that comes through the other. It prints as it stands
+ * the low way, without supports: the windows of the flat plate lie open, and
+ * those of the upright one have level tops over a few millimetres.
  *
  * On the bed x runs along the wall and the base reaches from it toward −y, so
  * the numbers read upright for somebody at the far end who looks at the lamp.
+ * On the wall they read upright from there too, once the gauge is turned.
  */
 
 import {
-  GAUGE_BASE_MM,
-  GAUGE_HALF_WIDTH_MM,
+  BASE_DEPTH_MM,
+  BASE_MM,
+  FLARE,
   GAUGE_MARK_MM,
-  type GaugePlan,
-  HOLE_OFFSET_MM,
-  MIDDLE_HOLE,
+  GAUGE_WIDTH_MM,
+  type GaugeWay,
+  LOW,
   MIDDLE_SCALE,
-  NUMBERS_MM,
-  OUTER_HOLE,
+  MIDDLE_WINDOW_MM,
+  MIDDLE_ZERO_MM,
   OUTER_SCALE,
-  SCALE_LIFT_MM,
-  STEEPEST,
+  OUTER_WINDOW_MM,
+  TALL,
+  WALL_HEIGHT_MM,
+  WALL_MM,
 } from '../core/gauge';
+import { TAB } from '../core/centreRing';
 import { type TriangleMesh, mergeMeshes } from '../core/mesh';
-import { type Ring } from '../core/types';
+import { type Ring, type Vec2, type Vec3 } from '../core/types';
 import { SINK_MM, cellSolid, prism, raisedNumber, rect } from './raised';
 
-/** Half the wall's width: the outer holes and shadow enough beside them. */
-export const WALL_HALF_MM = 38;
-/** The front of the base, whole behind the wall. */
-const FRONT_MM = 22;
-/** Between the scales the base is open, for tape to reach the surface. */
-const OPEN = { from: 22, to: 30 } as const;
-/** The tab at the front, which points at the lamp and fits the ring's slots. */
-export const TAB = { widthMm: 6, lengthMm: 3 } as const;
-const RIB = { atMm: 14, thickMm: 1.6, lengthMm: 12 } as const;
-/** How far sideways the holes open behind the wall, mm per mm of its thickness. */
-const FLARE = 1.6;
-/** Every fifth mark, with a number, stands twice as high. */
+/** Takes the tab on a side of the centre ring, as deep into either plate: it fits both ways. */
+const NOTCH = { halfMm: TAB.widthMm / 2 + 0.2, deepMm: TAB.lengthMm + 0.4, skinMm: 1.2 } as const;
+/** Ribs in the corner between the plates, clear of every path of the light. */
+const RIB = { thickMm: 1.2, lengthMm: 12, atMm: [42.7, GAUGE_WIDTH_MM / 2 - 0.7] } as const;
+/** Every tenth mark stands twice as high. */
 const TENS_MM = 2 * GAUGE_MARK_MM;
-export const NUMBER_HEIGHT_MM = 6;
+/** A lip along the far edge keeps the thin base flat. */
+const LIP = { wideMm: 1.2, highMm: 2.4 } as const;
+export const NUMBER_HEIGHT_MM = 6.5;
 export const LINE_MM = 1;
+/** Kept free of lines round a window that opens into a scale. */
+const ROUND_WINDOW_MM = 0.7;
 
-const wallThickness = ({ size }: GaugePlan): number => (size.tallMm > 60 ? 2.2 : 1.6);
-
-export function baseCells({ depthMm, scaleFromMm }: GaugePlan): Ring[] {
-  const W = GAUGE_HALF_WIDTH_MM;
-  // The base is a frame where no spot can fall: on a gauge that stands far from its lamp.
-  const start = scaleFromMm - 3 > FRONT_MM + 8 ? scaleFromMm - 3 : FRONT_MM;
-  const end = depthMm - NUMBERS_MM;
-  const columns = [-W, -WALL_HALF_MM, -OPEN.to, -OPEN.from, OPEN.from, OPEN.to, WALL_HALF_MM, W];
-  const rows = [...new Set([0, FRONT_MM, start, end, depthMm])];
-  const cells: Ring[] = [];
-  for (let r = 0; r + 1 < rows.length; r++) {
-    const near = rows[r] ?? 0;
-    const far = rows[r + 1] ?? 0;
-    for (let c = 0; c + 1 < columns.length; c++) {
-      const x0 = columns[c] ?? 0;
-      const x1 = columns[c + 1] ?? 0;
-      const mid = Math.abs((x0 + x1) / 2);
-      const wing = mid > WALL_HALF_MM;
-      if (near === 0 && wing) {
-        // The front corners, where light never lands, are cut off.
-        if (start !== FRONT_MM) continue;
-        cells.push(
-          x0 < 0
-            ? [
-                { x: x0, y: -far },
-                { x: x1, y: -far },
-                { x: x1, y: 0 },
-              ]
-            : [
-                { x: x0, y: -far },
-                { x: x1, y: -far },
-                { x: x0, y: 0 },
-              ],
-        );
-        continue;
-      }
-      if (near >= FRONT_MM && far <= end) {
-        const rail = mid > OPEN.to && mid < WALL_HALF_MM;
-        if (mid > OPEN.from && mid < OPEN.to) continue;
-        if (far <= start && !rail) continue;
-      }
-      cells.push(rect(x0, -far, x1, -near));
-    }
-  }
-  return cells;
+/** What a window takes of the plate it is in: on the lamp's side, and on the inner face. */
+interface Opening {
+  readonly near: { readonly from: Vec2; readonly to: Vec2 };
+  readonly inner: { readonly from: Vec2; readonly to: Vec2 };
 }
 
-/** A stretch of the wall with one hole through it. */
-function wallBlock(
-  x0: number,
-  x1: number,
-  top: number,
-  thick: number,
-  hole: { x: number; z: number; widthMm: number; heightMm: number },
-): TriangleMesh {
-  const xs = [x0, hole.x - hole.widthMm / 2, hole.x + hole.widthMm / 2, x1];
-  const zs = [0, hole.z - hole.heightMm / 2, hole.z + hole.heightMm / 2, top];
-  const flare = FLARE * thick;
-  const farXs = [x0, (xs[1] ?? 0) - flare, (xs[2] ?? 0) + flare, x1];
-  const farZs = [0, Math.max(GAUGE_BASE_MM + 1, (zs[1] ?? 0) - STEEPEST * thick), zs[2] ?? 0, top];
-  const cells: Ring[] = [];
-  for (let i = 0; i < 3; i++)
-    for (let j = 0; j < 3; j++) if (i !== 1 || j !== 1) cells.push(rect(i, j, i + 1, j + 1));
-  // Cells lie in the wall's face as seen from behind it, the way −y looks.
-  return cellSolid(
-    cells,
-    (p) => ({ x: xs[p.x] ?? 0, y: 0, z: zs[p.y] ?? 0 }),
-    (p) => ({ x: farXs[p.x] ?? 0, y: -thick, z: farZs[p.y] ?? 0 }),
+/** The openings of one way's windows; y is their height over the surface the gauge lies on. */
+export function openings(way: GaugeWay): Opening[] {
+  return way.lines.flatMap((l) =>
+    [
+      { x: -way.outerMm, half: OUTER_WINDOW_MM / 2 },
+      { x: l.asideMm, half: MIDDLE_WINDOW_MM / 2 },
+      { x: way.outerMm, half: OUTER_WINDOW_MM / 2 },
+    ].map(({ x, half }) => {
+      const z = l.highMm + way.liftMm;
+      const [sill, top] = [z - l.windowMm / 2, z + l.windowMm / 2];
+      const wide = half + FLARE * way.thickMm;
+      return {
+        near: { from: { x: x - half, y: sill }, to: { x: x + half, y: top } },
+        inner: {
+          from: { x: x - wide, y: sill - l.steepest * way.thickMm },
+          to: { x: x + wide, y: top },
+        },
+      };
+    }),
   );
 }
 
-function wall(plan: GaugePlan): TriangleMesh[] {
-  const { outerMm, middleMm, tallMm } = plan.size;
-  const thick = wallThickness(plan);
-  const outerZ = outerMm + SCALE_LIFT_MM;
-  const joint = RIB.atMm;
-  // The stretches overlap inside the ribs behind them, and differ by a hair in height.
-  const side = (s: 1 | -1): TriangleMesh =>
-    wallBlock(
-      s > 0 ? joint - 0.4 : -WALL_HALF_MM,
-      s > 0 ? WALL_HALF_MM : -joint + 0.4,
-      tallMm,
-      thick,
-      { x: s * HOLE_OFFSET_MM, z: outerZ, ...OUTER_HOLE },
+/**
+ * A plate from y = 0 up to `high` with windows that are wider on its inner face, and the
+ * notch at the middle of its lower edge. `near` and `inner` place a point on either face.
+ */
+function plate(
+  high: number,
+  windows: readonly Opening[],
+  near: (p: Vec2) => Vec3,
+  inner: (p: Vec2) => Vec3,
+): TriangleMesh {
+  const W = GAUGE_WIDTH_MM / 2;
+  // Each window has a frame round it, and the rest of the plate is cells between the frames.
+  const frames = windows.map((o) => ({
+    x0: o.inner.from.x - 0.2,
+    x1: o.inner.to.x + 0.2,
+    y0: o.inner.from.y - 0.2,
+    y1: o.inner.to.y + 0.2,
+  }));
+  const cuts = (values: readonly number[]): number[] =>
+    [...new Set(values.map((v) => Math.round(v * 1e4) / 1e4))].sort((a, b) => a - b);
+  const xs = cuts([-W, -NOTCH.halfMm, NOTCH.halfMm, W, ...frames.flatMap((f) => [f.x0, f.x1])]);
+  const ys = cuts([0, NOTCH.deepMm, high, ...frames.flatMap((f) => [f.y0, f.y1])]);
+  const cells: Ring[] = [];
+  for (let i = 0; i + 1 < xs.length; i++)
+    for (let j = 0; j + 1 < ys.length; j++) {
+      const [x0, x1, y0, y1] = [xs[i] ?? 0, xs[i + 1] ?? 0, ys[j] ?? 0, ys[j + 1] ?? 0];
+      const x = (x0 + x1) / 2;
+      const y = (y0 + y1) / 2;
+      if (Math.abs(x) < NOTCH.halfMm && y < NOTCH.deepMm) continue;
+      if (frames.some((f) => x > f.x0 && x < f.x1 && y > f.y0 && y < f.y1)) continue;
+      cells.push(rect(x0, y0, x1, y1));
+    }
+  /** The window's corners on the lamp side stand for those on the inner face too. */
+  const moved = new Map<Vec2, Vec2>();
+  windows.forEach((o, k) => {
+    const f = frames[k];
+    if (!f) return;
+    const between = (v: readonly number[], lo: number, hi: number): number[] =>
+      v.filter((q) => q > lo - 1e-3 && q < hi + 1e-3);
+    const across = between(xs, f.x0, f.x1);
+    const up = between(ys, f.y0, f.y1);
+    const [a, b, c, d] = rect(o.near.from.x, o.near.from.y, o.near.to.x, o.near.to.y);
+    const wide = rect(o.inner.from.x, o.inner.from.y, o.inner.to.x, o.inner.to.y);
+    if (!a || !b || !c || !d) return;
+    [a, b, c, d].forEach((corner, i) => moved.set(corner, wide[i] ?? corner));
+    const [bottom, top] = [up[0] ?? 0, up.at(-1) ?? 0];
+    const [left, right] = [across[0] ?? 0, across.at(-1) ?? 0];
+    const back = <T>(v: readonly T[]): T[] => [...v].reverse();
+    cells.push(
+      [a, ...across.map((x) => ({ x, y: bottom })), b],
+      [b, ...up.map((y) => ({ x: right, y })), c],
+      [c, ...back(across).map((x) => ({ x, y: top })), d],
+      [d, ...back(up).map((y) => ({ x: left, y })), a],
     );
-  const ribTop = Math.min(0.55 * outerMm, 45);
-  const rib = (s: 1 | -1): TriangleMesh =>
-    // A right-angled triangle on edge: up the wall, and down to the base behind it.
-    cellSolid(
-      [
-        [
-          { x: 0, y: 0 },
-          { x: 1, y: 0 },
-          { x: 0, y: 1 },
-        ],
-      ],
-      (p) => ({
-        x: s * joint - RIB.thickMm / 2,
-        y: -thick + SINK_MM - p.x * RIB.lengthMm,
-        z: GAUGE_BASE_MM - SINK_MM + p.y * ribTop,
-      }),
-      (p) => ({
-        x: s * joint + RIB.thickMm / 2,
-        y: -thick + SINK_MM - p.x * RIB.lengthMm,
-        z: GAUGE_BASE_MM - SINK_MM + p.y * ribTop,
-      }),
-    );
-  return [
-    side(-1),
-    wallBlock(-joint, joint, tallMm, thick, {
-      x: 0,
-      z: middleMm + SCALE_LIFT_MM,
-      ...MIDDLE_HOLE,
-    }),
-    side(1),
-    ...[rib(-1), rib(1)].map(outward),
-  ];
+  });
+  return cellSolid(cells, near, (p) => inner(moved.get(p) ?? p));
 }
 
 /** The same solid with its faces turned out, for one that was laid down inside out. */
@@ -175,79 +144,179 @@ function outward(mesh: TriangleMesh): TriangleMesh {
   return { positions, normals };
 }
 
+/** Made lying the tall way on the bed, then turned to where it is on the wall. */
+function onWall(mesh: TriangleMesh): TriangleMesh {
+  const turn = (from: Float32Array): Float32Array => {
+    const to = new Float32Array(from.length);
+    for (let i = 0; i < from.length; i += 3) {
+      to[i] = -(from[i] ?? 0);
+      to[i + 1] = -(from[i + 2] ?? 0);
+      to[i + 2] = -(from[i + 1] ?? 0);
+    }
+    return to;
+  };
+  return { positions: turn(mesh.positions), normals: turn(mesh.normals) };
+}
+
 export interface ScaleMark {
   /** Where the mark's line is along the wall, mm from the middle. */
   readonly x: number;
   /** What it reads. */
   readonly value: number;
-  readonly numbered: boolean;
-  /** Its start and end behind the wall's lamp side. */
-  readonly from: number;
-  readonly to: number;
+  readonly ten: boolean;
+  /** Its stretches, as starts and ends behind the wall's lamp side. */
+  readonly runs: readonly (readonly [number, number])[];
 }
 
-/** Every line of the three scales: one for each even millimetre, a number at each ten. */
-export function scaleMarks({ depthMm, scaleFromMm }: GaugePlan): ScaleMark[] {
-  const out: ScaleMark[] = [];
-  const end = depthMm - NUMBERS_MM;
-  const framed = scaleFromMm - 3 > FRONT_MM + 8;
-  const add = (x: number, value: number, from: number): void => {
-    const numbered = value % 10 === 0;
-    out.push({ x, value, numbered, from, to: end + (numbered ? 1 : 0) });
+/** Every line of the three scales: one for each even millimetre, broken where a window opens. */
+export function scaleMarks(way: GaugeWay): ScaleMark[] {
+  const other = openings(way === LOW ? TALL : LOW).map(({ inner: { from, to } }) => ({
+    // Turned the other way, the gauge has its right on the left.
+    from: { x: -to.x, y: from.y },
+    to: { x: -from.x, y: to.y },
+  }));
+  const mark = (x: number, value: number): ScaleMark => {
+    let runs: (readonly [number, number])[] = [
+      [way.scaleFrom, way.scaleTo - (way === TALL ? 0.6 : 0)],
+    ];
+    for (const { from: low, to: high } of other) {
+      if (x + LINE_MM / 2 < low.x - ROUND_WINDOW_MM) continue;
+      if (x - LINE_MM / 2 > high.x + ROUND_WINDOW_MM) continue;
+      const [a, b] = [low.y - ROUND_WINDOW_MM, high.y + ROUND_WINDOW_MM];
+      runs = runs.flatMap(([from, to]): (readonly [number, number])[] => [
+        [from, Math.min(to, a)],
+        [Math.max(from, b), to],
+      ]);
+    }
+    return {
+      x,
+      value: value + way.plus,
+      ten: value % 10 === 0,
+      runs: runs.filter(([from, to]) => to - from > 1.5),
+    };
   };
-  const slope = FRONT_MM / (GAUGE_HALF_WIDTH_MM - WALL_HALF_MM);
-  for (let v = Math.ceil(OUTER_SCALE.min / 2) * 2; v <= OUTER_SCALE.max; v += 2) {
-    const edge = framed ? 0 : (v + 1 - WALL_HALF_MM) * slope + 1;
-    const from = Math.max(scaleFromMm, edge);
-    add(-v, v, from);
-    add(v, v, from);
-  }
-  const half = (MIDDLE_SCALE.max - MIDDLE_SCALE.min) / 2;
-  for (let v: number = MIDDLE_SCALE.min; v <= MIDDLE_SCALE.max; v += 2)
-    add(v - half, v, scaleFromMm);
+  const out: ScaleMark[] = [];
+  for (let v: number = OUTER_SCALE.min; v <= OUTER_SCALE.max; v += 2)
+    out.push(mark(-v, v), mark(v, v));
+  for (let v: number = MIDDLE_SCALE.min + 2; v < MIDDLE_SCALE.max; v += 2)
+    out.push(mark(v - MIDDLE_ZERO_MM, v));
   return out;
 }
 
-/** The gauge in its own frame: the wall's lamp side on y = 0, its middle on x = 0, base on z = 0. */
-export function gaugeMesh(plan: GaugePlan): TriangleMesh {
-  const top = GAUGE_BASE_MM;
-  const parts: TriangleMesh[] = [
-    cellSolid(
-      baseCells(plan),
-      (p) => ({ ...p, z: 0 }),
-      (p) => ({ ...p, z: top }),
-    ),
-    ...wall(plan),
-    prism(rect(-TAB.widthMm / 2, -1, TAB.widthMm / 2, TAB.lengthMm), 0, top - 0.01),
+export interface ScaleNumber {
+  readonly x: number;
+  readonly value: number;
+  /** Its middle behind the wall's lamp side. */
+  readonly at: number;
+}
+
+/** The numbers on the scales: behind the far end of the low ones, before the start of the tall ones. */
+export function scaleNumbers(way: GaugeWay): ScaleNumber[] {
+  const low = way === LOW;
+  const at = low
+    ? (LOW.scaleTo + BASE_DEPTH_MM - LIP.wideMm) / 2 + 0.2
+    : TALL.scaleFrom - 0.9 - NUMBER_HEIGHT_MM / 2;
+  // Three figures take twenty millimetres; two fit every ten.
+  const outer = low ? [50, 60, 70, 80] : [50, 70];
+  const middle = low ? [10, 20, 30, 40, 50, 60, 70] : [20, 40, 60];
+  return [
+    ...outer.flatMap((v) => [
+      { x: -v, value: v },
+      { x: v, value: v },
+    ]),
+    ...middle.map((v) => ({ x: v - MIDDLE_ZERO_MM, value: v })),
+  ].map(({ x, value }) => ({ x, value: value + way.plus, at }));
+}
+
+/** The closed back of the notch, so that no light comes through it. */
+function notchHood(): TriangleMesh[] {
+  const { halfMm: h, deepMm: d, skinMm: s } = NOTCH;
+  const e = 0.02;
+  return [
+    prism(rect(-h - s, -d - s, h + s, -d), 0, d + s),
+    prism(rect(-h - s + e, -d - e, h + s - e, -e), d, d + s - e),
+    prism(rect(-h - s + e, -d - e, -h, -e), e, d + e),
+    prism(rect(h, -d - e, h + s - e, -e), e, d + e),
   ];
-  for (const m of scaleMarks(plan)) {
-    const rise = m.numbered ? TENS_MM : GAUGE_MARK_MM;
-    parts.push(
-      prism(rect(m.x - LINE_MM / 2, -m.to, m.x + LINE_MM / 2, -m.from), top - SINK_MM, top + rise),
-    );
-    if (m.numbered)
+}
+
+/** The part as it prints: the wall's lamp side on y = 0, its middle on x = 0, the base on z = 0. */
+export function gaugeMesh(): TriangleMesh {
+  const W = GAUGE_WIDTH_MM / 2;
+  // The base faces the lamp when the gauge stands the tall way: its windows are given from the corner.
+  const base = plate(
+    BASE_DEPTH_MM,
+    openings(TALL),
+    (p) => ({ x: -p.x, y: -p.y, z: 0 }),
+    (p) => ({ x: -p.x, y: -p.y, z: BASE_MM }),
+  );
+  const wall = plate(
+    WALL_HEIGHT_MM,
+    openings(LOW),
+    (p) => ({ x: p.x, y: 0, z: p.y }),
+    (p) => ({ x: p.x, y: -WALL_MM, z: p.y }),
+  );
+  const ribs = RIB.atMm.flatMap((at) =>
+    [-at, at].map((x) => {
+      const side =
+        (dx: number) =>
+        (p: Vec2): Vec3 => ({
+          x: x + dx,
+          y: -WALL_MM + SINK_MM - p.x * RIB.lengthMm,
+          z: BASE_MM - SINK_MM + p.y * RIB.lengthMm,
+        });
+      const corner = [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 0, y: 1 },
+      ];
+      return outward(cellSolid([corner], side(-RIB.thickMm / 2), side(RIB.thickMm / 2)));
+    }),
+  );
+  const parts: TriangleMesh[] = [
+    base,
+    wall,
+    ...ribs,
+    ...notchHood(),
+    prism(
+      rect(-W + 0.1, -BASE_DEPTH_MM + 0.1, W - 0.1, -BASE_DEPTH_MM + 0.1 + LIP.wideMm),
+      0.2,
+      LIP.highMm,
+    ),
+  ];
+  for (const m of scaleMarks(LOW))
+    for (const [from, to] of m.runs)
       parts.push(
-        ...raisedNumber(
-          String(m.value),
-          { x: m.x, y: -(plan.depthMm - 1.2 - NUMBER_HEIGHT_MM / 2) },
-          NUMBER_HEIGHT_MM,
-          top,
-          TENS_MM,
+        prism(
+          rect(m.x - LINE_MM / 2, -to, m.x + LINE_MM / 2, -from),
+          BASE_MM - SINK_MM,
+          BASE_MM + (m.ten ? TENS_MM : GAUGE_MARK_MM),
         ),
       );
-  }
-  // Behind the wall: an arrow at the lamp, and the number of the size.
-  parts.push(
-    prism(
-      [
-        { x: -9, y: -10 },
-        { x: -2, y: -10 },
-        { x: -5.5, y: -4 },
-      ],
-      top - SINK_MM,
-      top + TENS_MM,
-    ),
-    ...raisedNumber(String(plan.size.number), { x: 5, y: -7.5 }, 8, top, TENS_MM),
-  );
+  for (const n of scaleNumbers(LOW))
+    parts.push(
+      ...raisedNumber(String(n.value), { x: n.x, y: -n.at }, NUMBER_HEIGHT_MM, BASE_MM, TENS_MM),
+    );
+  for (const m of scaleMarks(TALL))
+    for (const [from, to] of m.runs)
+      parts.push(
+        onWall(
+          prism(
+            rect(m.x - LINE_MM / 2, -to, m.x + LINE_MM / 2, -from),
+            WALL_MM - SINK_MM,
+            WALL_MM + (m.ten ? TENS_MM : GAUGE_MARK_MM),
+          ),
+        ),
+      );
+  for (const n of scaleNumbers(TALL))
+    parts.push(
+      ...raisedNumber(
+        String(n.value),
+        { x: n.x, y: -n.at },
+        NUMBER_HEIGHT_MM,
+        WALL_MM,
+        TENS_MM,
+      ).map(onWall),
+    );
   return mergeMeshes(parts);
 }

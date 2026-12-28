@@ -705,7 +705,7 @@ export function App(): JSX.Element {
         setResetWork(reset);
       }}
       onGauge={(): void => {
-        void kit.downloadGauge(scene);
+        void kit.downloadGauge();
       }}
       gaugeSaving={kit.gaugeSaving}
       gaugeError={kit.gaugeError}

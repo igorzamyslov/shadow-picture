@@ -291,7 +291,6 @@ export function Controls(props: ControlsProps): JSX.Element {
         <Disclosure title="Measure your lamp" summary="With a small printed gauge">
           <MeasureLamp
             settings={settings}
-            scene={props.scene}
             onUse={onChange}
             onDownload={props.onGauge}
             downloading={props.gaugeSaving}

@@ -1,60 +1,107 @@
 import { describe, expect, it } from 'vitest';
-import { checkReadings, measureWords, measuredDesign } from './measureRules';
+import { LOW, TALL, TALL_FROM_MM } from '../core/gauge';
+import { look, onMarks } from '../core/gauge.testutil';
+import {
+  type TypedReadings,
+  checkReadings,
+  lineCheck,
+  measureWords,
+  measuredDesign,
+} from './measureRules';
 
-const good = { size: '2', left: '56', right: '56', from: '14', to: '26' };
+/** What is typed off the gauge under this light, 45 mm from it. */
+function typedAt(heightMm: number, glowWidth = 12): TypedReadings {
+  const seen = look({
+    way: heightMm < TALL_FROM_MM ? LOW : TALL,
+    heightMm,
+    distance: 45,
+    aside: 0,
+    glowWidth,
+    glowHeight: 4,
+  });
+  if (!seen?.readings.glow) throw new Error('nothing to read');
+  const r = onMarks(seen.readings);
+  return {
+    left: String(r.left),
+    middle: String(r.middle),
+    right: String(r.right),
+    glowFrom: String(r.glow?.from),
+    glowTo: String(r.glow?.to),
+  };
+}
+const good = typedAt(40);
+const says = (r: Partial<TypedReadings>): string => {
+  const c = checkReadings({ ...good, ...r });
+  return c.kind === 'read' ? c.kind : c.text;
+};
 
 describe('readings typed off the gauge', () => {
   it('asks for what is missing before it judges anything', () => {
-    expect(checkReadings({ size: '2', left: '', right: '', from: '', to: '' })).toEqual({
+    expect(checkReadings({ ...good, left: '' })).toEqual({
       kind: 'incomplete',
       text: 'Type "Left spot" first.',
     });
-    expect(checkReadings({ ...good, to: ' ' })).toMatchObject({ kind: 'incomplete' });
+    expect(checkReadings({ ...good, glowTo: ' ' })).toEqual({
+      kind: 'incomplete',
+      text: 'Type "Glow to" too, or leave both glow fields empty.',
+    });
   });
 
-  it('refuses a number that is not on the scale, with the scale', () => {
+  it('refuses a number that is on neither scale, with the scales', () => {
     expect(checkReadings({ ...good, right: '12' })).toEqual({
       kind: 'wrong',
-      text: 'Right spot: the gauge reads from 35 to 81.',
+      text: 'Right spot: the scales read 46 to 84, or 146 to 184.',
     });
-    expect(checkReadings({ ...good, size: '2.5' })).toMatchObject({ kind: 'wrong' });
+    expect(says({ middle: 'x' })).toContain('Middle spot: the scales read 0 to 80');
   });
 
   it('names the likely misreading when the numbers contradict each other', () => {
-    const text = (r: Partial<typeof good>): string => {
-      const c = checkReadings({ ...good, ...r });
-      return c.kind === 'wrong' ? c.text : c.kind;
-    };
-    expect(text({ left: '66' })).toContain('The middle spot is not where');
-    expect(text({ from: '26', to: '14' })).toContain('ends too soon');
-    expect(text({ from: '0', to: '40' })).toContain('clear bulb');
-    expect(text({ left: '36', right: '36' })).toContain('too close together for size 2');
-    expect(text({ left: '88' })).toContain('from 35 to 81');
+    expect(says({ left: String(Number(good.left) + 100) })).toContain('plate that lies flat');
+    expect(says({ left: '48', right: '84' })).toContain('too different');
+    expect(says({ left: '47', right: '47' })).toContain('too close together');
+    expect(says({ middle: String(Number(good.middle) + 5) })).toContain('from one line across');
+    expect(says({ glowFrom: good.glowTo, glowTo: good.glowFrom })).toContain('comes too soon');
+    expect(says({ glowFrom: '0', glowTo: '70' })).toContain('clear bulb');
   });
 
   it('turns good ones into the light, the glow and a change of both', () => {
     const c = checkReadings(good);
-    if (c.kind !== 'read') throw new Error(c.kind);
-    expect(measureWords(c.size, c.measure, 8)).toMatch(
-      /^Light [\d.]+ mm above the surface; glow about \d+ mm wide\.$/,
+    if (c.kind !== 'read') throw new Error(c.text);
+    expect(measureWords(c.measure, 8)).toMatch(
+      /^Light [\d.]+ mm above the surface, give or take \d+ mm; glow about \d+ mm wide\./,
     );
+    // 17.8 mm up: a wrong line shows when that window is covered.
+    expect(lineCheck(c.measure)).toContain('cover the second middle window');
     const design = measuredDesign(c.measure);
     expect(design).toMatchObject({ autoHeight: false });
-    expect(design.lampHeightMm).toBeGreaterThan(35);
-    expect(design.lampHeightMm).toBeLessThan(45);
-    expect(design.emitterLateralMm).toBeGreaterThan(5);
+    expect(Math.abs((design.lampHeightMm ?? 0) - 40)).toBeLessThan(1.5);
+    expect(design.emitterLateralMm).toBeGreaterThan(8);
   });
 
-  it('keeps the glow it has when the gauge cannot tell, and says so', () => {
-    const c = checkReadings({ ...good, from: '18', to: '23' });
-    if (c.kind !== 'read') throw new Error(c.kind);
-    expect(measureWords(c.size, c.measure, 8)).toContain('so its width stays at 8 mm.');
-    expect(measuredDesign(c.measure)).not.toHaveProperty('emitterLateralMm');
+  it('knows from the numbers alone which way the gauge stood', () => {
+    const c = checkReadings(typedAt(180));
+    if (c.kind !== 'read') throw new Error(c.text);
+    expect(c.measure.way).toBe(TALL);
+    expect(Math.abs(c.measure.heightMm - 180)).toBeLessThan(6);
   });
 
-  it('calls a light outside the size’s range a first guess', () => {
-    const c = checkReadings({ ...good, left: '44', right: '44', from: '15', to: '25' });
-    if (c.kind !== 'read') throw new Error(c.kind);
-    expect(measureWords(c.size, c.measure, 8)).toContain('take this as a first guess');
+  it('keeps the glow it has when the gauge cannot tell or was not read, and says so', () => {
+    const small = checkReadings(typedAt(40, 2));
+    if (small.kind !== 'read') throw new Error(small.text);
+    expect(measureWords(small.measure, 8)).toContain('too small to measure here');
+    expect(measureWords(small.measure, 8)).toContain('so its width stays at 8 mm.');
+    expect(measuredDesign(small.measure)).not.toHaveProperty('emitterLateralMm');
+    const without = checkReadings({ ...good, glowFrom: '', glowTo: '' });
+    if (without.kind !== 'read') throw new Error(without.text);
+    expect(measureWords(without.measure, 8)).toContain('You did not read the glow');
+    expect(measuredDesign(without.measure)).not.toHaveProperty('emitterLateralMm');
+  });
+
+  it('says how to do better when a mark more or less matters', () => {
+    const c = checkReadings(good);
+    if (c.kind !== 'read') throw new Error(c.text);
+    const words = (heightOffMm: number): string => measureWords({ ...c.measure, heightOffMm }, 8);
+    expect(words(0.02 * c.measure.heightMm)).not.toContain('better');
+    expect(words(0.06 * c.measure.heightMm)).toContain('A line farther from the wall');
   });
 });
