@@ -398,6 +398,58 @@ corners and windows are at known places should it come. **The glow's height** is
 measured. Not for frosted bulbs or closed shades, which throw one wide patch; long LED
 strips smear the spots, which the "Glow from" and "Glow to" show.
 
+### 6.2 Setting the blocks down (`src/export/placing/`)
+
+`placing` says what puts the blocks in their places: `base` (the app's default), `stencil`, or
+`paper`, the ways of §6. The template and the table are in every kit, as a fallback.
+
+**The base.** The lowest 0.8 mm of the blocks are one plate: tops stay where they were, so the light
+height does too. The plate is the blocks with a 0.4 mm lip, webs between near neighbours, a hub round
+the lamp's opening and 6 mm strips to blocks that stand apart. It is cut into sections that fit the
+bed less 5 mm a side. A seam runs midway between the nearest blocks of the two sections, so there is
+always a path and it never meets a block; the plates stay 0.3 mm apart. Where two sections meet, up
+to two T-shaped tongues of the lower-numbered one, as far apart as they can be, lie in pockets
+1.2 mm high under blocks of the other, with 0.2 mm clearance. Sections go straight down, never
+sideways.
+
+**The stencils.** Frames 2.4 mm thick with a hole per block, 0.2 mm wider all round, a tooth for the
+groove and the number beside the hole where there is room (under the block always). They are used one
+after another: each goes round two blocks that stand already.
+
+**Which way round.** Of blocks alone, 33 of 61 (Portrait), 49 of 80 (Tree) and 4 of 23 (Hare) in
+masonry would also go into their holes turned round, and 2 to 4 in the scatters of the Cat and the
+Horse. With the groove none does: the closest call is stopped by 0.27 mm, against a clearance of
+0.2 mm. That is not much, and the guide says to look for the groove.
+
+**Error.** Sections refer to the lamp where they can: arrows (base) or raised lines (stencils) meet the
+two set-out lines through its middle. What is counted, for the worst block (`accuracy.ts`): marks met
+by eye to 0.5 mm, turned into an angle by how far apart they are; the play of each joint, found from
+its real contacts; the error of the section it hangs on, carried out to the block; 0.2 % of print
+scale; the clearance of a hole. Independent parts add as root of squares. A section that
+could be more than 3 mm out is not trusted to its joints: the guide has two of its blocks marked by
+hand. Warping is not modelled. On a 180 mm bed, worst block in mm (paper and string: 2 mm at 400 mm):
+
+| Picture  | 400 mm: blocks span | base: sections, error | stencils: number, error |
+| -------- | ------------------- | --------------------- | ----------------------- |
+| Portrait | 162 × 159 mm        | 2, 1.2                | 2, 0.8                  |
+| Cat      | 252 × 247 mm        | 3, 1.0                | 4, 2.7                  |
+| Hare     | 143 × 151 mm        | 1, 0.8                | 1, 0.9                  |
+| Songbird | 240 × 236 mm        | 4, 2.0                | 4, 1.7                  |
+| Tree     | 161 × 188 mm        | 2, 0.7                | 2, 0.9                  |
+| Horse    | 232 × 275 mm        | 4, 1.2                | 4, 1.1                  |
+
+At 1 m the base takes 5 to 12 sections, and those far out often go by the hand marks. Blocks span
+about 0.4 to 0.6 of the picture, so on a 256 mm bed 400 mm takes 1 to 3 sections and 1 m 3 to 7.
+
+**Refused**, with the reason, and the kit is then the paper one: a block larger than the bed, more
+than 12 sections (`MOST_SECTIONS`; from about 1 to 1.5 m on a 180 mm bed), or for stencils a gap
+under 0.85 mm, too thin a wall. At 3 m most pictures would need 28 sections or more.
+
+**Light.** With the Cat's base in the simulation, 62 mm² of board changes by more than a tenth, all
+of it right beside the plate. The plate itself is lit between the blocks near the lamp, so its colour shows.
+
+`npx vite-node tools/placement.ts Cat 400 180 out` prints these figures and writes both kits.
+
 ## 7. Interface
 
 The UI uses the design system of the sibling boardgame-insert-generator:

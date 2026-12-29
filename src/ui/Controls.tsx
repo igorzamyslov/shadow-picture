@@ -55,6 +55,19 @@ const TILE_STYLE_WORDS: Record<Settings['tileStyle'], string> = {
   masonry: 'Masonry',
 };
 
+const PLACINGS = [
+  { value: 'base', label: 'On a base' },
+  { value: 'stencil', label: 'Stencil' },
+  { value: 'paper', label: 'Paper' },
+] as const;
+const PLACING_HINTS: Record<Settings['placing'], string> = {
+  base: 'The blocks are printed in their places on a thin base. If it is larger than your bed it comes in sections that fit together.',
+  stencil:
+    'You drop each block through its hole in a printed stencil, glue it, and lift the stencil off. Nothing is left between the blocks.',
+  paper:
+    'You mark the places from a paper template or with a string. There is nothing more to print.',
+};
+
 const MOUNTINGS: readonly { readonly value: Settings['mounting']; readonly label: string }[] = [
   { value: 'board', label: 'A board with a hole for the lamp' },
   { value: 'surface', label: 'A wall or ceiling with a lamp fitting' },
@@ -138,7 +151,7 @@ function FirstVisitRail(props: ControlsProps): JSX.Element {
             <span className="step__text">
               <span className="step__name">Download the kit</span>
               <span className="step__line">
-                The blocks to print, a template to place them by, and a guide.
+                The blocks to print, what puts them in their places, and a guide.
               </span>
             </span>
           </li>
@@ -604,6 +617,16 @@ function MoreOptions(props: ControlsProps & { readonly mosaic: boolean }): JSX.E
             onChange({ tileStyle });
           }}
         />
+        <ChoiceSetting
+          label="How to place the blocks"
+          value={settings.placing}
+          fallback={DEFAULT_SETTINGS.placing}
+          options={PLACINGS}
+          onChange={(placing): void => {
+            onChange({ placing });
+          }}
+        />
+        <p className="opt-hint">{PLACING_HINTS[settings.placing]}</p>
       </Group>
 
       <Group title="Lamp">

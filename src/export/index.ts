@@ -22,6 +22,17 @@ import {
   printedFootprint,
 } from './parts';
 import { type BlockPlacement, placementCsv, placementTable, referencePoints } from './placement';
+import {
+  type Accuracy,
+  type Drawing,
+  type Placing,
+  type PlacingSummary,
+  accuracyOf,
+  layoutPlacing,
+  nestSections,
+  numberedBlock,
+  sectionFiles,
+} from './placing';
 import { type NestOptions, type Nesting, nestParts, plateMesh } from './plate';
 import { type KitProblem, nestingProblems } from './problems';
 import {
@@ -63,6 +74,11 @@ export interface BuildKitOptions {
   readonly mounting?: Mounting;
   /** Lamp hole diameter, or the fitting's on a wall or ceiling, mm. Default 30 (E14). */
   readonly holderDiameterMm?: number;
+  /**
+   * How the blocks get to their places: printed on a base, set through a stencil, or by the paper
+   * template and the table, which every kit has. Default paper.
+   */
+  readonly placing?: Placing;
   /** Blank border round the board on `template.svg`, mm. */
   readonly templateMarginMm?: number;
 }
@@ -70,7 +86,9 @@ export interface BuildKitOptions {
 /** What the kit will be, cheap enough to show before the download. */
 export interface KitSummary {
   readonly blocks: number;
+  /** All there is to print, but for what measures the lamp. */
   readonly plates: number;
+  readonly placing: PlacingSummary;
   readonly bedMm: { readonly width: number; readonly depth: number; readonly height: number };
   readonly filamentGrams: number;
   readonly paper: Paper;
@@ -89,6 +107,8 @@ interface KitLayout {
   readonly drawing: readonly Group[];
   readonly tiles: TileLayout;
   readonly problems: readonly KitProblem[];
+  /** The base or the stencils; null for paper. */
+  readonly sections: Drawing | null;
   readonly summary: KitSummary;
 }
 
@@ -121,7 +141,7 @@ function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
     marks.set(piece.id, part.notch === false ? null : orientationMark(scene, piece, part));
     heights.set(piece.id, pieceMaxHeight(scene, profile, piece));
   }
-  const nesting = nestParts(
+  const nested = nestParts(
     assembly.pieces.map((p) => ({
       id: p.id,
       footprint: footprints.get(p.id) ?? p.footprint,
@@ -129,11 +149,19 @@ function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
     })),
     options.bed,
   );
-  const problems = nestingProblems(nesting, heights);
   const placement = placementTable(assembly, marks);
   const holderDiameterMm = options.holderDiameterMm ?? DEFAULT_HOLDER_DIAMETER_MM;
   const mounting = options.mounting ?? 'board';
-  const measuring = measuringParts(scene, mounting, holderDiameterMm, nesting.bed);
+  const measuring = measuringParts(scene, mounting, holderDiameterMm, nested.bed);
+  const { summary: placing, drawing: sections } = layoutPlacing(assembly, {
+    asked: options.placing ?? 'paper',
+    footprints,
+    bed: nested.bed,
+    openingMm: holderDiameterMm / 2,
+    ringHalfMm: measuring.ring?.halfMm ?? null,
+  });
+  const nesting = sections ? nestSections(sections, nested) : nested;
+  const problems = nestingProblems(nesting, heights);
   const drawing = templateDrawing({
     assembly,
     footprints,
@@ -155,6 +183,7 @@ function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
     problems,
     holderDiameterMm,
     measuring,
+    placing,
     ...(options.project ? { project: options.project } : {}),
   });
   const { width, depth, height } = nesting.bed;
@@ -168,11 +197,14 @@ function layoutKit(assembly: Assembly, options: BuildKitOptions): KitLayout {
     drawing,
     tiles,
     problems,
+    sections,
     summary: {
       blocks: assembly.pieces.length,
-      plates: nesting.plateCount,
+      // A stencil takes a plate of its own beside the one with its blocks.
+      plates: nesting.plateCount + (placing.way === 'stencil' ? placing.sections : 0),
+      placing,
       bedMm: { width, depth, height },
-      filamentGrams: assembly.metrics.filamentGrams,
+      filamentGrams: assembly.metrics.filamentGrams + placing.grams,
       paper: tiles.paper,
       templatePages: tiles.pageCount,
       problems,
@@ -188,11 +220,16 @@ export function summariseKit(assembly: Assembly, options: BuildKitOptions = {}):
 /** Everything `makeKit` derives, before serialising; useful for previews and tests. */
 export function planKit(assembly: Assembly, options: BuildKitOptions = {}): KitPlan {
   const part = partOptions(options);
+  const layout = layoutKit(assembly, options);
   const meshes = new Map<number, TriangleMesh>();
   for (const piece of assembly.pieces) {
-    meshes.set(piece.id, partMesh(assembly.scene, assembly.profile, piece, part));
+    const mesh = partMesh(assembly.scene, assembly.profile, piece, part);
+    const ring = layout.footprints.get(piece.id);
+    // Set through a stencil, a block has to be told from the others once it is off its plate.
+    const numbered = layout.summary.placing.way === 'stencil' && ring;
+    meshes.set(piece.id, numbered ? numberedBlock(piece.id, ring, mesh) : mesh);
   }
-  return { ...layoutKit(assembly, options), meshes };
+  return { ...layout, meshes };
 }
 
 /** The kit's files, with the problems the app should show beside them. */
@@ -210,6 +247,8 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
   const marksOf = (id: number): PlateMarks =>
     points.get(id) ?? { at: { x: 0, y: 0 }, farCorner: { x: 0, y: 0 } };
   const byId = new Map(manifest.pieces.map((p) => [p.id, p]));
+  const { sections } = plan;
+  const accuracy: Accuracy | null = sections && accuracyOf(sections);
   const words = guide({
     assembly,
     manifest,
@@ -222,13 +261,17 @@ export function makeKit(assembly: Assembly, options: BuildKitOptions = {}): Kit 
       ...marksOf(p.id),
     })),
     measuring: plan.measuring,
+    placed: sections && accuracy && { drawing: sections, accuracy },
   });
   const files: ExportedFile[] = [
     { name: 'guide.html', content: words.html, mime: 'text/html' },
     { name: 'guide.md', content: words.markdown, mime: 'text/markdown' },
     ...measuringFiles(plan.measuring),
   ];
-  for (let plate = 1; plate <= nesting.plateCount; plate++) {
+  if (sections) files.push(...sectionFiles(sections, plan.meshes));
+  // On a base the blocks are printed with it.
+  const plates = manifest.placing.way === 'base' ? 0 : nesting.plateCount;
+  for (let plate = 1; plate <= plates; plate++) {
     const ids = nesting.placements.filter((p) => p.plate === plate).map((p) => String(p.id));
     files.push({
       name: `plate-${String(plate)}.stl`,
@@ -306,6 +349,7 @@ export function buildKit(assembly: Assembly, options: BuildKitOptions = {}): Exp
 export type { KitManifest, ManifestPiece } from './manifest';
 export type { PartOptions } from './parts';
 export type { BlockPlacement } from './placement';
+export type { NoPlacing, Placing, PlacingSummary } from './placing';
 export type { NestOptions, Nesting, Placement } from './plate';
 export type { BlockTooBig, KitProblem } from './problems';
 export type { Mounting } from './template';

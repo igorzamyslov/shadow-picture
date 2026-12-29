@@ -25,6 +25,15 @@ New entries go under "Unreleased" until a version is cut.
 - **A check of the finished shadow.** The guide says how wide and high the shadow should be, and what
   to change first when it is not.
 
+- **Blocks that are in their places already.** The kit prints the blocks standing on a thin base. On
+  a small printer the base comes in sections with tongues and pockets, and arrows that go to the two
+  lines through the lamp.
+- **Stencils**, if you want no base: numbered frames with a hole for every block. Glue the blocks
+  through them and lift them off.
+- **How to place the blocks** under "Blocks" chooses between a base, stencils and paper. The paper
+  template and the table stay in every kit. Where a base or stencils cannot be printed or
+  would come in too many sections, the app says why and the kit is the paper one.
+
 ### Changed
 
 - The guide for a small picture round a big fitting starts with the paper template, and the table in

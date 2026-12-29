@@ -19,7 +19,7 @@ export const CLUSTER_ZONE_FACTOR = 1.15;
 const SHELL_MM = 1.2;
 const SKIN_MM = 0.8;
 const INFILL = 0.15;
-const PLA_G_PER_MM3 = 1.24e-3;
+export const PLA_G_PER_MM3 = 1.24e-3;
 
 export interface MetricsInput {
   readonly scene: Scene;

@@ -8,6 +8,7 @@ import { type Assembly, type PieceRole, type Ring, type Vec2 } from '../core/typ
 import { type MeasuringParts } from '../core/centreRing';
 import { type OrientationMark } from './parts';
 import { type BlockPlacement, type PolarPosition } from './placement';
+import { type PlacingSummary } from './placing';
 import { type Nesting } from './plate';
 import { type KitProblem } from './problems';
 import { type Mounting } from './template';
@@ -78,7 +79,10 @@ export interface KitManifest {
   /** The centre ring: half its side and the radius of its rim; null without one. */
   readonly centreRing: { readonly halfMm: number; readonly rimMm: number } | null;
   readonly bed: Nesting['bed'];
+  /** Plates with blocks on them; on a base, its sections. */
   readonly plates: number;
+  /** How the blocks get to their places, and what that takes. */
+  readonly placing: PlacingSummary;
   /** The kit has a `project.json` the app can open. */
   readonly hasProject: boolean;
   readonly problems: readonly KitProblem[];
@@ -99,6 +103,7 @@ export interface ManifestInput {
   readonly mounting: Mounting;
   readonly placement: readonly BlockPlacement[];
   readonly problems: readonly KitProblem[];
+  readonly placing: PlacingSummary;
   readonly project?: { readonly settings: unknown; readonly seed: number };
 }
 
@@ -179,6 +184,7 @@ export function buildManifest(input: ManifestInput): KitManifest {
     centreRing: ring ? { halfMm: ring.halfMm, rimMm: round(ring.rimMm) } : null,
     bed: nesting.bed,
     plates: nesting.plateCount,
+    placing: { ...input.placing, grams: round(input.placing.grams, 1) },
     hasProject: project !== undefined,
     problems: input.problems,
     pieces,

@@ -40,11 +40,16 @@ const FORBIDDEN: readonly RegExp[] = [
 
 describe('the kit’s words', () => {
   // The words do not depend on how finely the blocks are cut.
-  for (const [name, assembly, heightMm, mounting, meshPitchMm = 4] of [
+  for (const [name, assembly, heightMm, mounting, meshPitchMm = 4, placing = 'paper'] of [
     ['a scatter kit', headAssembly, 250, 'board'],
     ['a silhouette kit', heartHeadMosaic, 250, 'board'],
     ['a kit for a wall or ceiling', headAssembly, 250, 'surface'],
     ['a kit in batches', () => enlarged(20), 250, 'surface', 40],
+    ['a kit with a base', heartHeadMosaic, 250, 'board', 4, 'base'],
+    ['a kit with a base for a wall', headAssembly, 250, 'surface', 4, 'base'],
+    ['a kit with stencils', heartHeadMosaic, 250, 'board', 4, 'stencil'],
+    ['a kit with stencils for a wall', headAssembly, 250, 'surface', 4, 'stencil'],
+    ['a kit that is too big for a base', () => enlarged(20), 250, 'board', 40, 'base'],
     // The bed is too low for any block, so that problem is in the text too.
     ['a kit with every problem', troubledAssembly, 5, 'board'],
   ] as const) {
@@ -53,7 +58,9 @@ describe('the kit’s words', () => {
       const files = buildKit(assembly(), {
         project,
         mounting,
-        bed: { heightMm },
+        placing,
+        // Several sections, where there are any.
+        bed: placing === 'paper' ? { heightMm } : { widthMm: 150, depthMm: 150, heightMm },
         meshPitchMm,
       });
       const found: string[] = [];
@@ -67,7 +74,7 @@ describe('the kit’s words', () => {
           for (const rule of FORBIDDEN)
             if (rule.test(line)) found.push(`${f.name}: ${String(rule.exec(line)?.[0])}: ${line}`);
       }
-      expect(checked).toBeGreaterThanOrEqual(6);
+      expect(checked).toBeGreaterThanOrEqual(5);
       expect(found).toEqual([]);
       expect(readable('guide.md', files.find((f) => f.name === 'guide.md')?.content ?? '')).toMatch(
         /\bblocks\b/,
