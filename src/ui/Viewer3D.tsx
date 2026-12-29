@@ -7,7 +7,7 @@
 
 import { type JSX, useEffect, useRef } from 'react';
 import { type RasterImage } from '../core/raster';
-import { type Assembly, type Scene, type Vec2 } from '../core/types';
+import { type Assembly, type Scene } from '../core/types';
 import { prefersReducedMotion, readToken, type Scheme } from './theme';
 import { SCENE_TOKENS, type SceneColors, type ViewerEngine, createViewer } from './viewerEngine';
 
@@ -17,8 +17,6 @@ export interface Viewer3DProps {
   readonly assembly: Assembly | null;
   readonly litBoard: RasterImage | null;
   readonly lampOn: boolean;
-  /** Set when a click on the board should place the lamp. */
-  readonly onBoardClick: ((p: Vec2) => void) | null;
   /** The page's scheme: the unlit room takes the page's colour. */
   readonly scheme: Scheme;
   /** Bumped to put the camera back where it started. */
@@ -32,7 +30,6 @@ export function Viewer3D({
   assembly,
   litBoard,
   lampOn,
-  onBoardClick,
   scheme,
   resetCount,
   onFail,
@@ -82,10 +79,6 @@ export function Viewer3D({
   useEffect(() => {
     engineRef.current?.setLampOn(lampOn);
   }, [lampOn]);
-
-  useEffect(() => {
-    engineRef.current?.setBoardClick(onBoardClick);
-  }, [onBoardClick]);
 
   // The scene's colours are tokens: read again whenever the scheme changes (theme.ts paints the new
   // scheme in a layout effect, before this runs).

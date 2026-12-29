@@ -8,14 +8,14 @@ import { type Mask, gridAtResolution, resampleMask } from '../core/raster';
 import { solverPitchFor } from '../core/scale';
 import { clusterPositionFor } from '../core/sizes';
 import { DEFAULT_CLUSTER_SIZE, type SolveOptions } from '../core/solve';
-import { type Scene } from '../core/types';
+import { type Scene, type Vec2 } from '../core/types';
 import { maskToDataUrl } from '../io/imageLoader';
 import { type PictureView } from './ImageDrop';
 import { type LampProblem, lampProblems } from './lampRules';
 import { type Picture, THUMB_PX } from './picture';
 import { boardMask, fitMask } from './pictures';
 import { type Prepared, prepare } from './prepare';
-import { type SilhouetteSpot, silhouetteSpot } from './silhouettePlace';
+import { type LampSpot, pictureSpot, silhouetteSpot, spotFromBoard } from './lampSpots';
 import { type Settings, sceneOf, silhouetteCluster, usableBed } from './settings';
 import { type SolverState } from './useSolver';
 import { INPUTS_OF, type Work } from './work';
@@ -57,6 +57,12 @@ function usePictureView(
   }, [picture, prepared, canTrim]);
 }
 
+/** A lamp held in an image, and where it would go from another place asked for. */
+export interface PlacedLamp {
+  readonly spot: LampSpot;
+  readonly snap: (asked: Vec2) => LampSpot;
+}
+
 export interface SolveInputs {
   readonly preparedPicture: Prepared | null;
   readonly pictureView: PictureView | null;
@@ -67,8 +73,8 @@ export interface SolveInputs {
   readonly lampProblem: LampProblem | undefined;
   /** A picture without a shape: nothing is worked out from it. */
   readonly blank: 'picture' | 'silhouette' | null;
-  /** The lamp's place in the silhouette, while the person's; null while the app chooses. */
-  readonly spot: SilhouetteSpot | null;
+  /** The lamp's places while they are the person's; null while the app chooses. */
+  readonly spots: Record<'picture' | 'silhouette', PlacedLamp | null>;
   /** What the solver is asked, or null while there is nothing to ask. */
   readonly options: SolveOptions | null;
 }
@@ -125,6 +131,27 @@ export function useSolveInputs(
   );
 
   const { pieces, seed, autoLamp } = settings;
+  const spots = useMemo(
+    () => ({
+      // As it was given, wherever that is: a hole that is cut does not move because a kit is opened.
+      picture:
+        target?.data.includes(1) && !autoLamp
+          ? {
+              spot: { at: spotFromBoard(scene.lamp, scene.board), moved: false },
+              snap: (asked: Vec2): LampSpot => pictureSpot(asked, target, scene),
+            }
+          : null,
+      silhouette:
+        spot && silhouetteMask && silhouetteBoard
+          ? {
+              spot,
+              snap: (asked: Vec2): LampSpot =>
+                silhouetteSpot(asked, silhouetteMask, silhouetteBoard, scene),
+            }
+          : null,
+    }),
+    [target, autoLamp, scene, spot, silhouetteMask, silhouetteBoard],
+  );
   const { bedWidthMm, bedDepthMm, bedHeightMm } = settings;
   const mosaicClusterSize = silhouetteCluster(settings);
   // Lamp fields that do not go together cannot be solved: they wait for the person, with the fix.
@@ -191,7 +218,7 @@ export function useSolveInputs(
     target,
     lampProblem,
     blank,
-    spot,
+    spots,
     options,
   };
 }

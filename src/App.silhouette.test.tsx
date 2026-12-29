@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** What a person may say of the silhouette: its size, and the lamp's place in it. See `App.testutil.tsx`. */
+/** The silhouette's size, and the lamp's place in the picture and in the silhouette. See `App.testutil.tsx`. */
 
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -97,6 +97,72 @@ describe('the largest silhouette size', () => {
   });
 });
 
+const IN_PICTURE = 'Where the lamp goes in the picture';
+/** The field for one image. */
+const spotField = (kind: 'picture' | 'silhouette'): HTMLElement => {
+  const group = host.querySelector<HTMLElement>(`[aria-label="The lamp in the ${kind}"]`);
+  if (!group) throw new Error(`no lamp in the ${kind}`);
+  return group;
+};
+const said = (kind: 'picture' | 'silhouette'): string =>
+  spotField(kind).querySelector('[role="status"]')?.textContent ?? '';
+/** Press at a share of the image's width and height, from its top left. */
+async function clickAt(kind: 'picture' | 'silhouette', x: number, y: number): Promise<void> {
+  const image = spotField(kind).querySelector('img');
+  if (!image) throw new Error('nothing to click');
+  vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 200, 100));
+  await act(async () => {
+    image.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, clientX: 10 + 200 * x, clientY: 20 + 100 * y }),
+    );
+    await Promise.resolve();
+  });
+}
+
+describe("the lamp's place in the picture", () => {
+  it('starts at the spot the app found, and moves by keyboard, in percent or mm, and by click', async () => {
+    await opened();
+    const { width, height } = lastOptions().scene.board;
+    await fix(IN_PICTURE);
+    const start = (await settledRequest()).options;
+    expect(start.autoLamp).toBe(false);
+    // Where the solve shown has it (`App.testutil`).
+    expect(start.scene.lamp.x).not.toBe(0);
+    const across = Number(field('Across the picture').value);
+    expect(across).toBeCloseTo((100 * start.scene.lamp.x) / width, 1);
+    expect(said('picture')).toBe('');
+
+    await type('Across the picture', '8 mm');
+    expect((await settledRequest()).options.scene.lamp.x).toBeCloseTo(8, 1);
+    expect(field('Across the picture').value).toBe(String(Math.round(80000 / width) / 100));
+
+    await clickAt('picture', 0.52, 0.45);
+    const { lamp } = (await settledRequest()).options.scene;
+    expect(lamp.x).toBeCloseTo(0.02 * width, 1);
+    expect(lamp.y).toBeCloseTo(0.05 * height, 1);
+    await press(`Back to Best spot for ${IN_PICTURE}`);
+    expect((await settledRequest()).options.autoLamp).toBe(true);
+  });
+
+  it('goes to the nearest place that hides the bulb, and says so until it is moved again', async () => {
+    await opened();
+    await fix(IN_PICTURE);
+    await clickAt('picture', 0, 0);
+    expect(said('picture')).toContain('the nearest place where it can');
+    const { width } = lastOptions().scene.board;
+    expect((await settledRequest()).options.scene.lamp.x).toBeGreaterThan(-width / 2 + 20);
+    await clickAt('picture', 0.52, 0.45);
+    expect(said('picture')).toBe('');
+  });
+
+  it('is asked in the same words without a silhouette', async () => {
+    await opened();
+    await press('Remove silhouette');
+    await fix('Where the lamp goes');
+    expect(spotField('picture').querySelector('img')).not.toBeNull();
+  });
+});
+
 describe("the lamp's place in the silhouette", () => {
   it('holds the spot the app found, and moves by keyboard and by click', async () => {
     await opened();
@@ -113,13 +179,7 @@ describe("the lamp's place in the silhouette", () => {
     await type('Across the silhouette', '0');
     expect((await settledRequest()).options.silhouetteLamp?.x).toBeCloseTo(mask.width / 2, 0);
 
-    const picture = host.querySelector<HTMLElement>('.spot img');
-    if (!picture) throw new Error('nothing to click');
-    vi.spyOn(picture, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 200, 100));
-    await act(async () => {
-      picture.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 130, clientY: 60 }));
-      await Promise.resolve();
-    });
+    await clickAt('silhouette', 0.6, 0.4);
     expect(field('Across the silhouette').value).toBe('10');
     expect(field('Up the silhouette').value).toBe('10');
     // One click is one step back.
@@ -133,11 +193,10 @@ describe("the lamp's place in the silhouette", () => {
   it('says so when the bulb cannot hide there', async () => {
     await opened();
     await fix(IN_SILHOUETTE);
-    expect(host.querySelector('.spot-field [role="status"]')?.textContent).toBe('');
+    expect(said('silhouette')).toBe('');
     await type('Across the silhouette', '50');
-    expect(host.querySelector('.spot-field [role="status"]')?.textContent).toContain(
-      'the nearest place where it can',
-    );
+    expect(said('silhouette')).toContain('the nearest place where it can');
+    expect(Number(field('Across the silhouette').value)).toBeLessThan(45);
   });
 
   it('is one for this silhouette: another gets its own best one', async () => {

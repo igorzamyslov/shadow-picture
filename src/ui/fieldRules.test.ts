@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkLength, checkNumber, piecesWords } from './fieldRules';
+import { checkLength, checkNumber, checkShare, piecesWords } from './fieldRules';
 
 describe('checkNumber', () => {
   it('keeps a value inside the range, with a comma as the decimal point', () => {
@@ -18,6 +18,18 @@ describe('checkNumber', () => {
     });
     expect(checkNumber('', 150, 1200, 'mm')).toEqual({ ok: false, message: 'Enter a number.' });
     expect(checkNumber('abc')).toMatchObject({ ok: false });
+  });
+});
+
+describe('checkShare', () => {
+  it('takes a percentage, or a length of the whole', () => {
+    const share = (text: string) => checkShare(text, 400, -50, 50);
+    expect(share('-12,5')).toEqual({ ok: true, value: -12.5 });
+    expect(share('40 mm')).toEqual({ ok: true, value: 10 });
+    expect(share('-4cm')).toEqual({ ok: true, value: -10 });
+    expect(share('10 %')).toMatchObject({ ok: false });
+    expect(share('60')).toMatchObject({ message: 'Must be between -50 and 50 %.' });
+    expect(share('30 cm')).toMatchObject({ message: 'Must be between -200 mm and 200 mm.' });
   });
 });
 

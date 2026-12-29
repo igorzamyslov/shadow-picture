@@ -14,7 +14,6 @@
 
 import { type JSX, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { type Vec2 } from './core/types';
 import { Controls } from './ui/Controls';
 import { EmptyState } from './ui/EmptyState';
 import { PRINTER_ID, thresholdId } from './ui/fieldRules';
@@ -48,11 +47,12 @@ import {
   printerOf,
   usableBed,
 } from './ui/settings';
-import { heldInSilhouette, spotFromRaster } from './ui/silhouettePlace';
+import { silhouetteLampAt, spotFromRaster } from './ui/lampSpots';
 import { ResetView, Stage, type StageView } from './ui/Stage';
 import { StageNotes } from './ui/StageNotes';
 import { type FailureFix, bigPrint, failureWords, summarise } from './ui/summary';
 import { useScheme } from './ui/theme';
+import { coarsePointer } from './ui/pointer';
 import { useLate, useSeconds } from './ui/timing';
 import { useFileDrop } from './ui/useFileDrop';
 import { type FileKind, useFilePickers } from './ui/useFilePickers';
@@ -93,11 +93,6 @@ const BLANK_WORDS: Readonly<
   },
 };
 
-/** A touch screen turns and zooms with fingers, not a wheel. */
-function coarsePointer(): boolean {
-  return globalThis.matchMedia('(pointer: coarse)').matches;
-}
-
 export function App(): JSX.Element {
   const history = useHistory(firstWork);
   const { change, undo, redo, canUndo, canRedo } = history;
@@ -135,7 +130,7 @@ export function App(): JSX.Element {
     settings,
     solver,
   );
-  const { lampProblem, blank, options, spot } = inputs;
+  const { lampProblem, blank, options, spots } = inputs;
 
   /** Where the lamp is in this picture; null while nothing is worked out for it. */
   const { result } = solver;
@@ -171,7 +166,7 @@ export function App(): JSX.Element {
         const next = changeSettings(was, {
           ...p,
           ...(holds ? (place ? heldAt(place) : { autoLamp: true }) : {}),
-          ...(holdsIn ? (placeIn ? heldInSilhouette(placeIn) : { autoSilhouetteLamp: true }) : {}),
+          ...(holdsIn ? (placeIn ? silhouetteLampAt(placeIn) : { autoSilhouetteLamp: true }) : {}),
         });
         const same = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === was[k]);
         return same ? w : { ...w, design: designOf(next) };
@@ -181,16 +176,10 @@ export function App(): JSX.Element {
   );
   /** A field's own change: nudging one slider or number is one step back, not twenty. */
   const patchField = useCallback(
-    (p: Partial<Design>): void => {
-      const numbers = Object.values(p).every((v) => typeof v === 'number');
-      patch(p, numbers ? Object.keys(p).join() : undefined);
-    },
-    [patch],
-  );
-
-  const placeLamp = useCallback(
-    (p: Vec2): void => {
-      patch({ lampX: Math.round(p.x), lampY: Math.round(p.y) });
+    (p: Partial<Design>, key?: string): void => {
+      const [only, ...more] = Object.entries(p);
+      const number = more.length === 0 && typeof only?.[1] === 'number' ? only[0] : undefined;
+      patch(p, key ?? number);
     },
     [patch],
   );
@@ -501,10 +490,6 @@ export function App(): JSX.Element {
   const notes = allNotes.filter((n) => !hiddenNotes.has(n.key));
   const view: StageView = no3d === null ? chosenView : 'flat';
   const flat = view === 'flat';
-  const placeWords = settings.autoLamp
-    ? ''
-    : `${coarse ? 'Tap' : 'Click'} the picture to place the lamp. `;
-
   // Where the next step is, whatever the rail is scrolled to: an error in it can be far off screen.
   const banner = FILE_KINDS.map((kind) => {
     const text = fileErrors[kind];
@@ -594,7 +579,6 @@ export function App(): JSX.Element {
                     assembly={shown?.assembly ?? null}
                     litBoard={shown?.litBoard ?? null}
                     lampOn={chosenView !== 'off'}
-                    onBoardClick={settings.autoLamp ? null : placeLamp}
                     scheme={scheme}
                     resetCount={resetCount}
                     onFail={(): void => {
@@ -610,19 +594,17 @@ export function App(): JSX.Element {
               scene={scene}
               assembly={shown?.assembly ?? null}
               picture={shown?.options.target ?? target}
-              onBoardClick={settings.autoLamp ? null : placeLamp}
             />
           )}
         </>
       }
       pill={(!lastAssembly || newPicture) && pending ? 'Working out the blocks…' : null}
       caption={
-        placeWords +
-        (flat
+        flat
           ? "The shadow straight on, with the picture's outline."
           : coarse
             ? 'Drag sideways to turn, pinch to zoom.'
-            : 'Drag to turn, scroll to zoom.')
+            : 'Drag to turn, scroll to zoom.'
       }
       controls={
         flat ? (
@@ -662,7 +644,7 @@ export function App(): JSX.Element {
       silhouetteMm={
         shownInputs?.silhouette === silhouette ? (lastAssembly?.report.silhouetteMm ?? null) : null
       }
-      spot={spot}
+      spots={spots}
       onPicture={loadPicture}
       onSilhouette={loadSilhouette}
       onClearSilhouette={removeSilhouette}

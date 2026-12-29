@@ -546,6 +546,15 @@ height, or typing one, fixes the lamp where the blocks shown have it; its place 
 with the picture. "Best spot" under More options lets it move again, and so does a new
 picture. Opening a kit does not fix it, because the same settings give the same place.
 
+**The lamp is placed on the image** (`ui/SpotField.tsx`), the same way in the picture and in the
+silhouette: a click on it in black and white, a drag of the marker, or two fields. It starts where
+the app had put it. Where the bulb cannot hide, the lamp goes to the nearest place where it can
+(`lampInPicture`, `lampInSilhouette`), at the moment it is placed: a place that a kit brings is
+left as it is. Places are in percent from the middle, as the silhouette has no size in mm until it
+is solved; the picture's fields also take a length, for a hole that is cut. The settings keep the
+picture's place in mm. The views only show: a click there would be a second way, and hard to aim
+in 3D.
+
 Pictures are dropped or pasted, shown as given and as a shadow, and prepared by the app
 (threshold, inversion, margins). Pictures and design share one undo history. The light's
 height follows the size until the person sets it (`followSize`). Settings persist in the

@@ -11,7 +11,7 @@
 
 import { type JSX, type ReactNode, useId, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { type NumberCheck, checkLength, checkNumber, formatNumber } from './fieldRules';
+import { type NumberCheck, checkLength, checkNumber, checkShare, formatNumber } from './fieldRules';
 import { lengthWords } from './words';
 
 export interface SliderProps {
@@ -124,6 +124,8 @@ export interface NumberFieldProps {
   readonly id?: string;
   /** The default: while the value differs, the field has a dot and "Back to <default>". */
   readonly fallback?: number;
+  /** For a percentage of something this long: a length is taken as well. */
+  readonly wholeMm?: number;
   /** The box may be empty, which is 0: what the app does then, in a word ("Automatic"). */
   readonly none?: string;
   /** For a default that moves: whether the value is the person's own, and the way back to following it. */
@@ -149,6 +151,7 @@ export function NumberField({
   id: givenId,
   fallback,
   none,
+  wholeMm,
   own,
   onCommit,
 }: NumberFieldProps): JSX.Element {
@@ -161,7 +164,9 @@ export function NumberField({
       ? { ok: true, value: 0 }
       : isLength
         ? checkLength(text, min, max)
-        : checkNumber(text, min, max, unit);
+        : wholeMm !== undefined && min !== undefined && max !== undefined
+          ? checkShare(text, wholeMm, min, max)
+          : checkNumber(text, min, max, unit);
   const words = (v: number): string =>
     none !== undefined && v === 0 ? '' : long ? lengthWords(v) : formatNumber(v);
   const draft = stored?.base === value ? stored : null;

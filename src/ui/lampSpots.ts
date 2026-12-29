@@ -1,13 +1,15 @@
 /**
- * The lamp's place in the silhouette, between the two ways it is said: the settings have it in
- * percent of the silhouette's own picture, from its middle and up, so that it stays the same part of
- * it at any size; the core has it in pixels of the board-sized raster the silhouette is fitted into
- * (`fitMask`), down from the top left.
+ * The lamp's place in the picture and in the silhouette, as the person sees both: in percent of the
+ * image, from its middle and up. The settings keep the one in the picture in mm, as a hole in a
+ * board is, and the one in the silhouette in percent, as its size is found only by the solve; the
+ * core has that one in pixels of the board-sized raster the silhouette is fitted into (`fitMask`),
+ * down from the top left.
  */
 
-import { type Mask } from '../core/raster';
 import { lampInSilhouette } from '../core/mosaic';
-import { type Scene, type Vec2 } from '../core/types';
+import { lampInPicture } from '../core/profile';
+import { type Mask } from '../core/raster';
+import { type BoardExtents, type Scene, type Vec2 } from '../core/types';
 import { type Design } from './settings';
 
 type Size = Pick<Mask, 'width' | 'height'>;
@@ -40,11 +42,14 @@ export function spotFromRaster({ x, y }: Vec2, picture: Size, raster: Size): Vec
   };
 }
 
-export interface SilhouetteSpot {
+export interface LampSpot {
   /** Where the lamp stands, in percent. */
   readonly at: Vec2;
   /** The bulb cannot hide where the person put it: `at` is the nearest place where it can. */
   readonly moved: boolean;
+}
+
+export interface SilhouetteSpot extends LampSpot {
   /** Where the person put it, as the core is told. */
   readonly asked: Vec2;
 }
@@ -63,18 +68,32 @@ export function silhouetteSpot(
   return { at: moved ? spotFromRaster(held, picture, silhouette) : spot, moved, asked };
 }
 
+/** Percent of the picture ↔ mm on the board. */
+export const spotOnBoard = ({ x, y }: Vec2, { width, height }: BoardExtents): Vec2 => ({
+  x: (x / 100) * width,
+  y: (y / 100) * height,
+});
+export const spotFromBoard = ({ x, y }: Vec2, { width, height }: BoardExtents): Vec2 => ({
+  x: (100 * x) / width,
+  y: (100 * y) / height,
+});
+
+/** This place in the picture, or the nearest to it that hides the bulb. `target` covers the board. */
+export function pictureSpot(spot: Vec2, target: Mask, scene: Scene): LampSpot {
+  const { board } = scene;
+  const asked = spotOnBoard(spot, board);
+  const { width, height } = target;
+  const held = lampInPicture({ width, height, board }, target, asked, scene);
+  const moved = held !== asked;
+  return { at: moved ? spotFromBoard(held, board) : spot, moved };
+}
+
+/** To this many steps in one, inside the image. */
 const within = (v: number, steps: number): number =>
   Math.max(-50, Math.min(50, Math.round(steps * v) / steps));
 
-/** The settings that put the lamp at a place pointed at. */
+/** The settings that put the lamp at a place in the silhouette, near enough that no block changes. */
 export const silhouetteLampAt = ({ x, y }: Vec2): Partial<Design> => ({
-  silhouetteLampX: within(x, 10),
-  silhouetteLampY: within(y, 10),
-});
-
-/** What fixes the lamp where it is in the silhouette now, near enough that no block changes. */
-export const heldInSilhouette = ({ x, y }: Vec2): Partial<Design> => ({
-  autoSilhouetteLamp: false,
   silhouetteLampX: within(x, 100),
   silhouetteLampY: within(y, 100),
 });

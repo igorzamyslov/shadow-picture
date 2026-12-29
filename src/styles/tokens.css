@@ -151,7 +151,7 @@
   --stage-pad-focus: 28px 40px;
   --row-min: 52px;
   --thumb-h: 120px; /* the picture field's two thumbnails */
-  --spot-max-h: 280px; /* the silhouette the lamp is placed on: large enough to aim at a part of it */
+  --spot-max-h: 280px; /* the image the lamp is placed on: large enough to aim at a part of it */
   --frame-min-h: 240px; /* the 3D frame never shrinks below a readable board */
   --frame-phone-max: 520px; /* a phone's 3D frame, at most */
   --drop-min-h: 220px; /* the first visit's drop area */

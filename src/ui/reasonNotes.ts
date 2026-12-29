@@ -178,7 +178,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
           }
         : {
             title: 'The lamp is not on the picture.',
-            text: 'No dark part of the picture is round the place you put it. Click a dark part of the picture, or let the app find the best spot.',
+            text: 'No dark part of the picture is round the place you put it. Move it to a dark part under More options, or let the app find the best spot.',
             action: BEST_SPOT,
           };
     case 'picture-too-small':

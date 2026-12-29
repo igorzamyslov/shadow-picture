@@ -3,9 +3,9 @@
  * the two differ. A plain 2D canvas, so it also stands in for the 3D view where that cannot be drawn.
  */
 
-import { type JSX, type MouseEvent, useEffect, useMemo, useRef } from 'react';
+import { type JSX, useEffect, useMemo, useRef } from 'react';
 import { type Mask, gridAtResolution } from '../core/raster';
-import { type Assembly, type Scene, type Vec2 } from '../core/types';
+import { type Assembly, type Scene } from '../core/types';
 import { type FlatColors, flatMarks, paintFlat, rgb } from './flat';
 import { boardMask, maskOutline } from './pictures';
 import { readToken } from './theme';
@@ -16,8 +16,6 @@ export interface FlatViewProps {
   readonly assembly: Assembly | null;
   /** The picture the result was made from, or the present one while there is none. */
   readonly picture: Mask | null;
-  /** Set when a click on the board should place the lamp. */
-  readonly onBoardClick: ((p: Vec2) => void) | null;
 }
 
 /** The canvas's longer side: sharp on a large screen, and still quick to fill. */
@@ -33,7 +31,7 @@ const readColors = (): FlatColors => ({
   spill: rgb(readToken('--scene-flat-spill')),
 });
 
-export function FlatView({ scene, assembly, picture, onBoardClick }: FlatViewProps): JSX.Element {
+export function FlatView({ scene, assembly, picture }: FlatViewProps): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { board } = assembly?.scene ?? scene;
   const marks = useMemo(
@@ -79,15 +77,6 @@ export function FlatView({ scene, assembly, picture, onBoardClick }: FlatViewPro
     ctx.stroke();
   }, [assembly, marks, outline, scale, width, height]);
 
-  const place = (event: MouseEvent<HTMLCanvasElement>): void => {
-    if (!onBoardClick) return;
-    const box = event.currentTarget.getBoundingClientRect();
-    onBoardClick({
-      x: ((event.clientX - box.left) / box.width - 0.5) * board.width,
-      y: (0.5 - (event.clientY - box.top) / box.height) * board.height,
-    });
-  };
-
   const found = [
     ...(marks && marks.leaks > 0 ? ['light inside the picture'] : []),
     ...(marks && marks.spills > 0 ? ['shadow outside it'] : []),
@@ -106,8 +95,6 @@ export function FlatView({ scene, assembly, picture, onBoardClick }: FlatViewPro
               ? ' Nothing to mark: the two match.'
               : ''
         }`}
-        data-places-lamp={onBoardClick ? 'true' : undefined}
-        onClick={place}
       />
     </div>
   );

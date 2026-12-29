@@ -14,7 +14,7 @@ import {
 } from '../core/scene';
 import { clusterRange, maxLampForBed, mosaicClusterFor, suggestLampHeight } from '../core/sizes';
 import { DEFAULT_PIECES } from '../core/solve';
-import { type PieceLimit, type Scene } from '../core/types';
+import { type PieceLimit, type Scene, type Vec2 } from '../core/types';
 import { BOARD_DEFAULT_MM } from './limits';
 
 /** What puts the blocks in their places: a printed base, stencils, or the paper template. */
@@ -179,11 +179,16 @@ export function changeSettings(s: Settings, patch: Partial<Settings>): Settings 
   );
 }
 
-/** What fixes the lamp where it is now: nothing about it moves the hole in a board any more. */
-export const heldAt = ({ x, y }: Scene['lamp']): Partial<Design> => ({
-  autoLamp: false,
+/** The settings that put the lamp at a place in the picture, mm from its centre. */
+export const lampAt = ({ x, y }: Vec2): Partial<Design> => ({
   lampX: tenth(x),
   lampY: tenth(y),
+});
+
+/** What fixes the lamp where it is now: nothing about it moves the hole in a board any more. */
+export const heldAt = (lamp: Scene['lamp']): Partial<Design> => ({
+  autoLamp: false,
+  ...lampAt(lamp),
 });
 
 /** What lets the app size the silhouette and choose the lamp's place in it. */

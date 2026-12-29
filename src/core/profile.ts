@@ -16,7 +16,9 @@ import {
   erode,
   gridAtResolution,
   mmPerPixel,
+  pixelToWorld,
   resampleMask,
+  worldToPixel,
 } from './raster';
 import { coarseScale, lampPitchFor } from './scale';
 import { keepOutRadius } from './scene';
@@ -396,6 +398,35 @@ export function lampEdgeMargin(scene: Scene): number {
 /** Distance from a pixel's centre to the board's nearest edge, mm. */
 export function boardEdgeDistance(grid: GridSpec, ix: number, iy: number): number {
   return mmPerPixel(grid) * (Math.min(ix, iy, grid.width - 1 - ix, grid.height - 1 - iy) + 0.5);
+}
+
+/**
+ * Where the lamp can stand in the picture, nearest to `at` (world mm): `at` itself where the dark
+ * hides the bulb there, else the nearest point where it does. Where the dark is too narrow
+ * everywhere, its deepest point. The board's edge does not count: a fitting may be near a corner,
+ * and only a lamp the app places itself keeps away from it (`lampEdgeMargin`).
+ */
+export function lampInPicture(grid: GridSpec, target: Mask, at: Vec2, scene: Scene): Vec2 {
+  const { width, height } = grid;
+  const depth = distanceTransform(target).data;
+  const need = keepOutRadius(scene) / mmPerPixel(grid);
+  const p = worldToPixel(grid, at);
+  const px = Math.max(0, Math.min(width - 1, Math.floor(p.x)));
+  const py = Math.max(0, Math.min(height - 1, Math.floor(p.y)));
+  if ((depth[py * width + px] ?? 0) >= need) return at;
+  let near = -1;
+  let far = Number.POSITIVE_INFINITY;
+  let deepest = 0;
+  for (const [i, d] of depth.entries()) {
+    if (d > (depth[deepest] ?? 0)) deepest = i;
+    const from = ((i % width) + 0.5 - p.x) ** 2 + (Math.floor(i / width) + 0.5 - p.y) ** 2;
+    if (d >= need && from < far) {
+      far = from;
+      near = i;
+    }
+  }
+  const to = near < 0 ? deepest : near;
+  return pixelToWorld(grid, to % width, Math.floor(to / width));
 }
 
 /** One raster of the picture the lamp's place is looked for on. */

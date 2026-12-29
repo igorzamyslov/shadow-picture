@@ -26,6 +26,9 @@ export const thresholdId = (kind: 'picture' | 'silhouette'): string => `${kind}-
 /** The printer's field, so that a note and the Download dialog can lead to it. */
 export const PRINTER_ID = 'printer';
 
+/** A place in an image, in percent from its middle: 50 is its edge. */
+export const SPOT: Range = { min: -50, max: 50 };
+
 /** What each field allows, and so what a stored setting must be inside to be taken back. */
 export const RANGES = {
   pieces: { min: 0, max: 1 },
@@ -39,22 +42,9 @@ export const RANGES = {
   fittingMm: { min: 2 * SOCKET_KEEP_OUT_MM, max: 400 },
   // Smaller than the room for that lamp holder none can be. 0, which stands for none, is allowed too.
   silhouetteMaxMm: { min: 2 * SOCKET_KEEP_OUT_MM, max: BOARD_MAX_MM },
-  silhouetteLampX: { min: -50, max: 50 },
-  silhouetteLampY: { min: -50, max: 50 },
+  silhouetteLampX: SPOT,
+  silhouetteLampY: SPOT,
 } as const satisfies Partial<Record<keyof Settings, Range>>;
-
-/**
- * How far from the centre the lamp can stand along one side of the board, in whole millimetres,
- * which is what a click on the board and the fields give.
- */
-export function lampReach(boardSideMm: number): Range {
-  const half = Math.floor(boardSideMm / 2);
-  return { min: -half, max: half };
-}
-
-export function clampTo(value: number, { min, max }: Range): number {
-  return Math.max(min, Math.min(max, value));
-}
 
 /** A number as a field shows it: at most two decimals, no trailing zeros. */
 export function formatNumber(v: number): string {
@@ -156,6 +146,20 @@ export function checkLength(text: string, min?: number, max?: number): NumberChe
     ok: false,
     message: `${range} For ${formatNumber(number)} ${meant}, type the ${meant} too, or ${inMm}.`,
   };
+}
+
+/**
+ * A share of something `wholeMm` long, in percent, typed as such or as a length with its unit:
+ * "10" and "40 mm" are the same of 400 mm.
+ */
+export function checkShare(text: string, wholeMm: number, min: number, max: number): NumberCheck {
+  const length = /[a-z"'′″’”]\s*$/i.test(text) ? checkLength(text) : null;
+  if (length === null) return checkNumber(text, min, max, '%');
+  if (!length.ok) return length;
+  const value = (100 * length.value) / wholeMm;
+  if (value >= min && value <= max) return { ok: true, value };
+  const end = (share: number): string => lengthWords((share / 100) * wholeMm);
+  return { ok: false, message: `Must be between ${end(min)} and ${end(max)}.` };
 }
 
 /** The blocks slider's value in words, for a screen reader. */

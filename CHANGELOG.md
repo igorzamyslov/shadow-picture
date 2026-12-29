@@ -17,13 +17,17 @@ New entries go under "Unreleased" until a version is cut.
   along its longer side, or leave it empty and the app chooses. If the bulb needs a larger one to hide
   behind, or the limit may cost the match, a note says so and offers a change.
 - **Where the lamp goes in the silhouette**, beside its place in the picture. Choose "Fixed place" and
-  click the silhouette, or type the place. Where the bulb cannot hide, the lamp takes the nearest place
-  where it can.
+  the lamp is marked where the app had put it.
 - **The size of the silhouette** is said beside the number of blocks.
 - **A word on soft edges**, when the shadow's edge is wide for the size of the picture.
 
 ### Changed
 
+- **Place the lamp on the image itself.** With "Fixed place", "More options" shows the picture in black
+  and white with the lamp marked on it: click it, drag the lamp, or type the place. The silhouette has
+  the same. Where the bulb cannot hide, the lamp takes the nearest place where it can. A place is typed
+  in percent from the middle; in the picture a distance does as well, like 40 mm. Clicking the 3D view
+  or the flat view no longer moves the lamp.
 - When a silhouette leaves parts of the outline out of reach and you fixed the lamp's place, the note
   offers the best spot.
 - Kits keep the two new settings. Kits and settings from before still open and give the same blocks.

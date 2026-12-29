@@ -190,8 +190,10 @@ describe('a lamp that cannot work', () => {
     await solvedExample();
     await press(/^More options/);
     await press('Fixed place');
-    await type('Across', '900');
+    await type('Across the picture', '900 mm');
     expect(host.textContent).toContain('Must be between -200 mm and 200 mm.');
+    await type('Across the picture', '51');
+    expect(host.textContent).toContain('Must be between -50 and 50 %.');
   });
 });
 

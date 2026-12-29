@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { type RasterImage } from '../core/raster';
-import { type Assembly, type Scene, type Vec2 } from '../core/types';
+import { type Assembly, type Scene } from '../core/types';
 import { previewPositions } from './previewMesh';
 
 const FOV_DEG = 30;
@@ -100,7 +100,6 @@ export interface ViewerEngine {
   readonly setAssembly: (assembly: Assembly | null) => void;
   readonly setLitBoard: (image: RasterImage | null) => void;
   readonly setLampOn: (on: boolean) => void;
-  readonly setBoardClick: (handler: ((p: Vec2) => void) | null) => void;
   /** The scene's colours, from the tokens; again on a change of scheme. */
   readonly setColors: (colors: SceneColors) => void;
   /** Back to the camera the view opened with. */
@@ -449,34 +448,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     requestRender();
   }
 
-  // --- click on the board (manual lamp placement) -------------------------
-  let clickHandler: ((p: Vec2) => void) | null = null;
-  let downAt: { x: number; y: number } | null = null;
-  const raycaster = new THREE.Raycaster();
-  const onDown = (e: PointerEvent): void => {
-    downAt = { x: e.clientX, y: e.clientY };
-  };
-  const onUp = (e: PointerEvent): void => {
-    const start = downAt;
-    downAt = null;
-    // A drag is an orbit, not a click.
-    if (!clickHandler || !start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
-    const rect = renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      -((e.clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    raycaster.setFromCamera(ndc, camera);
-    const hit = raycaster.intersectObject(board, false)[0];
-    if (!hit) return;
-    const { width, height } = boardSize;
-    if (Math.abs(hit.point.x) <= width / 2 && Math.abs(hit.point.y) <= height / 2) {
-      clickHandler({ x: hit.point.x, y: hit.point.y });
-    }
-  };
-  renderer.domElement.addEventListener('pointerdown', onDown);
-  renderer.domElement.addEventListener('pointerup', onUp);
-
   // --- keyboard: the canvas is a tab stop ----------------------------------
   // Arrows turn the board about its centre, + and − zoom, 0 puts the camera back.
   const spherical = new THREE.Spherical();
@@ -569,10 +540,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
       lampOn = on;
       applyLampState();
     },
-    setBoardClick: (handler): void => {
-      clickHandler = handler;
-      renderer.domElement.style.cursor = handler ? 'crosshair' : '';
-    },
     setColors: (next: SceneColors): void => {
       const read = (css: string, was: THREE.Color): THREE.Color =>
         css === '' ? was : new THREE.Color(css);
@@ -603,8 +570,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
       controls.removeEventListener('change', requestRender);
       controls.removeEventListener('start', onStart);
       observer.disconnect();
-      renderer.domElement.removeEventListener('pointerdown', onDown);
-      renderer.domElement.removeEventListener('pointerup', onUp);
       renderer.domElement.removeEventListener('keydown', onKey);
       controls.dispose();
       world.traverse((obj) => {

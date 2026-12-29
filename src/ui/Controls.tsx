@@ -14,7 +14,7 @@ import { type JSX, type ReactNode, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { type Scene } from '../core/types';
 import { BackTo, ChangedDot, NumberField, Slider } from './Fields';
-import { RANGES, clampTo, lampReach, piecesWords } from './fieldRules';
+import { RANGES, piecesWords } from './fieldRules';
 import { ImageDrop, type PictureView } from './ImageDrop';
 import { Button } from './kit/Button';
 import { Disclosure } from './kit/Disclosure';
@@ -31,11 +31,13 @@ import {
   type Printer,
   type Settings,
   changedCount,
+  lampAt,
 } from './settings';
-import { type SilhouetteSpot } from './silhouettePlace';
-import { SilhouetteSpotField } from './SilhouetteSpot';
+import { silhouetteLampAt, spotOnBoard } from './lampSpots';
+import { SpotField } from './SpotField';
 import { sizeWords } from './summary';
 import { type FileKind } from './useFilePickers';
+import { type SolveInputs } from './useSolveInputs';
 
 const PLACINGS = [
   { value: 'base', label: 'On a base' },
@@ -58,15 +60,16 @@ export interface ControlsProps {
   readonly settings: Settings;
   /** The board, as wide and high as the picture makes it, and the lamp on it. */
   readonly scene: Scene;
-  readonly onChange: (patch: Partial<Design>) => void;
+  /** Changes under one `key` in quick succession are one step back. */
+  readonly onChange: (patch: Partial<Design>, key?: string) => void;
   /** The printer is this browser's, not the picture's: Undo and a kit leave it alone. */
   readonly onPrinter: (patch: Partial<Printer>) => void;
   readonly picture: PictureView | null;
   readonly silhouette: PictureView | null;
   /** How large the silhouette came out; null while that is not known. */
   readonly silhouetteMm: { readonly width: number; readonly height: number } | null;
-  /** The lamp's place in the silhouette, while it is fixed. */
-  readonly spot: SilhouetteSpot | null;
+  /** The lamp's places, while they are fixed. */
+  readonly spots: SolveInputs['spots'];
   readonly onPicture: (file: File) => void;
   readonly onSilhouette: (file: File) => void;
   /** A file dropped on a field that is not a picture. */
@@ -269,10 +272,8 @@ function ChoiceSetting<T extends string>(props: {
 function MoreOptions(props: ControlsProps & { readonly picture: PictureView }): JSX.Element {
   const { settings, scene, picture, silhouette, onChange } = props;
   const lampRef = useRef<HTMLDivElement | null>(null);
-  const reachX = lampReach(scene.board.width);
-  const reachY = lampReach(scene.board.height);
   const formed = silhouette && !silhouette.blank ? silhouette : null;
-  const { silhouetteMm } = props;
+  const { silhouetteMm, spots } = props;
   const morePieces = settings.pieces !== DEFAULT_SETTINGS.pieces;
   return (
     <>
@@ -402,32 +403,17 @@ function MoreOptions(props: ControlsProps & { readonly picture: PictureView }): 
             Fix it when the hole is cut already, or when a fitting is near a corner.
           </p>
         ) : (
-          <>
-            <p className="opt-hint">
-              The lamp stays here whatever else you change. Click the picture in the view to move
-              it, or type where (0, 0 is the centre).
-            </p>
-            <div className="opt-grid">
-              <NumberField
-                label="Across"
-                unit="mm"
-                value={clampTo(settings.lampX, reachX)}
-                {...reachX}
-                onCommit={(lampX): void => {
-                  onChange({ lampX });
-                }}
-              />
-              <NumberField
-                label="Up"
-                unit="mm"
-                value={clampTo(settings.lampY, reachY)}
-                {...reachY}
-                onCommit={(lampY): void => {
-                  onChange({ lampY });
-                }}
-              />
-            </div>
-          </>
+          spots.picture && (
+            <SpotField
+              kind="picture"
+              maskUrl={picture.maskUrl}
+              {...spots.picture}
+              sizeMm={scene.board}
+              onMove={(at, field): void => {
+                onChange(lampAt(spotOnBoard(at, scene.board)), field && `picture ${field}`);
+              }}
+            />
+          )
         )}
         {formed && (
           <>
@@ -445,13 +431,16 @@ function MoreOptions(props: ControlsProps & { readonly picture: PictureView }): 
                 Fix it when the lamp should be in one part of the shape the blocks form.
               </p>
             ) : (
-              <SilhouetteSpotField
-                maskUrl={formed.maskUrl}
-                x={settings.silhouetteLampX}
-                y={settings.silhouetteLampY}
-                spot={props.spot}
-                onChange={onChange}
-              />
+              spots.silhouette && (
+                <SpotField
+                  kind="silhouette"
+                  maskUrl={formed.maskUrl}
+                  {...spots.silhouette}
+                  onMove={(at, field): void => {
+                    onChange(silhouetteLampAt(at), field && `silhouette ${field}`);
+                  }}
+                />
+              )
             )}
           </>
         )}
