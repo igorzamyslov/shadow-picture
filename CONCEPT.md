@@ -128,6 +128,12 @@ Active when a silhouette B is given. The cluster _is_ B, tiled.
    a tile that ends at `r` and stands `h` high reaches `r·Lz/(Lz − h)`, with `h`
    bounded by the lamp's headroom, the glass and the printer. So a notch in B
    close to the lamp must not face a far part of the picture.
+   The person may cap the longer side of B's dark part (`silhouetteMaxMm`) and
+   name the anchor (`silhouetteLamp`). The fit runs without the cap first, so one
+   that B keeps by itself changes nothing. Under a cap only anchors deep enough to
+   hide the bulb at that size count. If there is none, B is as large as the bulb
+   needs. An anchor too near B's edge goes to the nearest one that hides the bulb
+   with B as large as the board (`lampInSilhouette`).
 2. **Tile B** on the raster by recursive straight cuts. Each tile sits ≥ g/2 inside its cell, so the gap is
    guaranteed. A cut meeting B's outline within 22° of a ray from the lamp is
    rejected, because a gap along a ray lets a light spoke through the picture.
@@ -165,6 +171,21 @@ IoU, coverage, spill (dark outside the target, over target area), outline
 error (where the 50 % contour ends along each ray, to the nearest picture
 edge, mean and p95), per-run coverage, plus pieces, tallest piece and a
 filament estimate (1.2 mm walls, 0.8 mm skins, 15 % infill, PLA).
+
+**How soft the edge is** (`softness.ts`). The match cuts the shadow at 50 %, so a
+blur even on both sides costs it nothing. The width from 10 to 90 % occlusion,
+square to the outline, is measured apart (mean and p90). For a wall at `r` whose
+shadow ends at `b = m·r` it is `0.61·√(x² + y²)`, with `x = lateral·(m − 1)` and
+`y = axial·b·(m − 1)/Lz`; on a thin ring the simulation is within 0.3 mm of that.
+The two terms of §1 add this way for an ellipsoid. `penumbraMm` still adds them
+plainly, which overstates the blur a little, and only sets the filter. The
+examples have a mean of 2 to 3 % of the longer side, up to 5 % at small sizes. A
+silhouette held small has 5 to 9 %, and from 5 % on the page says it.
+
+It decides nothing. Taking the crisper of the lamp places tried within half a
+point of the best match changed 3 of 80 results, by 4 %; always trying three
+places took half as many solves again, for an edge at least 10 % crisper in 7 of 80. A term for it in the silhouette's fit cost 0.1 to 0.3 points on average for an
+edge at most 3 % crisper.
 
 ## 5. Sizes, from a card to a ceiling (`scale.ts`, `sizes.ts`)
 
@@ -511,6 +532,11 @@ named case needs it:
 | How to place the blocks | the base's colour near the lamp is unwanted, or no base can be printed |
 | Glass diameter          | a bulb over 57 mm, which the blocks could touch                        |
 | Where the lamp goes     | a hole that is already cut, a fitting near a corner                    |
+| … in the silhouette     | the lamp should be in one part of the shape                            |
+| Largest silhouette size | the blocks must fit a space                                            |
+
+The last two are there only with a silhouette. Without one there is no size to cap: how far the
+blocks spread is the app's own answer.
 
 The height of the light is under "Measure your lamp", with the gauge.
 
@@ -523,7 +549,7 @@ picture. Opening a kit does not fix it, because the same settings give the same 
 Pictures are dropped or pasted, shown as given and as a shadow, and prepared by the app
 (threshold, inversion, margins). Pictures and design share one undo history. The light's
 height follows the size until the person sets it (`followSize`). Settings persist in the
-browser; pictures, the cut and the lamp's place do not.
+browser; pictures, the cut, the lamp's places and the silhouette's largest size do not.
 
 ## 8. Measured results
 

@@ -9,6 +9,25 @@ New entries go under "Unreleased" until a version is cut.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- **Largest silhouette size**, under "More options" once you add a silhouette. Type how large it may be
+  along its longer side, or leave it empty and the app chooses. If the bulb needs a larger one to hide
+  behind, or the limit may cost the match, a note says so and offers a change.
+- **Where the lamp goes in the silhouette**, beside its place in the picture. Choose "Fixed place" and
+  click the silhouette, or type the place. Where the bulb cannot hide, the lamp takes the nearest place
+  where it can.
+- **The size of the silhouette** is said beside the number of blocks.
+- **A word on soft edges**, when the shadow's edge is wide for the size of the picture.
+
+### Changed
+
+- When a silhouette leaves parts of the outline out of reach and you fixed the lamp's place, the note
+  offers the best spot.
+- Kits keep the two new settings. Kits and settings from before still open and give the same blocks.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

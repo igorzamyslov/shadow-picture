@@ -35,7 +35,8 @@ set its glass under "More options".
   fitting. Round a wide one they are placed with a printed ring and a tape measure. The guide gives
   the weight of each and says how to work in batches.
 - **Few questions.** What only some pictures or lamps need is under "More options": what counts as
-  dark, inverting, how many blocks, how to place them, the bulb's glass and where the lamp goes.
+  dark, inverting, how many blocks, how to place them, the bulb's glass, where the lamp goes and how
+  large a silhouette may be.
 - **Measures your lamp.** Download a small gauge under "Measure your lamp", print it and stand it
   anywhere beside the lit lamp. Three numbers read off it tell how high the light is. One gauge does
   for any light from 3 to 25 cm out, with no ruler and without knowing where the middle of the
@@ -44,7 +45,8 @@ set its glass under "More options".
 - **Puts the blocks in their places.** They come standing on a thin base, in sections that lock
   together where the bed is small. Or print stencils to glue them through, or use paper.
 - **Silhouettes.** Give a second picture and the blocks themselves form it with the lamp off, while
-  their shadow still draws the first.
+  their shadow still draws the first. You can say how large it may be and where in it the lamp goes, or
+  leave both to the app.
 - **Pictures are prepared for you.** The app finds what counts as dark, turns light-on-dark
   pictures round, fills in see-through ones and cuts wide margins off. It says so when a picture is one plain colour or comes out as specks.
 - **A true preview.** The bulb's glow is simulated, so the 3D view shows the real soft edge, and the
