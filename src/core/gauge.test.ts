@@ -5,14 +5,14 @@ import {
   type GaugeProblem,
   type GaugeReadings,
   LOW,
-  MOST_UNEVEN_MM,
+  MOST_ASIDE_MM,
   TALL,
   TALL_FROM_MM,
   chooseGauge,
   gaugeTooBig,
   measureLamp,
 } from './gauge';
-import { type GaugeSetup, lineReadings, look, onMarks, seenSpot } from './gauge.testutil';
+import { type GaugeSetup, look, mixedUp, onMarks, seenSpot } from './gauge.testutil';
 import { rasterizeAssembly } from './heightfield';
 import { buildProfile } from './profile';
 import { createMask, gridAtResolution, rasterizeRing } from './raster';
@@ -63,7 +63,9 @@ describe('the ray model of the gauge', () => {
     // A thin wall as wide as the outer windows are apart: its shadow's sides are where they throw light.
     const base = defaultScene(1, 300);
     const [light, high, distance] = [50, 25, 30];
-    const half = LOW.outerMm;
+    const first = LOW.lines[0];
+    if (!first) throw new Error('no line');
+    const half = first.rightMm;
     const scene: Scene = { ...base, lamp: { ...base.lamp, heightMm: light, emitterAxialMm: 0 } };
     const grid = gridAtResolution(scene.board, 0.5);
     const board = createMask(grid.width, grid.height);
@@ -100,8 +102,6 @@ describe('the ray model of the gauge', () => {
     let side = 0;
     while (darkAt(side) > 0.5) side += 0.1;
 
-    const first = LOW.lines[0];
-    if (!first) throw new Error('no line');
     const spot = seenSpot(
       { ...lit(light + LOW.liftMm), distance, glowHeight: 0 },
       { ...first, highMm: light * (1 - distance / row) },
@@ -147,7 +147,7 @@ describe('a lamp read off the gauge', () => {
                 glow.push(Math.abs(measure.glowMm / glowWidth - 1));
             }
           }
-    expect(unread).toBeLessThan(4);
+    expect(unread).toBeLessThan(7);
     expect(wrongLine).toBe(0);
     expect(refused / read).toBeLessThan(0.04);
     expect(quantile(height, 0.5)).toBeLessThan(0.015);
@@ -194,13 +194,20 @@ describe('a lamp read off the gauge', () => {
     }
   });
 
-  it('reads the same left and right only with the lamp on its middle line', () => {
-    const middle = seen(lit(63))?.readings;
-    const off = seen(lit(63, { aside: 3 }))?.readings;
-    if (!middle || !off) throw new Error('nothing to read');
-    expect(Math.abs(middle.left - middle.right)).toBeLessThan(0.6);
-    // The lamp is to the right: the left spot reads more, and the gauge has to go to the right.
-    expect(off.left - off.right).toBeGreaterThan(3);
+  it('tells how far to which side of its middle the lamp is', () => {
+    for (const heightMm of [40, 63, 180])
+      for (const aside of [-2.5, 0, 2.5]) {
+        const spots = seen(lit(heightMm, { aside }));
+        if (!spots) throw new Error('nothing to read');
+        expect(Math.abs(measured(spots.readings).lampAsideMm - aside)).toBeLessThan(0.5);
+      }
+    // Too far to be sure of the line: it says to which side, and gives no height.
+    const far = seen(lit(63, { aside: 3 * MOST_ASIDE_MM, distance: 40 }));
+    if (!far) throw new Error('nothing to read');
+    const result = measureLamp(far.readings);
+    if (result.ok) throw new Error('taken');
+    expect(result.problem).toBe('aside');
+    expect(result.lampAsideMm).toBeGreaterThan(MOST_ASIDE_MM);
   });
 
   it('says a glow is too small to measure instead of guessing, and does without one', () => {
@@ -224,39 +231,67 @@ describe('a lamp read off the gauge', () => {
       return result.ok ? 'none' : result.problem;
     };
     expect(problem({ left: good.left + 100 })).toBe('two-scales');
-    expect(problem({ left: good.right + MOST_UNEVEN_MM + 1 })).toBe('uneven');
     expect(problem({ left: 47, right: 47 })).toBe('too-close');
-    expect(problem({ middle: good.middle + 5 })).toBe('not-one-line');
+    expect(problem({ middle: good.middle + 6 })).toBe('not-one-line');
     expect(problem({ glow: { from: glow.to, to: glow.from } })).toBe('narrow');
     expect(problem({ glow: { from: 0, to: 60 } })).toBe('wide');
     expect(problem({ glow: { from: 0, to: 10 } })).toBe('glow-place');
   });
 
-  it('mostly notices a spot taken from the next line', () => {
-    let [noticed, all] = [0, 0];
-    for (const heightMm of HEIGHTS) {
-      const setup = lit(heightMm);
-      const light = heightMm - setup.way.liftMm;
-      const rows = setup.way.lines
-        .filter((l) => light > 1.7 * l.highMm && light < 3.6 * l.highMm)
-        .map((l) => lineReadings(setup, l));
-      rows.slice(1).forEach((far, i) => {
-        const near = rows[i];
-        if (!near) return;
-        for (const mixed of [
-          { ...far, middle: near.middle },
-          { ...near, middle: far.middle },
-          { ...far, right: near.right },
-          { ...near, right: far.right },
-        ]) {
-          all++;
-          const r = measureLamp(onMarks({ ...mixed, glow: null }));
-          if (!r.ok || Math.abs(r.measure.heightMm / heightMm - 1) < 0.08) noticed++;
-        }
-      });
-    }
-    expect(all).toBeGreaterThan(40);
-    expect(noticed / all).toBeGreaterThan(0.75);
+  it('hardly ever takes spots of two lines for one, or refuses good ones', () => {
+    let [mixes, wrong, named] = [0, 0, 0];
+    let [good, refused] = [0, 0];
+    let pick = 0;
+    /** A mark off either way or not at all, in every combination in turn. */
+    const next = (): number[] => {
+      pick = (pick + 7) % 27;
+      return [(pick % 3) - 1, (Math.floor(pick / 3) % 3) - 1, Math.floor(pick / 9) - 1, 0, 0];
+    };
+    for (const heightMm of [31, 38, 49, 64, 84, 110, 144, 188])
+      for (const distance of [30, 60, 100, 150])
+        for (const aside of [-MOST_ASIDE_MM, 0, MOST_ASIDE_MM])
+          for (const [glowWidth, glowHeight] of [
+            [5, 3],
+            [12, 5],
+          ] as const) {
+            const setup = lit(heightMm, { distance, aside, glowWidth, glowHeight });
+            const spots = look(setup, 0.15);
+            if (!spots) continue;
+            for (let k = 0; k < 14; k++) {
+              good++;
+              if (!measureLamp(onMarks({ ...spots.readings, glow: null }, next())).ok) refused++;
+            }
+            for (const mix of mixedUp(setup, spots))
+              for (let k = 0; k < 9; k++) {
+                mixes++;
+                const r = measureLamp(onMarks(mix, next()));
+                if (r.ok && Math.abs(r.measure.heightMm / heightMm - 1) > 0.1) wrong++;
+                if (!r.ok && r.stray) named++;
+              }
+          }
+    expect(mixes).toBeGreaterThan(5000);
+    expect(wrong / mixes).toBeLessThan(0.005);
+    expect(named / mixes).toBeGreaterThan(0.6);
+    expect(good).toBeGreaterThan(1500);
+    expect(refused / good).toBeLessThan(0.02);
+  });
+
+  it('names the spot that came from the next line', () => {
+    const setup = lit(62, { distance: 42 });
+    const spots = look(setup);
+    if (!spots) throw new Error('nothing to read');
+    const at = LOW.lines.indexOf(spots.line);
+    const near = LOW.lines[at - 1];
+    if (!near) throw new Error('no line');
+    const middle = seenSpot(setup, near, 'middle', 0.15);
+    const r = measureLamp(
+      onMarks({ ...spots.readings, middle: 40 + (middle.from + middle.to) / 2, glow: null }),
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      problem: 'not-one-line',
+      stray: { spot: 'middle', from: 'nearer' },
+    });
   });
 });
 
@@ -294,11 +329,11 @@ describe('one gauge', () => {
 
   it('gives its two scales no number in common', () => {
     expect(TALL.plus).toBeGreaterThan(84);
-    // Lines far enough apart in both ways: a third higher than the one before.
+    // Each line a third higher than the one before, its windows the other way round.
     for (const { lines } of [LOW, TALL])
       lines.slice(1).forEach((l, i) => {
-        expect(l.highMm / (lines[i]?.highMm ?? 0)).toBeLessThan(1.36);
-        expect(Math.abs(l.asideMm - (lines[i]?.asideMm ?? 0))).toBeGreaterThanOrEqual(8);
+        expect(l.highMm / (lines[i]?.highMm ?? 0)).toBeLessThan(1.38);
+        expect(l.leftMm > l.rightMm).not.toBe((lines[i]?.leftMm ?? 0) > (lines[i]?.rightMm ?? 0));
       });
   });
 });

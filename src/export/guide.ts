@@ -384,9 +384,9 @@ function buildGuide(input: GuideInput): Part[] {
           whichWay(plan.way),
           'Push the notch in the edge of the gauge over the tab in the middle of one side of the ring, the upright plate toward the lamp, and hold or tape the gauge flat to the surface.',
           'Switch the lamp on and make the room dim, not dark: you have to see the numbers. Do not touch the bulb, it is hot. **Lines of three light spots** fall on the flat plate, one spot through each window.',
-          'Take the line farthest from the wall with all three spots on the scales, and compare its left and its right spot. If they do not read the same, push the ring, gauge and all, toward the side that reads **less**, by about half the difference. Go on until they agree within 1 mm.',
-          'Do the same on a side of the ring next to that one, then check the first side once more. Now the middle of the ring is right behind the light. **Tape the ring down firmly. It stays there until every block is marked.**',
           readTheSpots(),
+          `${sentence(openKit)}, open "Measure your lamp" and type the three numbers. Below them it says how far the lamp is to the left or to the right of the gauge's middle, as you look at the lamp. Push the ring, gauge and all, that far to that side, and read again, until it is within 1 mm.`,
+          'Do the same on a side of the ring next to that one, then check the first side once more. Now the middle of the ring is right behind the light. **Tape the ring down firmly. It stays there until every block is marked.**',
           readTheGlow(),
         ],
         true,
@@ -397,7 +397,7 @@ function buildGuide(input: GuideInput): Part[] {
           ...readingSteps(manifest.mounting, plan.way),
           ...(surface
             ? [
-                `The gauge also finds the middle of the lamp. Turn it until the left and the right spot of a line agree within 1 mm, and mark the surface at its middle: at the notch, and at the far end of the line ${String(plan.way.plus + MIDDLE_ZERO_MM)} on the middle scale. Take the gauge away and draw a line through both marks. Do it again from a side at about a right angle.`,
+                `The gauge also finds the middle of the lamp. Shift it until the app says that the lamp is within 1 mm of its middle, and mark the surface at its middle: at the notch, and at the far end of the line ${String(plan.way.plus + MIDDLE_ZERO_MM)} on the middle scale. Take the gauge away and draw a line through both marks. Do it again from a side at about a right angle.`,
                 'The two lines meet right behind the light. Run both well past the fitting on all four sides.',
               ]
             : []),
@@ -408,7 +408,7 @@ function buildGuide(input: GuideInput): Part[] {
     parts.push(gaugeFigure(plan, lz));
     step('Check the height in the app');
     paragraph(
-      `${sentence(openKit)}, open "Measure your lamp" and type the numbers. It says how high the light is, how wide it glows, and which window to cover with a pencil to check that you read the right line. **If the height is ${mm(lz)} mm, within ${String(lzTolerance)} mm, go on to the next step.** If not, move the lamp by the difference and read the gauge again, or keep the lamp where it is and press "Use these". Then download the kit again and use the new one from here on.${ring ? ` The ring can stay if the new guide also has one ${mm(2 * ring.halfMm)} mm wide.` : ''}`,
+      `${sentence(openKit)}, open "Measure your lamp" and type the numbers. It says how high the light is and how wide it glows, and asks again when a spot is from another line. **If the height is ${mm(lz)} mm, within ${String(lzTolerance)} mm, go on to the next step.** If not, move the lamp by the difference and read the gauge again, or keep the lamp where it is and press "Use these". Then download the kit again and use the new one from here on.${ring ? ` The ring can stay if the new guide also has one ${mm(2 * ring.halfMm)} mm wide.` : ''}`,
     );
   } else {
     step('Measure the light');
@@ -592,7 +592,7 @@ function buildGuide(input: GuideInput): Part[] {
   bullets([
     `Height of the light: within ${String(lzTolerance)} mm. This matters most.`,
     ring && plan
-      ? 'Middle of the ring: the left and the right spot within 1 mm of each other, on two sides.'
+      ? 'Middle of the ring: within 1 mm, as the app tells it on two sides.'
       : `Middle of the ${surface ? 'lamp' : 'lamp hole'}: within 1 mm.`,
     `Blocks: within ${String(byString)} mm with the ${ring ? 'ring' : 'string'}, or ${String(byPaper)} mm with paper. That is what each way can give at this size when you read the tape to 1 mm, and it is enough.`,
     `**Take the most care with the outermost blocks**, the ones with no other block between them and the edge of the picture. They draw the outline, and 1 mm there moves the edge of the shadow by about ${String(enlarged)} mm. The blocks nearer the lamp only keep light from coming through between them: a millimetre or two there does not show.`,

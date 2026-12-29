@@ -4,7 +4,7 @@ import { look, onMarks } from '../core/gauge.testutil';
 import {
   type TypedReadings,
   checkReadings,
-  lineCheck,
+  lampPlace,
   measureWords,
   measuredDesign,
 } from './measureRules';
@@ -57,7 +57,7 @@ describe('readings typed off the gauge', () => {
 
   it('names the likely misreading when the numbers contradict each other', () => {
     expect(says({ left: String(Number(good.left) + 100) })).toContain('plate that lies flat');
-    expect(says({ left: '48', right: '84' })).toContain('too different');
+    expect(says({ left: '62', middle: '3', right: '69' })).toContain('do not go together');
     expect(says({ left: '47', right: '47' })).toContain('too close together');
     expect(says({ middle: String(Number(good.middle) + 5) })).toContain('from one line across');
     expect(says({ glowFrom: good.glowTo, glowTo: good.glowFrom })).toContain('comes too soon');
@@ -70,8 +70,8 @@ describe('readings typed off the gauge', () => {
     expect(measureWords(c.measure, 8)).toMatch(
       /^Light [\d.]+ mm above the surface, give or take \d+ mm; glow about \d+ mm wide\./,
     );
-    // 17.8 mm up: a wrong line shows when that window is covered.
-    expect(lineCheck(c.measure)).toContain('cover the second middle window');
+    expect(lampPlace(c.measure)).toContain('within 1 mm of the gauge’s middle');
+    expect(lampPlace({ ...c.measure, lampAsideMm: -2.2 })).toContain('about 2 mm to the left');
     const design = measuredDesign(c.measure);
     expect(design).toMatchObject({ autoHeight: false });
     expect(Math.abs((design.lampHeightMm ?? 0) - 40)).toBeLessThan(1.5);
@@ -102,6 +102,6 @@ describe('readings typed off the gauge', () => {
     if (c.kind !== 'read') throw new Error(c.text);
     const words = (heightOffMm: number): string => measureWords({ ...c.measure, heightOffMm }, 8);
     expect(words(0.02 * c.measure.heightMm)).not.toContain('better');
-    expect(words(0.06 * c.measure.heightMm)).toContain('A line farther from the wall');
+    expect(words(0.06 * c.measure.heightMm)).toContain('Move the gauge closer to the lamp');
   });
 });

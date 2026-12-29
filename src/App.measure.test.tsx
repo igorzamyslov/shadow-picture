@@ -50,9 +50,9 @@ describe('measuring the lamp', () => {
     await open();
     expect(button('Use these').getAttribute('aria-disabled')).toBe('true');
     expect(why('Use these')).toBe('Type "Left spot" first.');
-    await readOff('67', '54', '67', '49', '59');
+    await readOff('62', '64', '69', '49', '66');
     expect(host.textContent).toMatch(
-      /Light 42\.5 mm above the surface, give or take 1 mm; glow about 12 mm wide\./,
+      /Light 42\.5 mm above the surface, give or take 1 mm; glow about 13 mm wide\./,
     );
     await press('Use these');
     await settledRequest();
@@ -71,14 +71,14 @@ describe('measuring the lamp', () => {
 
   it('blocks readings that cannot be right, and says which one to look at', async () => {
     await open();
-    await readOff('67', '46', '67');
+    await readOff('62', '58', '69');
     expect(button('Use these').getAttribute('aria-disabled')).toBe('true');
-    expect(why('Use these')).toContain('The middle spot does not go with');
+    expect(why('Use these')).toContain('The middle spot looks like it came from the next line');
   });
 
   it('does without the glow, and leaves it as it is', async () => {
     await open();
-    await readOff('67', '54', '67');
+    await readOff('62', '64', '69');
     expect(host.textContent).toContain('You did not read the glow, so its width stays at 8 mm.');
     await press('Use these');
     await settledRequest();

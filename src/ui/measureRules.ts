@@ -5,6 +5,7 @@
 
 import {
   type GaugeProblem,
+  type GaugeResult,
   type LampMeasure,
   MIDDLE_SCALE,
   OUTER_SCALE,
@@ -59,18 +60,32 @@ const ORDER = ['left', 'middle', 'right', 'glowFrom', 'glowTo'] as const;
 const PROBLEMS: Readonly<Record<GaugeProblem, string>> = {
   'two-scales':
     'Some numbers are over 100 and some are not. Read them all from the plate that lies flat.',
-  uneven:
-    'The left and the right spot are too different. Check that both are in the same line across, then turn the gauge until they read about the same.',
+  aside:
+    'The lamp is too far to one side of the gauge. Point its middle straight at the lamp and read again.',
   'too-close':
-    'The left and the right spot are too close together to tell the height. Read a line farther from the wall, or bring the gauge closer to the lamp or stand it the other way.',
+    'The spots are too close together to tell the height: the gauge stands too far from the lamp. Move it closer, or read a line farther from the wall.',
   'not-one-line':
-    'The middle spot does not go with the left and the right one. Read all three again from one line across, without moving the gauge.',
+    'These three spots do not go together. Read them again, all from one line across, without moving the gauge.',
   'glow-place':
     'The spot you read for the glow is not where one can be. Read "Glow from" and "Glow to" again on the middle scale, or leave both empty.',
   narrow:
     '"Glow to" comes too soon after "Glow from". Read both ends of the spot again, out to where the light fades.',
   wide: 'The spot you read for the glow is too wide for a clear shadow. Read it again, or take a clear bulb with a small glowing part.',
 };
+
+/** What to look at again: the one spot that seems to be from another line, or the way the gauge points. */
+function problemWords(r: Extract<GaugeResult, { ok: false }>): string {
+  if (r.stray) {
+    const line = r.stray.from === 'nearer' ? 'nearer the wall' : 'farther from the wall';
+    return `The ${r.stray.spot} spot looks like it came from the next line, ${line}. Read all three again from one line across.`;
+  }
+  if (r.lampAsideMm !== undefined)
+    return `The lamp seems to be ${asideWords(r.lampAsideMm)}. Point the gauge straight at it and read again, all three spots from one line across.`;
+  return PROBLEMS[r.problem];
+}
+
+const asideWords = (mm: number): string =>
+  `about ${String(Math.round(Math.abs(mm)))} mm to the ${mm > 0 ? 'right' : 'left'} of the gauge’s middle`;
 
 export function checkReadings(typed: TypedReadings): Checked {
   const values = { left: 0, middle: 0, right: 0, glowFrom: 0, glowTo: 0 };
@@ -101,7 +116,7 @@ export function checkReadings(typed: TypedReadings): Checked {
   const result = measureLamp({ left, middle, right, glow: empty ? null : { from, to } });
   return result.ok
     ? { kind: 'read', measure: result.measure }
-    : { kind: 'wrong', text: PROBLEMS[result.problem] };
+    : { kind: 'wrong', text: problemWords(result) };
 }
 
 const half = (v: number): number => Math.round(v * 2) / 2;
@@ -115,14 +130,11 @@ export function measuredDesign({ heightMm, glowMm }: LampMeasure): Partial<Desig
   };
 }
 
-/**
- * The one mistake the numbers cannot always show is a middle spot from another line. Which
- * window it comes from can be seen, though: with that one covered, the spot is gone.
- */
-export function lineCheck({ way, line }: LampMeasure): string {
-  const nth = ['lowest', 'second', 'third', 'fourth', 'fifth'][way.lines.indexOf(line)];
-  return `To check the line, cover the ${nth ?? ''} middle window, counted up from the surface, with a pencil. The middle spot you read has to go out. If it stays, read all three again from one line.`;
-}
+/** Where the lamp is, for whoever sets the ring by it or looks for its middle. */
+export const lampPlace = ({ lampAsideMm }: LampMeasure): string =>
+  Math.abs(lampAsideMm) < 1
+    ? 'The lamp is within 1 mm of the gauge’s middle.'
+    : `The lamp is ${asideWords(lampAsideMm)}, as you look at it. That does no harm to the height.`;
 
 /** Past this share of the height, a mark misread matters: say how to do better. */
 const ROUGH = 0.03;
@@ -140,7 +152,7 @@ export function measureWords(measure: LampMeasure, glowNow: number): string {
         : `. The glow is too small to measure here (under about ${String(Math.ceil(leastGlowMm))} mm), ${keeps}`;
   const better =
     heightOffMm > ROUGH * heightMm
-      ? ' A line farther from the wall would tell the height better, and so would a place closer to the lamp.'
+      ? ' Move the gauge closer to the lamp, if you can, or read a line farther from the wall: that tells the height better.'
       : '';
   return light + glow + better;
 }

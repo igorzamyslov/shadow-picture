@@ -11,8 +11,6 @@ import {
   BASE_MM,
   GAUGE_WAYS,
   GAUGE_WIDTH_MM,
-  MIDDLE_SCALE,
-  OUTER_SCALE,
   WALL_HEIGHT_MM,
   WALL_MM,
   gaugeTooBig,
@@ -20,7 +18,14 @@ import {
 import { meshBounds, meshOpenEdges, meshVolume } from '../core/mesh';
 import { defaultScene } from '../core/scene';
 import { type Scene } from '../core/types';
-import { LINE_MM, NUMBER_HEIGHT_MM, gaugeMesh, scaleMarks, scaleNumbers } from './gaugePart';
+import {
+  LINE_MM,
+  MARK_STEP_MM,
+  NUMBER_HEIGHT_MM,
+  gaugeMesh,
+  scaleMarks,
+  scaleNumbers,
+} from './gaugePart';
 import { READING_NAMES } from '../ui/measureRules';
 import { gaugeKit } from './index';
 import { markingCircle, measuredWithRing } from './placement';
@@ -49,22 +54,18 @@ describe('the lamp gauge as a part', () => {
     expect(gaugeTooBig({ ...BED, width: ROOM_MM, depth: ROOM_MM })).toBeNull();
   });
 
-  it('has a line for every even millimetre and numbers a nozzle can print, clear of each other', () => {
+  it('has a line for every fifth millimetre and numbers a nozzle can print, clear of each other', () => {
     for (const v of [LINE_MM, DIGIT_STROKE_MM, BASE_MM, WALL_MM])
       expect(v).toBeGreaterThanOrEqual(0.8);
     for (const way of GAUGE_WAYS) {
       const marks = scaleMarks(way);
       const values = (part: typeof marks): number[] =>
         [...new Set(part.map((m) => m.value - way.plus))].sort((a, b) => a - b);
-      const evens = (from: number, to: number): number[] =>
-        Array.from({ length: (to - from) / 2 + 1 }, (_, i) => from + 2 * i);
-      const { min, max } = OUTER_SCALE;
-      expect(values(marks.filter((m) => m.x > 42))).toEqual(evens(min, max));
-      expect(values(marks.filter((m) => m.x < -42))).toEqual(evens(min, max));
-      expect(values(marks.filter((m) => Math.abs(m.x) < 42))).toEqual(
-        // The ribs beside it stand where its first and its last line would.
-        evens(MIDDLE_SCALE.min + 2, MIDDLE_SCALE.max - 2),
-      );
+      const fives = (from: number, to: number): number[] =>
+        Array.from({ length: (to - from) / MARK_STEP_MM + 1 }, (_, i) => from + MARK_STEP_MM * i);
+      expect(values(marks.filter((m) => m.x > 40))).toEqual(fives(50, 80));
+      expect(values(marks.filter((m) => m.x < -40))).toEqual(fives(50, 80));
+      expect(values(marks.filter((m) => Math.abs(m.x) <= 40))).toEqual(fives(5, 75));
       const numbers = scaleNumbers(way);
       expect(numbers.length).toBeGreaterThanOrEqual(7);
       const half = (v: number): number => numberWidth(String(v), NUMBER_HEIGHT_MM) / 2;

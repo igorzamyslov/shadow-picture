@@ -4,10 +4,10 @@
  * A wall with small windows stands on a flat scale, facing the lamp. Each window throws a
  * spot of light into the wall's shadow. A window at height h under a light at height L is
  * thrown sideways by `M = L/(L − h)`, whatever the distance and the direction of the lamp:
- * the outer two of a line are a known width apart, so the width between their spots gives M,
+ * the windows of a line are known widths apart, so the widths between their spots give M,
  * and M gives L. Nothing has to stand at a known distance, and nobody has to know where the
- * middle of the lamp is: with the lamp off the gauge's middle line by y, one spot reads
- * `2·(M − 1)·y` more than the other, so equal readings find the middle too.
+ * middle of the lamp is: a lamp off the gauge's middle line by y pushes all three spots by
+ * `(M − 1)·y` the other way, so the readings tell where that middle is too.
  *
  * One window height tells lights of about 1.8 to 2.5 times itself well: lower, its spots
  * leave the scale, higher, they hardly move with the light. So there are eight, in two
@@ -15,10 +15,12 @@
  * the other faces the lamp. The low way has windows up to 43 mm, the tall way up to 75.
  *
  * All windows of a line land in one line across, the higher the farther back. M alone does
- * not say which line that was. The middle window does: it stands aside of the middle line by
- * another amount in every line (`asideMm`), and the outer two say how far aside the lamp is,
- * so what is left of the middle spot's place names its line. The two ways have scales that
- * share no number.
+ * not say which line that was, nor whether all three spots are of one. The windows' places
+ * do: every line has its own, wide to the left and narrow to the right or the other way round
+ * in turn, with the middle one aside by another amount. Three spots give M and how far aside
+ * the lamp is, and leave one number over, which is right for one line only. Spots of two
+ * lines fit none, and are refused. The places were searched for with the ray model, for the
+ * fewest such mixes taken at no loss in the height. The two ways share no number.
  *
  * A middle window is also a pinhole camera: its spot is the glow, drawn `M − 1` times as
  * wide, plus M times the window. Any line will do once L is known; the farthest is best.
@@ -45,11 +47,14 @@ export const MIDDLE_WINDOW_MM = 2.4;
 /** How far sideways a window opens behind the wall, mm per mm of its thickness. */
 export const FLARE = 1.6;
 
-/** One line of windows across: two outer ones and one near the middle. */
+/** One line of windows across: two outer ones and one near the middle, all in the line's own places. */
 export interface GaugeLine {
   /** Over the scale, mm. */
   readonly highMm: number;
-  /** Of the middle window, to the right of the middle line: the line's own mark. */
+  /** The outer windows, from the middle line to the left and to the right, mm. */
+  readonly leftMm: number;
+  readonly rightMm: number;
+  /** Of the middle window, to the right of the middle line. */
   readonly asideMm: number;
   /** How tall the windows are, mm. */
   readonly windowMm: number;
@@ -60,8 +65,6 @@ export interface GaugeLine {
 export interface GaugeWay {
   readonly name: 'low' | 'tall';
   readonly lines: readonly GaugeLine[];
-  /** From the middle line to each outer window, mm. */
-  readonly outerMm: number;
   /** The scale's face over the surface, mm. */
   readonly liftMm: number;
   /** The plate that faces the lamp. */
@@ -73,8 +76,10 @@ export interface GaugeWay {
   readonly plus: 0 | 100;
 }
 
-const line = (highMm: number, asideMm: number): GaugeLine => ({
+const line = (highMm: number, leftMm: number, asideMm: number, rightMm: number): GaugeLine => ({
   highMm,
+  leftMm,
+  rightMm,
   asideMm,
   // The lowest lines are close together, and their light comes in flat.
   windowMm: highMm < 20 ? 1.6 : 2,
@@ -87,8 +92,13 @@ const line = (highMm: number, asideMm: number): GaugeLine => ({
  */
 export const LOW: GaugeWay = {
   name: 'low',
-  lines: [line(13.2, 0), line(17.8, 8), line(23.9, -15), line(32, 15), line(43, -8)],
-  outerMm: 38,
+  lines: [
+    line(12.9, 39.8, -10.4, 35.2),
+    line(17.7, 35.2, 13.7, 39.8),
+    line(23.5, 39.8, 7.4, 35.2),
+    line(32, 35.2, -2, 39.8),
+    line(42.4, 39.8, -14, 35.2),
+  ],
   liftMm: BASE_MM + GAUGE_MARK_MM / 2,
   thickMm: WALL_MM,
   scaleFrom: 7,
@@ -97,8 +107,7 @@ export const LOW: GaugeWay = {
 };
 export const TALL: GaugeWay = {
   name: 'tall',
-  lines: [line(45, 15), line(58, -15), line(75, 8)],
-  outerMm: 41,
+  lines: [line(45.1, 41.9, -19.8, 38.1), line(58.9, 38.1, 3.7, 41.9), line(75.3, 41.9, -5.8, 38.1)],
   liftMm: WALL_MM + GAUGE_MARK_MM / 2,
   thickMm: BASE_MM,
   scaleFrom: 12.5,
@@ -123,7 +132,7 @@ export const TALL_FROM_MM = 110;
 
 /** The light over a line's windows, by how many times their height: what a reading can mean. */
 const LOWEST = 1.6;
-const HIGHEST = 4.2;
+const HIGHEST = 4.5;
 
 const magnification = (light: number, hole: number): number => light / (light - hole);
 
@@ -166,9 +175,9 @@ function bestLine(scene: Scene, distance: number): GaugePlan | null {
       const at = (m - 1) * distance;
       const half = 1 + (l.windowMm / 2 + USUAL_GLOW_HEIGHT_MM / 2) * (m / (light - h)) * distance;
       if (at + half > way.scaleTo || at - half < way.scaleFrom) continue;
-      const side = way.outerMm * m + (m * OUTER_WINDOW_MM + (m - 1) * glow) / 2;
+      const side = Math.max(l.leftMm, l.rightMm) * m + (m * OUTER_WINDOW_MM + (m - 1) * glow) / 2;
       if (side > OUTER_SCALE.max) continue;
-      const off = heightOff(way, l, light);
+      const off = heightOff(l, light);
       if (!best || off < best.off) best = { plan: { way, line: l, distanceMm: distance }, off };
     }
   }
@@ -221,18 +230,22 @@ export interface LampMeasure {
   readonly heightOffMm: number;
   /** How wide the glow is, mm, or null when it was not read or is too small to tell. */
   readonly glowMm: number | null;
+  /** How far to the right of the gauge's middle line the lamp is, mm. */
+  readonly lampAsideMm: number;
   /** The smallest glow whose width these readings tell, mm; null when it was not read. */
   readonly leastGlowMm: number | null;
 }
 
+export type SpotName = 'left' | 'middle' | 'right';
+
 export type GaugeProblem =
   /** Some numbers are from one scale, some from the other. */
   | 'two-scales'
-  /** The left and the right spot differ too much to be one line, or to trust. */
-  | 'uneven'
+  /** The three are one line's, but the lamp is far off the gauge's middle line. */
+  | 'aside'
   /** The outer spots are hardly farther apart than the windows. */
   | 'too-close'
-  /** The middle spot is not one that goes with the outer two. */
+  /** No line throws these three spots. */
   | 'not-one-line'
   /** The glow's spot is none that this light throws. */
   | 'glow-place'
@@ -243,7 +256,14 @@ export type GaugeProblem =
 
 export type GaugeResult =
   | { readonly ok: true; readonly measure: LampMeasure }
-  | { readonly ok: false; readonly problem: GaugeProblem };
+  | {
+      readonly ok: false;
+      readonly problem: GaugeProblem;
+      /** For `not-one-line`: the spot that would fit the other two if it came from the next line. */
+      readonly stray?: { readonly spot: SpotName; readonly from: 'nearer' | 'farther' };
+      /** For `aside`: how far to the right of the middle line the lamp is, mm. */
+      readonly lampAsideMm?: number;
+    };
 
 /** The eye takes a spot to end where it falls to about this share of its brightest. */
 const SEEN_EDGE = 0.15;
@@ -253,10 +273,14 @@ const TWO_READINGS_MM = Math.SQRT2;
 const GLOW_TOLERANCE = 0.2;
 /** Of the usual bulb: the glow's height moves the spots outward a little. */
 const USUAL_GLOW_HEIGHT_MM = 4;
-/** Left and right may differ by this much. Those of two different lines mostly differ by more. */
-export const MOST_UNEVEN_MM = 5;
-/** Farthest the middle spot may lie from its place, and the glow's from its, mm. */
-const PLACE_MM = 2.4;
+/** How far off its middle line the gauge takes a lamp, mm, and what the readings blur of that. */
+export const MOST_ASIDE_MM = 3;
+/**
+ * The three spots of one line miss their places by no more than this, as a sum of squares, mm²,
+ * with every one read a mark off. Set by the ray model: lower refuses good readings, higher
+ * takes spots of two lines for one.
+ */
+const MISFIT_MM2 = 4.6;
 const GLOW_PLACE_MM = 4;
 /** Two lines whose middle spots would lie this alike are not told apart by the glow's. */
 const ALIKE_MM = 1.5;
@@ -295,8 +319,85 @@ export function spotFactor({ highMm: h, windowMm }: GaugeLine, light: number): n
   return magnification(light, h) + (light / (light - h) ** 3) * half * half * 0.7;
 }
 
-const heightOff = (way: GaugeWay, { highMm: h }: GaugeLine, light: number): number =>
-  (((light - h) ** 2 / h) * TWO_READINGS_MM) / (2 * way.outerMm);
+const windowsOf = (l: GaugeLine): readonly number[] => [-l.leftMm, l.asideMm, l.rightMm];
+
+/** How much the windows of a line are spread: what one mark does to the spots' spread, it divides. */
+function spread(l: GaugeLine): number {
+  const x = windowsOf(l);
+  const mean = x.reduce((a, b) => a + b, 0) / x.length;
+  return Math.sqrt(x.reduce((a, b) => a + (b - mean) ** 2, 0));
+}
+
+const heightOff = (l: GaugeLine, light: number): number =>
+  (light - l.highMm) ** 2 / l.highMm / spread(l);
+
+/** One line's best account of three spots. */
+interface Fit {
+  readonly line: GaugeLine;
+  readonly light: number;
+  /** The lamp to the right of the middle line, mm. */
+  readonly aside: number;
+  /** Between the spots and where this light throws them, mm². */
+  readonly misfit: number;
+  /** The same, and for a lamp farther aside than anybody sets the gauge. */
+  readonly doubt: number;
+}
+
+/** Every line's account of the three spots, best first: windows `x` land at `f·x − (M − 1)·aside`. */
+function fits(way: GaugeWay, spots: readonly number[]): Fit[] {
+  const mean = (v: readonly number[]): number => v.reduce((a, b) => a + b, 0) / v.length;
+  return way.lines
+    .flatMap((line): Fit[] => {
+      const x = windowsOf(line);
+      const [mx, mp] = [mean(x), mean(spots)];
+      const f =
+        x.reduce((sum, v, i) => sum + (v - mx) * ((spots[i] ?? 0) - mp), 0) / spread(line) ** 2;
+      const [lowest, highest] = [LOWEST * line.highMm, HIGHEST * line.highMm];
+      if (f < spotFactor(line, highest) || f > spotFactor(line, lowest)) return [];
+      const light = bisect((v) => spotFactor(line, v) < f, lowest, highest);
+      const pushed = mp - f * mx;
+      const misfit = x.reduce((sum, v, i) => sum + ((spots[i] ?? 0) - f * v - pushed) ** 2, 0);
+      const m1 = magnification(light, line.highMm) - 1;
+      const beyond = Math.max(0, Math.abs(pushed) - MOST_ASIDE_MM * m1);
+      return [{ line, light, aside: -pushed / m1, misfit, doubt: misfit + 1.5 * beyond ** 2 }];
+    })
+    .sort((a, b) => a.doubt - b.doubt);
+}
+
+/** Which one spot, taken from the next line, explains three that are no line's; null when none does. */
+function strayOf(
+  way: GaugeWay,
+  spots: readonly number[],
+): { spot: SpotName; from: 'nearer' | 'farther' } | null {
+  let best: { spot: SpotName; from: 'nearer' | 'farther'; misfit: number } | null = null;
+  way.lines.forEach((line, i) => {
+    for (const step of [-1, 1] as const) {
+      const other = way.lines[i + step];
+      if (!other) continue;
+      const least = LOWEST * Math.max(line.highMm, other.highMm);
+      (['left', 'middle', 'right'] as const).forEach((spot, stray) => {
+        for (let light = least; light < HIGHEST * line.highMm; light *= 1.015) {
+          let [above, below] = [0, 0];
+          const off = windowsOf(line).map((x, k) => {
+            const from = k === stray ? other : line;
+            const at = k === stray ? (windowsOf(other)[k] ?? 0) : x;
+            const m1 = magnification(light, from.highMm) - 1;
+            const d = (spots[k] ?? 0) - at * spotFactor(from, light);
+            above -= d * m1;
+            below += m1 * m1;
+            return { d, m1 };
+          });
+          const aside = Math.max(-MOST_ASIDE_MM, Math.min(MOST_ASIDE_MM, above / below));
+          const misfit = off.reduce((sum, { d, m1 }) => sum + (d + aside * m1) ** 2, 0);
+          if (!best || misfit < best.misfit)
+            best = { spot, from: step < 0 ? 'nearer' : 'farther', misfit };
+        }
+      });
+    }
+  });
+  const found = best as { spot: SpotName; from: 'nearer' | 'farther'; misfit: number } | null;
+  return found && found.misfit < MISFIT_MM2 ? { spot: found.spot, from: found.from } : null;
+}
 
 /** Which way the gauge stood, by the numbers read, or null when they are of both. */
 export function wayOf(numbers: readonly number[]): GaugeWay | null {
@@ -349,33 +450,28 @@ export function measureLamp(readings: GaugeReadings): GaugeResult {
   const all = [readings.left, readings.middle, readings.right];
   const way = wayOf(glow ? [...all, glow.from, glow.to] : all);
   if (!way) return { ok: false, problem: 'two-scales' };
-  const left = readings.left - way.plus;
-  const right = readings.right - way.plus;
-  if (Math.abs(left - right) > MOST_UNEVEN_MM) return { ok: false, problem: 'uneven' };
-  const out = (left + right) / 2;
-  /** How far the middle spots are pushed to the right by a lamp aside. */
-  const shift = (right - left) / 2;
-  const middle = readings.middle - way.plus - MIDDLE_ZERO_MM - shift;
-
-  let best: { line: GaugeLine; light: number; off: number } | null = null;
-  for (const l of way.lines) {
-    const [lowest, highest] = [LOWEST * l.highMm, HIGHEST * l.highMm];
-    if (out < way.outerMm * spotFactor(l, highest)) continue;
-    const light = bisect((v) => way.outerMm * spotFactor(l, v) < out, lowest, highest);
-    const off = Math.abs(middle - l.asideMm * spotFactor(l, light));
-    if (!best || off < best.off) best = { line: l, light, off };
-  }
+  const spots = [
+    way.plus - readings.left,
+    readings.middle - way.plus - MIDDLE_ZERO_MM,
+    readings.right - way.plus,
+  ];
+  const [best] = fits(way, spots);
   if (!best) return { ok: false, problem: 'too-close' };
-  if (best.off > PLACE_MM) return { ok: false, problem: 'not-one-line' };
-  const { line: l, light } = best;
+  if (best.doubt > MISFIT_MM2) {
+    const stray = strayOf(way, spots);
+    if (stray) return { ok: false, problem: 'not-one-line', stray };
+    return best.misfit < MISFIT_MM2 / 2
+      ? { ok: false, problem: 'aside', lampAsideMm: best.aside }
+      : { ok: false, problem: 'not-one-line' };
+  }
+  const { line: l, light, aside } = best;
   let told: { glowMm: number | null; leastGlowMm: number | null } = {
     glowMm: null,
     leastGlowMm: null,
   };
   if (glow) {
-    const lampAside = -shift / (magnification(light, l.highMm) - 1);
     const zero = way.plus + MIDDLE_ZERO_MM;
-    const seen = glowOf(way, light, lampAside, glow.from - zero, glow.to - zero);
+    const seen = glowOf(way, light, aside, glow.from - zero, glow.to - zero);
     if (typeof seen === 'string') return { ok: false, problem: seen };
     told = seen;
   }
@@ -385,7 +481,8 @@ export function measureLamp(readings: GaugeReadings): GaugeResult {
       way,
       line: l,
       heightMm: light + way.liftMm,
-      heightOffMm: heightOff(way, l, light),
+      heightOffMm: heightOff(l, light),
+      lampAsideMm: aside,
       ...told,
     },
   };

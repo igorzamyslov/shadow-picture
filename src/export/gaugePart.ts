@@ -34,14 +34,16 @@ import { SINK_MM, cellSolid, prism, raisedNumber, rect } from './raised';
 
 /** Takes the tab on a side of the centre ring, as deep into either plate: it fits both ways. */
 const NOTCH = { halfMm: TAB.widthMm / 2 + 0.2, deepMm: TAB.lengthMm + 0.4, skinMm: 1.2 } as const;
-/** Ribs in the corner between the plates, clear of every path of the light. */
-const RIB = { thickMm: 1.2, lengthMm: 12, atMm: [42.7, GAUGE_WIDTH_MM / 2 - 0.7] } as const;
+/** Ribs in the corner between the plates: under every path of the light, and clear of the marks. */
+const RIB = { thickMm: 1.2, lengthMm: 10, atMm: [37.5, GAUGE_WIDTH_MM / 2 - 0.7] } as const;
 /** Every tenth mark stands twice as high. */
 const TENS_MM = 2 * GAUGE_MARK_MM;
 /** A lip along the far edge keeps the thin base flat. */
 const LIP = { wideMm: 1.2, highMm: 2.4 } as const;
 export const NUMBER_HEIGHT_MM = 6.5;
 export const LINE_MM = 1;
+/** Four gaps of a millimetre between two marks: a spot's middle is told to one of them by eye. */
+export const MARK_STEP_MM = 5;
 /** Kept free of lines round a window that opens into a scale. */
 const ROUND_WINDOW_MM = 0.7;
 
@@ -55,9 +57,9 @@ interface Opening {
 export function openings(way: GaugeWay): Opening[] {
   return way.lines.flatMap((l) =>
     [
-      { x: -way.outerMm, half: OUTER_WINDOW_MM / 2 },
+      { x: -l.leftMm, half: OUTER_WINDOW_MM / 2 },
       { x: l.asideMm, half: MIDDLE_WINDOW_MM / 2 },
-      { x: way.outerMm, half: OUTER_WINDOW_MM / 2 },
+      { x: l.rightMm, half: OUTER_WINDOW_MM / 2 },
     ].map(({ x, half }) => {
       const z = l.highMm + way.liftMm;
       const [sill, top] = [z - l.windowMm / 2, z + l.windowMm / 2];
@@ -168,7 +170,7 @@ export interface ScaleMark {
   readonly runs: readonly (readonly [number, number])[];
 }
 
-/** Every line of the three scales: one for each even millimetre, broken where a window opens. */
+/** Every line of the three scales, {@link MARK_STEP_MM} apart, broken where a window opens. */
 export function scaleMarks(way: GaugeWay): ScaleMark[] {
   const other = openings(way === LOW ? TALL : LOW).map(({ inner: { from, to } }) => ({
     // Turned the other way, the gauge has its right on the left.
@@ -196,9 +198,9 @@ export function scaleMarks(way: GaugeWay): ScaleMark[] {
     };
   };
   const out: ScaleMark[] = [];
-  for (let v: number = OUTER_SCALE.min; v <= OUTER_SCALE.max; v += 2)
-    out.push(mark(-v, v), mark(v, v));
-  for (let v: number = MIDDLE_SCALE.min + 2; v < MIDDLE_SCALE.max; v += 2)
+  for (let v = MARK_STEP_MM; v <= OUTER_SCALE.max; v += MARK_STEP_MM)
+    if (v >= OUTER_SCALE.min) out.push(mark(-v, v), mark(v, v));
+  for (let v = MIDDLE_SCALE.min + MARK_STEP_MM; v < MIDDLE_SCALE.max; v += MARK_STEP_MM)
     out.push(mark(v - MIDDLE_ZERO_MM, v));
   return out;
 }

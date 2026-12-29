@@ -12,7 +12,7 @@ import {
   READING_NAMES,
   type TypedReadings,
   checkReadings,
-  lineCheck,
+  lampPlace,
   measureWords,
   measuredDesign,
 } from './measureRules';
@@ -116,7 +116,7 @@ export function MeasureLamp(props: MeasureLampProps): JSX.Element {
         {checked.kind === 'wrong' && checked.text}
         {checked.kind === 'read' && measureWords(checked.measure, settings.emitterLateralMm)}
       </p>
-      {checked.kind === 'read' && <p className="opt-hint">{lineCheck(checked.measure)}</p>}
+      {checked.kind === 'read' && <p className="opt-hint">{lampPlace(checked.measure)}</p>}
       <Button
         blockedReason={
           inUse

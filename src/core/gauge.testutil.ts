@@ -70,9 +70,9 @@ export function seenSpot(
   edge: number,
   samples = 60,
 ): Spot {
-  const { outerMm, thickMm } = s.way;
+  const { thickMm } = s.way;
   const widthMm = window === 'middle' ? MIDDLE_WINDOW_MM : OUTER_WINDOW_MM;
-  const at = { left: -outerMm, middle: line.asideMm, right: outerMm }[window];
+  const at = { left: -line.leftMm, middle: line.asideMm, right: line.rightMm }[window];
   const top = line.highMm + line.windowMm / 2;
   const sill = line.highMm - line.windowMm / 2;
   const farSill = sill - line.steepest * thickMm;
@@ -172,6 +172,41 @@ export function look(s: GaugeSetup, edge = 0.15): Seen | null {
   const { left, middle, right } = lineReadings(s, seen, edge);
   const { from, to } = lineReadings(s, glowLine, edge);
   return { line: seen, readings: { left, middle, right, glow: { from, to } } };
+}
+
+/**
+ * What somebody reads who takes one or two of the spots from the line next to the right one:
+ * every mix of the two lines whose spots can be seen on the plate, without the glow.
+ */
+export function mixedUp(s: GaugeSetup, { line }: Seen, edge = 0.15): GaugeReadings[] {
+  const { way } = s;
+  const right = lineReadings(s, line, edge);
+  const at = way.lines.indexOf(line);
+  const light = s.heightMm - way.liftMm;
+  return [way.lines[at - 1], way.lines[at + 1]].flatMap((other) => {
+    if (!other || light - s.glowHeight / 2 <= 1.15 * other.highMm) return [];
+    const wrong = lineReadings(s, other, edge);
+    const seen = (w: 'left' | 'middle' | 'right'): boolean => {
+      const p = seenSpot(s, other, w, edge);
+      const end = w === 'middle' ? MIDDLE_ZERO_MM : OUTER_SCALE.max;
+      return p.near >= 0 && p.far <= way.scaleTo && p.from >= -end && p.to <= end;
+    };
+    const names = ['left', 'middle', 'right'] as const;
+    const on = names.map(seen);
+    return [1, 2, 3, 4, 5, 6].flatMap((mix): GaugeReadings[] => {
+      const taken = names.map((_, i) => ((mix >> i) & 1) === 1);
+      if (taken.some((t, i) => t && !on[i])) return [];
+      const [l, m, r] = taken;
+      return [
+        {
+          left: (l ? wrong : right).left,
+          middle: (m ? wrong : right).middle,
+          right: (r ? wrong : right).right,
+          glow: null,
+        },
+      ];
+    });
+  });
 }
 
 /** Read to whole marks, each off by so many. */

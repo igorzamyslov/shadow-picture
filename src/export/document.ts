@@ -132,9 +132,11 @@ figcaption{color:var(--muted);font-size:13px;margin-top:6px}
 @media (max-width:640px){main{margin:0;padding:20px 16px;border-radius:0}}
 @page{margin:15mm}
 @media print{body{background:none;font-size:11pt}main{max-width:none;margin:0;padding:0}.note{border:1px solid currentColor}.scroll{overflow:visible}}
+@page sheet{margin:10mm 13mm}
+@media print{.one-page{page:sheet;font-size:9.5pt;line-height:1.32}.one-page h1{font-size:18pt;margin-bottom:6px}.one-page li{margin-bottom:3px}.one-page p{margin-bottom:6px}.one-page figure{margin-bottom:8px}.one-page figure svg{max-width:100mm;margin:0 auto}.one-page figcaption{font-size:8.5pt;margin-top:2px;text-align:center}.one-page code{font-size:9pt}}
 `.trim();
 
-export function renderHtml(parts: readonly Part[], title: string): string {
+export function renderHtml(parts: readonly Part[], title: string, look?: 'one-page'): string {
   const cell = (tag: 'td' | 'th', words: readonly number[], text: string, i: number): string =>
     `<${tag}${tag === 'th' ? ' scope="col"' : ''}${words.includes(i) ? ' class="word"' : ''}>${inlineHtml(text)}</${tag}>`;
   const body = parts.map((p): string => {
@@ -171,7 +173,7 @@ export function renderHtml(parts: readonly Part[], title: string): string {
     `<style>${STYLE}</style>`,
     '</head>',
     '<body>',
-    '<main>',
+    look ? `<main class="${look}">` : '<main>',
     ...body,
     '</main>',
     '</body>',
