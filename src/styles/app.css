@@ -472,6 +472,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2) var(--s-16);
+  align-items: center;
   justify-content: space-between;
   padding-block: var(--s-10);
   border-bottom: 1px solid var(--rule-soft);
@@ -677,6 +678,11 @@
   .hd {
     height: var(--header-h-phone);
     padding: 0 var(--s-8) 0 var(--s-16);
+  }
+
+  /* No room beside Undo, Redo and Download: the mark says whose page it is. */
+  .hd[data-download] .hd-wordmark {
+    display: none;
   }
 
   .ws-body {

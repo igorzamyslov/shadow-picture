@@ -79,7 +79,7 @@ export interface ControlsProps {
 
 const STEPS = [
   ['Choose a picture', 'The shadow you want: a dark shape on a light ground.'],
-  ['Say where it goes', 'How big it is, your lamp and your printer. The app works out the blocks.'],
+  ['Give its size and your lamp', 'And your printer. The app works out the blocks.'],
   ['Download the kit', 'The blocks to print, what puts them in their places, and a guide.'],
 ] as const;
 

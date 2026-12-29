@@ -34,7 +34,7 @@ export function Header({
 }: HeaderProps): JSX.Element {
   const mac = isMac(navigator.userAgent);
   return (
-    <header className="hd">
+    <header className="hd" data-download={showDownload ? 'true' : undefined}>
       <Logo />
       <span className="hd-wordmark">Shadow Picture</span>
       <span className="hd-grow" />
