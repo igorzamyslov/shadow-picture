@@ -11,7 +11,6 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
   'lamp-too-high': { code: 'lamp-too-high', heightMm: 200, minHeightMm: 25, maxHeightMm: 90 },
   'lamp-too-low': { code: 'lamp-too-low', heightMm: 12, minHeightMm: 17 },
   'picture-too-thin': { code: 'picture-too-thin', widthMm: 10, minWidthMm: 30 },
-  'gap-too-wide': { code: 'gap-too-wide', gapMm: 20, maxGapMm: 5 },
   'silhouette-open': { code: 'silhouette-open', openShare: 0.3 },
   'printer-too-low': {
     code: 'printer-too-low',
@@ -19,7 +18,6 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
     neededBedHeightMm: 260,
     maxLampHeightMm: 80.6,
   },
-  'glow-too-large': { code: 'glow-too-large', penumbraMm: 12, minLampHeightMm: 60 },
   'detail-too-fine': { code: 'detail-too-fine', lostShare: 0.2, minWidthMm: 4 },
   'parts-over-budget': { code: 'parts-over-budget', droppedPieces: 4, keptPieces: 40 },
   'too-many-blocks': { code: 'too-many-blocks', blocks: 5100, maxBlocks: 1500, neededPieceMm: 166 },
@@ -41,7 +39,6 @@ const CONTEXT: ReasonContext = {
   autoLamp: true,
   ownThreshold: false,
   pieces: 0.5,
-  clusterPosition: 0.4,
   lampHeightMm: 150,
   leastLampHeightMm: 28,
   pictureFirst: false,
@@ -62,14 +59,11 @@ describe('reasonNote', () => {
   it('offers the change that answers it', () => {
     expect(note('picture-too-small').action).toMatchObject({ patch: { boardLongMm: 600 } });
     expect(note('lamp-too-high').action).toMatchObject({ patch: { lampHeightMm: 90 } });
-    expect(note('glow-too-large').action).toMatchObject({ patch: { lampHeightMm: 60 } });
-    expect(note('parts-over-budget').action).toMatchObject({ patch: { pieces: 0.75 } });
-    expect(note('pieces-broke-rules').action?.kind).toBe('shuffle');
-    expect(note('lamp-too-low').action).toMatchObject({ patch: { lampHeightMm: 28 } });
-    expect(note('gap-too-wide').action).toMatchObject({
-      label: 'Set the gap to 1 mm',
-      patch: { autoGap: true },
+    expect(note('parts-over-budget', { pieces: 0.3 }).action).toMatchObject({
+      patch: { pieces: 0.55 },
     });
+    expect(note('pieces-broke-rules').text).toContain('Another number of blocks');
+    expect(note('lamp-too-low').action).toMatchObject({ patch: { lampHeightMm: 28 } });
     expect(note('picture-too-thin').action?.kind).toBe('choose-picture');
     expect(note('poor-match').action?.kind).toBe('choose-picture');
     expect(note('silhouette-open').action?.kind).toBe('remove-silhouette');
@@ -80,15 +74,12 @@ describe('reasonNote', () => {
     });
   });
 
-  it('answers too many blocks with a smaller cluster, or without the silhouette', () => {
-    const wide = note('too-many-blocks', { clusterPosition: 1 });
-    expect(wide.action).toMatchObject({ patch: { clusterPosition: 0.4 } });
-    expect(wide.text).toContain('A bed at least 176 mm wide and deep');
+  it('answers too many blocks with a bigger printer, or without the silhouette', () => {
+    expect(note('too-many-blocks').text).toContain('A bed at least 176 mm wide and deep');
+    expect(note('too-many-blocks').action).toBeUndefined();
     expect(note('too-many-blocks', { mode: 'mosaic' }).action?.kind).toBe('remove-silhouette');
     for (const mode of ['scatter', 'mosaic'] as const)
-      expect(note('too-many-blocks', { mode }).other).toMatchObject({ field: 'bed' });
-    // A cluster that is no bigger than usual has nothing to go back to.
-    expect(note('too-many-blocks', { clusterPosition: 0.4 }).action).toBeUndefined();
+      expect(note('too-many-blocks', { mode }).other?.kind).toBe('show-printer');
   });
 
   it('tells a weak match from a failed one', () => {
@@ -137,8 +128,10 @@ describe('reasonNote', () => {
 
   it('offers none that would change nothing or that no field allows', () => {
     expect(note('parts-over-budget', { pieces: 1 }).action).toBeUndefined();
+    // The usual number has been raised by itself already.
+    expect(note('parts-over-budget').action).toBeUndefined();
     expect(note('picture-too-small', { boardLongMm: 9000 }).action).toBeUndefined();
     expect(note('lamp-off-picture').action).toBeUndefined();
-    expect(note('cluster-covers-picture', { clusterPosition: 0 }).action).toBeUndefined();
+    expect(note('cluster-covers-picture').action).toBeUndefined();
   });
 });

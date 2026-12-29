@@ -103,25 +103,23 @@ export interface MeasuringBed {
   readonly height: number;
 }
 
+/** A plain bulb socket. Lines drawn by hand still meet behind it; past a wider fitting they do not reach. */
+export const PLAIN_FITTING_MM = 30;
+
 export interface MeasuringParts {
   readonly gauge: GaugeChoice;
-  /** Null on a board, which has a middle to put a pin in, and for a bed too small for its parts. */
+  /** Null beside a plain socket, whose middle the gauge finds, and for a bed too small for its parts. */
   readonly ring: CentreRing | null;
 }
 
-export function measuringParts(
-  scene: Scene,
-  mounting: 'board' | 'surface',
-  fittingMm: number,
-  bed: MeasuringBed,
-): MeasuringParts {
+export function measuringParts(scene: Scene, fittingMm: number, bed: MeasuringBed): MeasuringParts {
   const room = {
     width: bed.width - 2 * BED_EDGE_MM,
     depth: bed.depth - 2 * BED_EDGE_MM,
     height: bed.height,
   };
   const near = chooseGauge(scene, room);
-  if (mounting === 'board') return { gauge: near, ring: null };
+  if (fittingMm <= PLAIN_FITTING_MM) return { gauge: near, ring: null };
   const ring = centreRing(fittingMm, near.ok ? near.plan.distanceMm : 0, room);
   return { gauge: chooseGauge(scene, room, ring?.halfMm ?? fittingMm / 2), ring };
 }

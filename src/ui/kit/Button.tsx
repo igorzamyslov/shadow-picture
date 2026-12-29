@@ -17,7 +17,7 @@ export interface ButtonProps {
   readonly expanded?: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
-  readonly title?: string;
+  readonly title?: string | undefined;
 }
 
 export function Button({

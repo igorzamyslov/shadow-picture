@@ -42,31 +42,19 @@ describe('lampProblems', () => {
     expect(text(110)).toMatch(/^A 110 mm/);
   });
 
-  it('keeps the glow inside the glass, both ways', () => {
-    const problems = lampProblems(
-      lamp({ glassDiameterMm: 12, emitterLateralMm: 20, emitterAxialMm: 30 }),
-    );
-    expect(problems.map((p) => p.key)).toEqual(['glow-too-big-width', 'glow-too-big-height']);
+  it('gives glass too small for any glowing part the usual size', () => {
+    const [problem] = lampProblems(lamp({ glassDiameterMm: 5 }));
+    expect(problem?.fix.patch).toMatchObject({ glassDiameterMm: DEFAULT_LAMP.glassDiameterMm });
   });
 
   it('finds every lamp the fields allow that the core refuses, and its fixes always pass', () => {
     for (const lampHeightMm of [12, 20, 25, 40, 60, 200]) {
       for (const glassDiameterMm of [10, 12.5, 45, 80, 95, 150]) {
-        for (const emitterLateralMm of [0, 8, 40]) {
-          for (const emitterAxialMm of [0, 11, 40]) {
-            const l = {
-              autoHeight: false,
-              lampHeightMm,
-              glassDiameterMm,
-              emitterLateralMm,
-              emitterAxialMm,
-            };
-            const problems = lampProblems(l);
-            if (!solves(l)) expect(problems.length, JSON.stringify(l)).toBeGreaterThan(0);
-            const fixed = problems.reduce<LampFields>((f, p) => ({ ...f, ...p.fix.patch }), l);
-            expect(lampFits(fixed) && solves(fixed), JSON.stringify(l)).toBe(true);
-          }
-        }
+        const l = { autoHeight: false, lampHeightMm, glassDiameterMm };
+        const problems = lampProblems(l);
+        if (!solves(l)) expect(problems.length, JSON.stringify(l)).toBeGreaterThan(0);
+        const fixed = problems.reduce<LampFields>((f, p) => ({ ...f, ...p.fix.patch }), l);
+        expect(lampFits(fixed) && solves(fixed), JSON.stringify(l)).toBe(true);
       }
     }
   });

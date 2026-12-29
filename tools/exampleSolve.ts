@@ -1,7 +1,9 @@
 /** Solves a built-in example as the page does at its defaults. Shared by the kit's checks. */
 import { gridAtResolution, type Mask } from '../src/core/raster';
 import { solverPitchFor } from '../src/core/scale';
-import { DEFAULT_CLUSTER_SIZE, solve } from '../src/core/solve';
+import { solveWell } from '../src/core/automatic';
+import { DEFAULT_CLUSTER_SIZE } from '../src/core/solve';
+import { clusterPositionFor } from '../src/core/sizes';
 import { type Assembly } from '../src/core/types';
 import { EXAMPLES, type ExampleShape, outlineImage } from '../src/ui/examples/index';
 import { boardMask, fitMask } from '../src/ui/pictures';
@@ -31,19 +33,17 @@ export function solveExample(name: string, patch: Partial<Settings> = {}): Solve
   const picture = maskOf(example.picture, true);
   const scene = sceneOf(settings, picture.width / picture.height);
   const grid = gridAtResolution(scene.board, solverPitchFor(scene.board));
-  const assembly = solve({
+  const assembly = solveWell({
     scene,
     target: boardMask(picture, grid),
     ...(example.silhouette && {
       silhouette: fitMask(maskOf(example.silhouette, false), grid.width, grid.height),
-      tileStyle: settings.tileStyle,
       mosaicClusterSize: silhouetteCluster(settings),
     }),
     pieces: settings.pieces,
     clusterSize: DEFAULT_CLUSTER_SIZE,
-    clusterPosition: settings.clusterPosition,
+    clusterPosition: clusterPositionFor(settings.boardLongMm),
     maxPieceMm: usableBed(settings),
-    gapMm: settings.gapMm,
     seed: settings.seed,
     autoLamp: settings.autoLamp,
   });

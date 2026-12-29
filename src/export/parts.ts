@@ -9,8 +9,7 @@
  * (a non-convex footprint the mesher handles), so the part stays watertight,
  * and the template draws a tick at the same spot. The groove sits on the
  * lamp-facing side, whose shadow lands inside the cluster, so the picture is
- * untouched. Identity comes from the plate maps (`plate-N.svg`) and from the footprint itself: chips are never near-symmetric, so each part
- * fits only its own outline on the template.
+ * untouched. Which block is which, the guide's drawings of the plates say.
  *
  * A piece with no spot for a lamp-facing groove gets none rather than one on
  * the wrong side (which would teach the builder the wrong orientation); the
@@ -40,6 +39,12 @@ export interface PartOptions {
 
 export const DEFAULT_NOTCH_WIDTH_MM = 1.6;
 export const DEFAULT_NOTCH_DEPTH_MM = 0.8;
+/**
+ * For a stencil, whose hole has a tooth for the groove. Without one some blocks nearly fit their
+ * hole the wrong way round, and the usual groove stops the closest by 0.25 mm, hardly more than the
+ * hole's clearance of 0.2 mm. This one stops it by 0.39 mm.
+ */
+export const STENCIL_NOTCH: PartOptions = { notchWidthMm: 2.4, notchDepthMm: 1.2 };
 /** Keep the groove this far from the edge's corners so it never eats one. */
 const NOTCH_CORNER_CLEARANCE_MM = 1;
 /** Material that must stay between the groove's tip and any other wall: two passes of a 0.4 mm nozzle. */
@@ -63,6 +68,8 @@ export interface OrientationMark {
   readonly point: Vec2;
   /** Unit outward normal of the mouth: the direction toward the lamp side. */
   readonly outward: Vec2;
+  /** Of the groove: a block with no room for the one asked for gets the usual one. */
+  readonly depthMm: number;
   /**
    * The mouth's ends on the (counter-clockwise) footprint. Usually both on one
    * straight edge; on a curved tile with no edge long enough they span several
@@ -137,13 +144,13 @@ const facing = (lamp: Vec2, point: Vec2, outward: Vec2): number =>
   (lamp.x - point.x) * outward.x + (lamp.y - point.y) * outward.y;
 
 /** The bottom of the V. */
-const grooveTip = (mark: OrientationMark, depth: number): Vec2 => ({
-  x: mark.point.x - mark.outward.x * depth,
-  y: mark.point.y - mark.outward.y * depth,
+const grooveTip = ({ point, outward, depthMm }: OrientationMark): Vec2 => ({
+  x: point.x - outward.x * depthMm,
+  y: point.y - outward.y * depthMm,
 });
 
 /** The ring as printed: boundary from `to` round to `from`, then the V apex. */
-function cutGroove(ring: Ring, mark: OrientationMark, depth: number): Ring {
+function cutGroove(ring: Ring, mark: OrientationMark): Ring {
   const n = ring.length;
   const out: Vec2[] = [];
   const push = (q: Vec2): void => {
@@ -160,7 +167,7 @@ function cutGroove(ring: Ring, mark: OrientationMark, depth: number): Ring {
     if (q) push(q);
   }
   push(from.p);
-  push(grooveTip(mark, depth));
+  push(grooveTip(mark));
   const first = out[0];
   const last = out[out.length - 1];
   if (first && last && out.length > 1 && Math.hypot(first.x - last.x, first.y - last.y) <= 1e-9)
@@ -175,10 +182,10 @@ function cutGroove(ring: Ring, mark: OrientationMark, depth: number): Ring {
  * needle-sharp corner the opposite wall can be closer than the groove is deep;
  * the V then cuts right through it and the mesh comes out open.
  */
-function biteIsSound(ring: Ring, mark: OrientationMark, depth: number): boolean {
-  const tip = grooveTip(mark, depth);
+function biteIsSound(ring: Ring, mark: OrientationMark): boolean {
+  const tip = grooveTip(mark);
   if (!pointInRing(ring, tip)) return false;
-  const cut = cutGroove(ring, mark, depth);
+  const cut = cutGroove(ring, mark);
   if (!isSimple(cut)) return false;
   // The V's own two sides meet at the tip, the last vertex of `cut`.
   for (let i = 0; i + 2 < cut.length; i++) {
@@ -228,13 +235,14 @@ function straightEdgeMark(
     candidates.push({
       point,
       outward,
+      depthMm: depth,
       from: end(along - halfWidth),
       to: end(along + halfWidth),
       dist: Math.hypot(lamp.x - point.x, lamp.y - point.y),
     });
   }
   candidates.sort((p, q) => p.dist - q.dist);
-  return candidates.find((c) => biteIsSound(ring, c, depth)) ?? null;
+  return candidates.find((c) => biteIsSound(ring, c)) ?? null;
 }
 
 /**
@@ -264,8 +272,8 @@ function bridgedMark(ring: Ring, lamp: Vec2, halfWidth: number, depth: number): 
   const outward = { x: dy / chord, y: -dx / chord };
   const point = { x: (from.p.x + to.p.x) / 2, y: (from.p.y + to.p.y) / 2 };
   if (facing(lamp, point, outward) <= 0) return null;
-  const mark: OrientationMark = { point, outward, from, to };
-  if (!biteIsSound(ring, mark, depth)) return null;
+  const mark: OrientationMark = { point, outward, depthMm: depth, from, to };
+  if (!biteIsSound(ring, mark)) return null;
   return { ...mark, dist: Math.hypot(lamp.x - point.x, lamp.y - point.y) };
 }
 
@@ -277,19 +285,34 @@ function bridgedMark(ring: Ring, lamp: Vec2, halfWidth: number, depth: number): 
 export function orientationMark(
   scene: Scene,
   piece: Piece,
-  options: PartOptions = {},
+  {
+    notchWidthMm = DEFAULT_NOTCH_WIDTH_MM,
+    notchDepthMm = DEFAULT_NOTCH_DEPTH_MM,
+  }: PartOptions = {},
 ): OrientationMark | null {
   const ring = toCounterClockwise(piece.footprint);
-  const halfWidth = (options.notchWidthMm ?? DEFAULT_NOTCH_WIDTH_MM) / 2;
-  const depth = options.notchDepthMm ?? DEFAULT_NOTCH_DEPTH_MM;
   const lamp = { x: scene.lamp.x, y: scene.lamp.y };
+  return (
+    markOfSize(ring, lamp, notchWidthMm / 2, notchDepthMm) ??
+    markOfSize(ring, lamp, DEFAULT_NOTCH_WIDTH_MM / 2, DEFAULT_NOTCH_DEPTH_MM)
+  );
+}
+
+function markOfSize(
+  ring: Ring,
+  lamp: Vec2,
+  halfWidth: number,
+  depth: number,
+): OrientationMark | null {
   const straight = straightEdgeMark(ring, lamp, halfWidth, depth);
   const bridged = bridgedMark(ring, lamp, halfWidth, depth);
   const pick =
     straight && (!bridged || straight.dist <= bridged.dist + STRAIGHT_EDGE_SLACK_MM)
       ? straight
       : bridged;
-  return pick ? { point: pick.point, outward: pick.outward, from: pick.from, to: pick.to } : null;
+  if (!pick) return null;
+  const { point, outward, depthMm, from, to } = pick;
+  return { point, outward, depthMm, from, to };
 }
 
 /** The footprint as printed: the piece's own, with the groove cut in. */
@@ -298,7 +321,7 @@ export function printedFootprint(scene: Scene, piece: Piece, options: PartOption
   if (options.notch === false) return ring;
   const mark = orientationMark(scene, piece, options);
   if (!mark) return ring;
-  return cutGroove(ring, mark, options.notchDepthMm ?? DEFAULT_NOTCH_DEPTH_MM);
+  return cutGroove(ring, mark);
 }
 
 /** The part's solid in world coordinates (as it stands on the board). */

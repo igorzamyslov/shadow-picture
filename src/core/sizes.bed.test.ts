@@ -8,7 +8,7 @@ import { defaultSolveOptions, solve } from './solve';
 describe('maxPieceMm', () => {
   it('changes nothing where nothing is that large', () => {
     const s = sceneOf(400);
-    for (const over of [{}, mosaic('masonry', s)]) {
+    for (const over of [{}, mosaic(s)]) {
       const { maxPieceMm: _limit, ...free } = {
         ...defaultSolveOptions(s, fixtureMask('head', gridAtResolution(s.board, 1))),
         solverMmPerPx: 1,
@@ -23,7 +23,7 @@ describe('maxPieceMm', () => {
   it('holds for a small, oblong bed too', () => {
     const limit = { width: 60, depth: 110, height: 60 };
     const s = sceneOf(1200, 60);
-    for (const over of [{}, mosaic('shards', s), mosaic('masonry', s)]) {
+    for (const over of [{}, mosaic(s)]) {
       const a = run(s, 'head', { ...over, maxPieceMm: limit, solverMmPerPx: 3 });
       expect(a.status).toBe('ok');
       checkPrintable(a, limit);

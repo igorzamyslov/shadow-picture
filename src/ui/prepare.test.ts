@@ -62,22 +62,22 @@ describe('trimming', () => {
 
   it('cuts a small shape out of a large page, with a small margin', () => {
     const p = prepare(page.tone, page.threshold, TRIM);
-    expect(p).toMatchObject({ hasMargins: true, trimmed: true });
+    expect(p).toMatchObject({ trimmed: true });
     expect(p.mask.width).toBeGreaterThan(42);
     expect(p.mask.width).toBeLessThan(52);
     expect(dark(p.mask)).toBe(1600);
   });
 
-  it('can be turned off, and says there is something to turn', () => {
+  it('is not done to a picture whose kit was made with its margins', () => {
     const p = prepare(page.tone, page.threshold, AUTO);
-    expect(p).toMatchObject({ hasMargins: true, trimmed: false });
+    expect(p).toMatchObject({ trimmed: false });
     expect(p.mask.width).toBe(200);
   });
 
   it('leaves a shape that fills its picture alone, and a silhouette always', () => {
     const full = toneOf(square(grey(0), grey(255), 40, 3, 37));
-    expect(prepare(full.tone, full.threshold, TRIM).hasMargins).toBe(false);
-    expect(prepare(page.tone, page.threshold, TRIM, false).hasMargins).toBe(false);
+    expect(prepare(full.tone, full.threshold, TRIM).trimmed).toBe(false);
+    expect(prepare(page.tone, page.threshold, TRIM, false).trimmed).toBe(false);
   });
 
   it('keeps a thin shape from making a sliver of a board', () => {

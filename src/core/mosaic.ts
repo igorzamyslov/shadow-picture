@@ -41,7 +41,7 @@ import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, footprintWidth } from './rule
 import { REFERENCE_BOARD_MM, coarseScale, lampPitchFor } from './scale';
 import { DEFAULT_LAMP_HEIGHT_MM, MIN_PIECE_HEIGHT_MM, keepOutRadius, socketRadius } from './scene';
 import { DEFAULT_MOSAIC_CLUSTER_SIZE, maxPieceHeight } from './sizes';
-import { type TileStyle, tileSilhouette } from './tiling';
+import { tileSilhouette } from './tiling';
 import {
   type DroppedFeature,
   type Piece,
@@ -55,7 +55,6 @@ import {
   type Vec2,
 } from './types';
 
-export type { TileStyle } from './tiling';
 export type { SilhouettePlacement } from './types';
 
 /** Photo 3's hairline cracks; the build rules' 1 mm minimum plus a little for print tolerance. */
@@ -77,7 +76,6 @@ export interface MosaicOptions {
   /** Few (0) ↔ many (1) tiles. */
   readonly pieces: number;
   readonly gapMm: number;
-  readonly tileStyle: TileStyle;
   /** ρ the fit aims for: `median(ρ_B / b₁)`. Defaults to {@link DEFAULT_MOSAIC_CLUSTER_SIZE}. */
   readonly clusterSize?: number;
   /** A fit from {@link fitSilhouette}; without one B is fitted about the scene's lamp. */
@@ -764,7 +762,6 @@ export function solveMosaic(
     lamp,
     socketMm: socketRadius(scene),
     gapMm: options.gapMm,
-    style: options.tileStyle,
     tileCount: tileCountFor(
       areaToTile(grid, placed, lamp, socketRadius(scene)),
       options.pieces,
@@ -802,7 +799,7 @@ export function solveMosaic(
     options.gapMm / 2 + 0.75 * coarseScale(scene.board),
   );
   notes.push(
-    `${String(kept.length)} tiles (${options.tileStyle}), B covered ${(100 * cov.tiled).toFixed(0)} % (${(100 * cov.exceptGaps).toFixed(1)} % except gaps)`,
+    `${String(kept.length)} tiles, B covered ${(100 * cov.tiled).toFixed(0)} % (${(100 * cov.exceptGaps).toFixed(1)} % except gaps)`,
   );
   const achieved = achievedCluster(profile, grid, placed);
   const drawn = outlineDrawn(scene, profile, kept, scan);

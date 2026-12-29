@@ -9,7 +9,7 @@ import { defaultScene } from './scene';
 
 // Its own file so vitest runs it beside mosaic.test.ts: a dozen solves plus a
 // build-rule check of every tile is the slowest thing the mosaic tests do.
-// Six seeds per style: ten found nothing six did not.
+// Six seeds per shape: ten found nothing six did not.
 // A 1 mm raster keeps it quick; the promises do not depend on it.
 const scene = defaultScene(1, 400);
 const g1 = gridAtResolution(scene.board, 1);
@@ -18,10 +18,10 @@ const heart = silhouetteMask('heart', 240, 220);
 const disc = silhouetteMask('trench-disc', 240, 240);
 
 describe('mosaic fuzz', () => {
-  it('fuzz: 6 seeds × both styles keep every promise', () => {
-    for (const [sil, tileStyle] of [
-      [heart, 'shards'],
-      [disc, 'masonry'],
+  it('fuzz: 6 seeds of two shapes keep every promise', () => {
+    for (const [sil, name] of [
+      [heart, 'heart'],
+      [disc, 'disc'],
     ] as const) {
       const f = fitSilhouette(scene, g1, head1, sil, { moveLamp: false });
       const sc = { ...scene, lamp: { ...scene.lamp, ...f.placement.lamp } };
@@ -33,10 +33,10 @@ describe('mosaic fuzz', () => {
           head1,
           prof,
           sil,
-          { pieces: 0, gapMm: DEFAULT_MOSAIC_GAP_MM, tileStyle, placement: f.placement },
+          { pieces: 0, gapMm: DEFAULT_MOSAIC_GAP_MM, placement: f.placement },
           mulberry32(seed),
         );
-        expect(res.pieces.length, `${tileStyle} seed ${String(seed)}`).toBeGreaterThanOrEqual(15);
+        expect(res.pieces.length, `${name} seed ${String(seed)}`).toBeGreaterThanOrEqual(15);
         checkTiles(sc, prof, res, DEFAULT_MOSAIC_GAP_MM);
       }
     }

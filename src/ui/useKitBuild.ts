@@ -13,6 +13,7 @@ import { PlainError, plainWords } from '../io/plainError';
 import { baseName, zip } from '../io/zip';
 import { type KitError } from './KitDialog';
 import { makeProject } from './project';
+import { paperFor } from './paper';
 import { type Printer, type Settings } from './settings';
 import { type Work } from './work';
 
@@ -24,16 +25,15 @@ const PAINT_MS = 30;
 /** What the kit is printed on, for the summary and the files alike. */
 function printOptions(
   assembly: Assembly,
-  s: Printer & Pick<Settings, 'mounting' | 'fittingMm' | 'placing'>,
+  s: Printer & Pick<Settings, 'fittingMm' | 'placing'>,
 ): BuildKitOptions {
   return {
     // A large picture needs no finer mesh than its own detail, and its files would be huge.
     meshPitchMm: meshPitchFor(assembly.scene),
     bed: { widthMm: s.bedWidthMm, depthMm: s.bedDepthMm, heightMm: s.bedHeightMm },
-    paper: s.paper,
-    mounting: s.mounting,
+    paper: paperFor(navigator.language),
     placing: s.placing,
-    ...(s.mounting === 'surface' ? { holderDiameterMm: s.fittingMm } : {}),
+    holderDiameterMm: s.fittingMm,
   };
 }
 
@@ -49,9 +49,10 @@ function kitOptions(
 }
 
 const NOT_COUNTED =
-  'Something went wrong while counting the blocks. Shuffle them, then download again.';
+  'Something went wrong while counting the blocks. Change their number or the size a little, then download again.';
 const NO_GAUGE = 'Something went wrong while making the gauge. Try again.';
-const NOT_MADE = 'Something went wrong while making the files. Shuffle the blocks, then try again.';
+const NOT_MADE =
+  'Something went wrong while making the files. Change the number of blocks or the size a little, then try again.';
 
 /** The exporters come on their own, and may not: the connection dropped, or the app was updated. */
 class DidNotLoad extends PlainError {}
@@ -71,7 +72,7 @@ const kitError = (e: unknown, otherwise: string): KitError => ({
 });
 
 export interface KitBuild {
-  /** The plates and pages of a result, for the details. */
+  /** The plates and pages of a result, for the headline. */
   readonly counted: { readonly for: Assembly; readonly kit: KitSummary } | null;
   /** The result the Download dialog is about, while it is open. */
   readonly kitFor: Assembly | null;
@@ -93,7 +94,7 @@ export interface KitBuild {
 /** `current` is the result of what the page holds now, or null while there is none. */
 export function useKitBuild(current: Assembly | null, work: Work, settings: Settings): KitBuild {
   const { picture } = work;
-  const { bedWidthMm, bedDepthMm, bedHeightMm, paper, mounting, fittingMm, placing } = settings;
+  const { bedWidthMm, bedDepthMm, bedHeightMm, fittingMm, placing } = settings;
   const [kitFor, setKitFor] = useState<KitBuild['kitFor']>(null);
   const [kitSummary, setKitSummary] = useState<KitBuild['kitSummary']>(null);
   const [counted, setCounted] = useState<KitBuild['counted']>(null);
@@ -105,7 +106,7 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
   /** The Download dialog's count: only the one asked for last may land in it. */
   const countChoice = useRef(0);
 
-  // Counted in the background for the details, so that a big job shows before anyone asks for it.
+  // Counted in the background for the headline, so that a big job shows before anyone asks for it.
   const countable = current !== null && current.pieces.length > 0 ? current : null;
   useEffect(() => {
     if (!countable) return undefined;
@@ -118,8 +119,6 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
           bedWidthMm,
           bedDepthMm,
           bedHeightMm,
-          paper,
-          mounting,
           fittingMm,
           placing,
         });
@@ -132,7 +131,7 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
       wanted = false;
       clearTimeout(t);
     };
-  }, [countable, bedWidthMm, bedDepthMm, bedHeightMm, paper, mounting, fittingMm, placing]);
+  }, [countable, bedWidthMm, bedDepthMm, bedHeightMm, fittingMm, placing]);
 
   const openDownload = (): void => {
     if (!current) return;
@@ -184,7 +183,7 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
     setGaugeError(null);
     try {
       const kit = await loadExport();
-      const files = kit.gaugeKit(mounting);
+      const files = kit.gaugeKit();
       const archive = zip(files.map((f) => ({ name: `lamp-gauge/${f.name}`, data: f.content })));
       downloadBlob(new Blob([archive], { type: 'application/zip' }), 'lamp-gauge.zip');
     } catch (e) {

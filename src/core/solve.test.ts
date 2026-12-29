@@ -225,11 +225,7 @@ describe('a lamp fitting wider than the usual holder', () => {
 
   it.each([
     ['scattered blocks', {}],
-    ['a silhouette in shards', { silhouette: silhouetteMask('heart', 180, 165) }],
-    [
-      'a silhouette in masonry',
-      { silhouette: silhouetteMask('heart', 180, 165), tileStyle: 'masonry' as const },
-    ],
+    ['a silhouette', { silhouette: silhouetteMask('heart', 180, 165) }],
   ])('keeps %s clear of it, and the picture still comes out', (_name, extra) => {
     const a = solve({ ...defaultSolveOptions(wide, target), ...extra, metricsMmPerPx: 4 });
     expect(a.pieces.length).toBeGreaterThan(10);

@@ -1,5 +1,5 @@
 /**
- * The Download dialog (the insert generator's "Ready to print"): what the kit will hold, what in it
+ * The Download dialog: what the kit will hold and for which printer, what to print first, what in it
  * cannot be printed, and the one button that saves it. No print time: that depends on the printer.
  */
 
@@ -11,7 +11,7 @@ import { Notice } from './kit/Notice';
 import { noPlacingText, noPlacingTitle, placingRows } from './placingWords';
 import { type BigPrint } from './summary';
 import { type NoteAction } from './reasonNotes';
-import { PAPER_NAMES, count, weight } from './words';
+import { PAPER_NAMES, count, lengthWords, weight } from './words';
 
 /** Why the kit could not be counted or made, for the person. */
 export interface KitError {
@@ -27,6 +27,10 @@ export interface KitDialogProps {
   readonly big: BigPrint | null;
   /** The change that makes it smaller. */
   readonly onSmaller: (fix: NoteAction) => void;
+  /** Nobody has said how high the light is: the blocks are for a height it may not have. */
+  readonly guessedHeight: boolean;
+  /** To the printer's field, for another one. */
+  readonly onPrinter: () => void;
   readonly saving: boolean;
   readonly error: KitError | null;
   readonly onDownload: () => void;
@@ -47,6 +51,8 @@ export function KitDialog({
   summary,
   big,
   onSmaller,
+  guessedHeight,
+  onPrinter,
   saving,
   error,
   onDownload,
@@ -61,7 +67,7 @@ export function KitDialog({
   const rows: readonly (readonly [string, string])[] = summary
     ? [
         ['Blocks', String(summary.blocks)],
-        ['Print plates', `${String(summary.plates)}, for a printer of ${size(summary.bedMm)}`],
+        ['Print plates', String(summary.plates)],
         ...placingRows(summary),
         ['Filament', `about ${weight(summary.filamentGrams)}`],
         [
@@ -89,7 +95,7 @@ export function KitDialog({
       head={
         <>
           <h1 id={titleId} ref={titleRef} className="kit-dialog__title" tabIndex={-1}>
-            {problems.length > 0 || error !== null ? 'Your kit' : 'Ready to print'}
+            Your kit
           </h1>
           <IconButton icon="close" label="Close" onClick={onClose} />
         </>
@@ -108,7 +114,30 @@ export function KitDialog({
               <dd>{value}</dd>
             </div>
           ))}
+          <div className="kit-dialog__row">
+            <dt>Printer</dt>
+            <dd>
+              {size(summary.bedMm)}{' '}
+              <button type="button" className="link" onClick={onPrinter}>
+                Change<span className="visually-hidden"> the printer</span>
+              </button>
+            </dd>
+          </div>
         </dl>
+      )}
+      {summary && guessedHeight && (
+        <Notice
+          tone="info"
+          title={
+            summary.gauge ? 'Print the gauge first, not the blocks.' : 'Measure your light first.'
+          }
+        >
+          {`The blocks are made for a light ${lengthWords(summary.lightMm)} from the surface. ${
+            summary.gauge
+              ? 'The gauge in the kit tells how high yours is.'
+              : 'The guide says how to measure yours.'
+          } If it differs, type it under "Measure your lamp" and download again.`}
+        </Notice>
       )}
       {placing?.no && placing.asked !== 'paper' && (
         <Notice tone="info" title={noPlacingTitle(placing.asked)}>

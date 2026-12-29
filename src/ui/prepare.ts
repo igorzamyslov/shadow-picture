@@ -270,8 +270,7 @@ export interface Prepared {
   readonly mask: Mask;
   /** The threshold used, whoever chose it. */
   readonly threshold: number;
-  /** There are empty margins to cut off, whether or not they were. */
-  readonly hasMargins: boolean;
+  /** Its empty margins were cut off. */
   readonly trimmed: boolean;
 }
 
@@ -284,7 +283,6 @@ export function prepare(tone: Tone, auto: number, look: Look, canTrim = true): P
   return {
     mask: trimmed ? crop(whole, box) : whole,
     threshold,
-    hasMargins: box !== null,
     trimmed,
   };
 }

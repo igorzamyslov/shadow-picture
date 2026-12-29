@@ -1,7 +1,6 @@
-/** SVG text helpers, and the renderer for `drawing.ts`. World +y is up, SVG +y is down. */
+/** SVG text helpers. */
 
 import { type Ring, type Vec2 } from '../core/types';
-import { type Group, type Pen, type Shape } from './drawing';
 
 export function escapeXml(s: string): string {
   return s
@@ -33,48 +32,4 @@ export function svgLine(a: Vec2, b: Vec2, extra = ''): string {
 
 export function svgText(p: Vec2, size: number, content: string, extra = ''): string {
   return `<text x="${fmt(p.x)}" y="${fmt(p.y)}" font-size="${fmt(size)}"${extra}>${escapeXml(content)}</text>`;
-}
-
-function grey(level = 0): string {
-  const v = Math.round(level * 255)
-    .toString(16)
-    .padStart(2, '0');
-  return `#${v}${v}${v}`;
-}
-
-function penAttributes(pen: Pen): string {
-  const dash = pen.dash ? ` stroke-dasharray="${fmt(pen.dash[0])} ${fmt(pen.dash[1])}"` : '';
-  return ` stroke="${grey(pen.grey)}" stroke-width="${fmt(pen.width)}"${dash}`;
-}
-
-function shapeSvg(s: Shape, toSvg: (p: Vec2) => Vec2): string {
-  switch (s.kind) {
-    case 'ring':
-      return `<path d="${pathOf(s.ring, toSvg)}"${penAttributes(s.pen)}/>`;
-    case 'line':
-      return svgLine(
-        toSvg(s.a),
-        toSvg(s.b),
-        `${penAttributes(s.pen)}${s.cls === undefined ? '' : ` class="${s.cls}"`}`,
-      );
-    case 'circle': {
-      const c = toSvg(s.c);
-      const fill = s.filled === true ? ` fill="${grey(s.pen.grey)}"` : '';
-      const cls = s.cls === undefined ? '' : ` class="${s.cls}"`;
-      return `<circle cx="${fmt(c.x)}" cy="${fmt(c.y)}" r="${fmt(s.r)}"${penAttributes(s.pen)}${fill}${cls}/>`;
-    }
-    case 'text': {
-      const cls = s.cls === undefined ? '' : ` class="${s.cls}"`;
-      return svgText(
-        toSvg(s.at),
-        s.size,
-        s.text,
-        ` text-anchor="middle" fill="${grey(s.grey)}"${cls}`,
-      );
-    }
-  }
-}
-
-export function groupSvg(group: Group, toSvg: (p: Vec2) => Vec2): string {
-  return `<g id="${escapeXml(group.id)}" fill="none">${group.shapes.map((s) => shapeSvg(s, toSvg)).join('')}</g>`;
 }

@@ -1,7 +1,6 @@
 /**
- * A small document, written once and rendered twice: as a page that prints and
- * stands alone (`.html`), and as Markdown. The guide and the gauge's own sheet
- * are both made of these parts.
+ * A small document as a list of parts, and the page made of them, which prints and stands alone.
+ * The guide and the gauge's own sheet are both made of these parts.
  */
 
 import { escapeXml } from './svg';
@@ -20,12 +19,10 @@ export type Part =
       /** Columns holding text rather than figures; the rest align right. */
       readonly words: readonly number[];
     }
-  /** A drawing: HTML only. Markdown names the file that shows the same. */
   | {
       readonly kind: 'figure';
       readonly svg: string;
       readonly caption: string;
-      readonly md: string;
     };
 
 /** Collects parts in order, so that the text reads down the page in the code too. */
@@ -54,39 +51,6 @@ export function writer(): Writer {
       parts.push({ kind: 'note', tone, text });
     },
   };
-}
-
-export function renderMarkdown(parts: readonly Part[]): string {
-  const out: string[] = [];
-  for (const p of parts) {
-    switch (p.kind) {
-      case 'heading':
-        out.push(`${'#'.repeat(p.level)} ${p.text}`);
-        break;
-      case 'paragraph':
-        out.push(p.text);
-        break;
-      case 'note':
-        out.push(`> ${p.text}`);
-        break;
-      case 'list':
-        out.push(p.items.map((t, i) => `${p.ordered ? `${String(i + 1)}.` : '-'} ${t}`).join('\n'));
-        break;
-      case 'table':
-        out.push(
-          [
-            `| ${p.head.join(' | ')} |`,
-            `|${p.head.map((_, i) => (p.words.includes(i) ? '---' : '---:')).join('|')}|`,
-            ...p.rows.map((r) => `| ${r.join(' | ')} |`),
-          ].join('\n'),
-        );
-        break;
-      case 'figure':
-        if (p.md !== '') out.push(p.md);
-        break;
-    }
-  }
-  return out.join('\n\n') + '\n';
 }
 
 /** The only inline markup the guide uses: `**strong**`, `` `file` `` and an escaped star. */

@@ -224,8 +224,6 @@ export type SolveReason =
    * `widthMm`, where one reaching as far wants `minWidthMm`.
    */
   | { readonly code: 'picture-too-thin'; readonly widthMm: number; readonly minWidthMm: number }
-  /** Light comes through between the blocks: gaps wider than `maxGapMm` show at this size. */
-  | { readonly code: 'gap-too-wide'; readonly gapMm: number; readonly maxGapMm: number }
   /**
    * Blocks tall enough for this lamp do not fit the printer, so the cluster
    * was spread wider than asked for or part of the outline is out of reach.
@@ -236,18 +234,6 @@ export type SolveReason =
       readonly bedHeightMm: number;
       readonly neededBedHeightMm: number;
       readonly maxLampHeightMm: number;
-    }
-  /**
-   * The glow is large against the lamp height, so the shadow's edge is
-   * `penumbraMm` wide. Any one of the limits alone brings it back to a usable
-   * width; one that cannot is absent.
-   */
-  | {
-      readonly code: 'glow-too-large';
-      readonly penumbraMm: number;
-      readonly maxGlowHeightMm?: number;
-      readonly maxGlowWidthMm?: number;
-      readonly minLampHeightMm?: number;
     }
   /** Share of the picture finer than this lamp can draw, and the finest width it can. */
   | { readonly code: 'detail-too-fine'; readonly lostShare: number; readonly minWidthMm: number }

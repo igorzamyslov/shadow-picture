@@ -16,7 +16,6 @@ import {
   silhouetteMask,
 } from '../src/core/fixtures';
 import { rasterizeAssembly } from '../src/core/heightfield';
-import { type TileStyle } from '../src/core/mosaic';
 import { type RasterImage, gridAtResolution } from '../src/core/raster';
 import { defaultScene } from '../src/core/scene';
 import { renderHeightMap, renderLitBoard, renderShadow } from '../src/core/simulate';
@@ -64,7 +63,6 @@ interface Case {
   readonly file: string;
   readonly target: FixtureName;
   readonly silhouette?: SilhouetteName;
-  readonly style?: TileStyle;
   /** Board side, mm; 400 when absent. The lamp hangs at the height suggested for it. */
   readonly longMm?: number;
   /** The printer; {@link BED} when absent. */
@@ -101,7 +99,6 @@ function run(c: Case): void {
       ? {
           ...base,
           silhouette: silhouetteMask(c.silhouette, 360, 330),
-          tileStyle: c.style ?? 'shards',
           mosaicClusterSize: mosaicClusterFor(clusterRange(scene, 0.3 * long, bed).min),
         }
       : base,
@@ -253,8 +250,8 @@ const cases: Case[] = [
   { file: 'head', target: 'head' },
   { file: 'bird', target: 'bird' },
   { file: 'bird-thin', target: 'bird-thin' },
-  { file: 'heart-face', target: 'head', silhouette: 'heart', style: 'shards' },
-  { file: 'disc-face-masonry', target: 'head', silhouette: 'trench-disc', style: 'masonry' },
+  { file: 'heart-face', target: 'head', silhouette: 'heart' },
+  { file: 'disc-face', target: 'head', silhouette: 'trench-disc' },
   // Wall and ceiling sizes, the blocks within a printer's bed.
   ...[1200, 3000, 10_000].flatMap((longMm): Case[] => [
     { file: `bird-${String(longMm)}`, target: 'bird', longMm },
@@ -263,14 +260,12 @@ const cases: Case[] = [
       file: `heart-face-${String(longMm)}`,
       target: 'head',
       silhouette: 'heart',
-      style: 'shards',
       longMm,
     },
     {
-      file: `disc-face-masonry-${String(longMm)}`,
+      file: `disc-face-${String(longMm)}`,
       target: 'head',
       silhouette: 'trench-disc',
-      style: 'masonry',
       longMm,
     },
   ]),

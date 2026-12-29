@@ -17,7 +17,7 @@ import { flushSync } from 'react-dom';
 import { type Vec2 } from './core/types';
 import { Controls } from './ui/Controls';
 import { EmptyState } from './ui/EmptyState';
-import { PRINTER_FIELD_IDS, thresholdId } from './ui/fieldRules';
+import { PRINTER_ID, thresholdId } from './ui/fieldRules';
 import { FlatLegend, FlatView } from './ui/FlatView';
 import { Header } from './ui/Header';
 import { useHistory } from './ui/history';
@@ -30,9 +30,10 @@ import { focusStatus } from './ui/kit/statusFocus';
 import { type StatusTone } from './ui/kit/StatusHeading';
 import { lampOf } from './ui/lampRules';
 import { pageNotes } from './ui/pageNotes';
+import { type Picture } from './ui/picture';
 import { loadSettings, saveSettings } from './ui/persist';
+import { isKitFile } from './ui/project';
 import { type Look, prepare, speckled, turned } from './ui/prepare';
-import { Readout } from './ui/Readout';
 import { type NoteAction } from './ui/reasonNotes';
 import {
   DEFAULT_PRINTER,
@@ -42,15 +43,15 @@ import {
   type Settings,
   changeSettings,
   designOf,
+  heldAt,
   madeOn,
   printerOf,
-  resetKeys,
   usableBed,
 } from './ui/settings';
-import { type OutlineChip, Stage, type StageView, ViewControls } from './ui/Stage';
+import { ResetView, Stage, type StageView } from './ui/Stage';
 import { StageNotes } from './ui/StageNotes';
-import { type FailureFix, bigPrint, failureWords, printRows, summarise } from './ui/summary';
-import { useTheme } from './ui/theme';
+import { type FailureFix, bigPrint, failureWords, summarise } from './ui/summary';
+import { useScheme } from './ui/theme';
 import { useLate, useSeconds } from './ui/timing';
 import { useFileDrop } from './ui/useFileDrop';
 import { type FileKind, useFilePickers } from './ui/useFilePickers';
@@ -61,7 +62,7 @@ import { useSolveInputs } from './ui/useSolveInputs';
 import { useSolver } from './ui/useSolver';
 import { Viewer3D } from './ui/viewerChunk';
 import { ViewerBoundary } from './ui/ViewerBoundary';
-import { INPUTS_OF, type Work, firstWork, samePicture } from './ui/work';
+import { INPUTS_OF, firstWork, samePicture } from './ui/work';
 
 /**
  * A solve for the same picture shorter than this changes nothing on screen but the result: no
@@ -106,18 +107,14 @@ export function App(): JSX.Element {
   const [chosenView, setChosenView] = useState<StageView>('on');
   /** Why there is no 3D view, once that is known. */
   const [no3d, setNo3d] = useState<'webgl' | 'chunk' | null>(null);
-  const [showTarget, setShowTarget] = useState(false);
-  const [showSilhouette, setShowSilhouette] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
-  /** What "Reset all" left behind: while it stands, the reset can be undone in its place. */
-  const [resetWork, setResetWork] = useState<Work | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [hiddenNotes, setHiddenNotes] = useState<ReadonlySet<string>>(new Set());
   const showAllNotes = useCallback((): void => {
     setHiddenNotes(new Set());
   }, []);
   const [resetCount, setResetCount] = useState(0);
-  const theme = useTheme();
+  const scheme = useScheme();
   const [coarse] = useState(coarsePointer);
   const phone = useMediaQuery(PHONE_QUERY);
   const stageRef = useRef<HTMLElement | null>(null);
@@ -132,28 +129,39 @@ export function App(): JSX.Element {
     saveSettings(settings);
   }, [settings]);
 
-  const { preparedPicture, pictureView, silhouetteView, scene, target, outlines, ...inputs } =
-    useSolveInputs(work, settings, solver, { showTarget, showSilhouette });
+  const { preparedPicture, pictureView, silhouetteView, scene, target, ...inputs } = useSolveInputs(
+    work,
+    settings,
+    solver,
+  );
   const { lampProblem, blank, options } = inputs;
+
+  /** Where the lamp is in this picture; null while nothing is worked out for it. */
+  const { result } = solver;
+  const lampIn = useCallback(
+    (shown: Picture | null) =>
+      result && INPUTS_OF.get(result.options)?.picture === shown
+        ? result.assembly.scene.lamp
+        : null,
+    [result],
+  );
 
   const patch = useCallback(
     (p: Partial<Design>, key?: string): void => {
       change((w) => {
         const was = madeOn(w.design, printer);
-        // Switching to manual starts from where the solver last put the lamp.
-        const lamp =
-          p.autoLamp === false && was.autoLamp && lastAssembly
-            ? {
-                lampX: Math.round(lastAssembly.scene.lamp.x),
-                lampY: Math.round(lastAssembly.scene.lamp.y),
-              }
-            : {};
-        const next = changeSettings(was, { ...p, ...lamp });
+        // A lamp that is to stay where it is stays where the solver put it, in this picture.
+        const holds = p.autoLamp === false && was.autoLamp;
+        const place = lampIn(w.picture);
+        const next = changeSettings(was, {
+          ...p,
+          ...(holds ? (place ? heldAt(place) : { autoLamp: true }) : {}),
+        });
         const same = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === was[k]);
         return same ? w : { ...w, design: designOf(next) };
       }, key);
     },
-    [change, lastAssembly, printer],
+    [change, lampIn, printer],
   );
   /** A field's own change: nudging one slider or number is one step back, not twenty. */
   const patchField = useCallback(
@@ -172,9 +180,9 @@ export function App(): JSX.Element {
   );
 
   const files = useFilePickers((kind, file) => {
-    if (kind === 'picture') loadPicture(file);
-    else if (kind === 'silhouette') loadSilhouette(file);
-    else read.openKit(file);
+    if (kind === 'kit' || (kind === 'picture' && isKitFile(file))) read.openKit(file);
+    else if (kind === 'picture') loadPicture(file);
+    else loadSilhouette(file);
   });
 
   const stepBack = useCallback(
@@ -226,7 +234,6 @@ export function App(): JSX.Element {
   const kit = useKitBuild(current, work, settings);
 
   const shownOptions = solver.result?.options;
-  const elapsedMs = solver.result?.elapsedMs ?? null;
   const shownInputs = shownOptions ? INPUTS_OF.get(shownOptions) : undefined;
   /** The shown result's plates and pages. */
   const shownKit = kit.counted?.for === lastAssembly ? kit.counted.kit : null;
@@ -239,16 +246,14 @@ export function App(): JSX.Element {
   );
   const summaryInputs = useMemo(
     () => ({
-      elapsedMs,
       autoLamp: shownOptions?.autoLamp ?? true,
       ownThreshold: (shownInputs?.picture?.look.threshold ?? 'auto') !== 'auto',
       pieces: shownOptions?.pieces ?? DEFAULT_SETTINGS.pieces,
-      clusterPosition: shownOptions?.clusterPosition ?? DEFAULT_SETTINGS.clusterPosition,
       speckled: specks,
       plates: shownKit?.plates ?? null,
       limit: shownOptions?.maxPieceMm,
     }),
-    [elapsedMs, shownOptions, shownInputs, specks, shownKit],
+    [shownOptions, shownInputs, specks, shownKit],
   );
   const summary = useMemo(
     () => (lastAssembly ? summarise(lastAssembly, summaryInputs) : null),
@@ -310,10 +315,6 @@ export function App(): JSX.Element {
   const autoThreshold = (): void => {
     lookAt('picture', (look) => ({ ...look, threshold: 'auto' }));
   };
-  const shuffle = (): void => {
-    patch({ seed: settings.seed + 1 });
-  };
-
   const fixes: Record<FailureFix, NoticeChoice> = {
     retry: {
       label: 'Retry',
@@ -341,16 +342,10 @@ export function App(): JSX.Element {
         patch(lampOf(DEFAULT_SETTINGS));
       },
     },
-    'default-cluster': {
-      label: 'Use the usual size',
-      onClick: (): void => {
-        patch({ clusterPosition: DEFAULT_SETTINGS.clusterPosition });
-      },
-    },
     'default-printer': {
-      label: 'Use the usual printer size',
+      label: 'Use the usual printer',
       onClick: (): void => {
-        setPrinter({ ...DEFAULT_PRINTER, paper: printer.paper });
+        setPrinter(DEFAULT_PRINTER);
       },
     },
   };
@@ -413,13 +408,18 @@ export function App(): JSX.Element {
     return shownDownload !== null ? `${title}. Kit downloaded.` : title;
   })();
 
+  const showPrinter = (): void => {
+    // On screen first, so that there is a field to go to.
+    flushSync(() => {
+      setSheetOpen(true);
+    });
+    document.getElementById(PRINTER_ID)?.focus();
+  };
+
   const runNote = (action: NoteAction): void => {
     switch (action.kind) {
       case 'settings':
         patch(action.patch);
-        break;
-      case 'shuffle':
-        shuffle();
         break;
       case 'auto-threshold':
         autoThreshold();
@@ -428,16 +428,12 @@ export function App(): JSX.Element {
         removeSilhouette();
         break;
       case 'show-printer':
-        // On screen first, so that there is a field to go to.
-        flushSync(() => {
-          setSheetOpen(true);
-          setMoreOpen(true);
-        });
-        document.getElementById(PRINTER_FIELD_IDS[action.field])?.focus();
+        showPrinter();
         break;
       case 'show-threshold':
         flushSync(() => {
           setSheetOpen(true);
+          setMoreOpen(true);
         });
         document.getElementById(thresholdId('picture'))?.focus();
         break;
@@ -486,20 +482,6 @@ export function App(): JSX.Element {
     },
   );
   const notes = allNotes.filter((n) => !hiddenNotes.has(n.key));
-  const silhouetteChip: OutlineChip[] =
-    silhouette !== null
-      ? [
-          {
-            label: 'Silhouette outline',
-            pressed: showSilhouette,
-            swatch: '--outline-silhouette',
-            onToggle: (): void => {
-              setShowSilhouette(!showSilhouette);
-            },
-          },
-        ]
-      : [];
-
   const view: StageView = no3d === null ? chosenView : 'flat';
   const flat = view === 'flat';
   const placeWords = settings.autoLamp
@@ -595,9 +577,8 @@ export function App(): JSX.Element {
                     assembly={shown?.assembly ?? null}
                     litBoard={shown?.litBoard ?? null}
                     lampOn={chosenView !== 'off'}
-                    outlines={outlines}
                     onBoardClick={settings.autoLamp ? null : placeLamp}
-                    scheme={theme.scheme}
+                    scheme={scheme}
                     resetCount={resetCount}
                     onFail={(): void => {
                       setNo3d('webgl');
@@ -630,19 +611,8 @@ export function App(): JSX.Element {
         flat ? (
           <FlatLegend />
         ) : (
-          <ViewControls
-            outlines={[
-              {
-                label: 'Picture outline',
-                pressed: showTarget,
-                swatch: '--outline-picture',
-                onToggle: (): void => {
-                  setShowTarget(!showTarget);
-                },
-              },
-              ...silhouetteChip,
-            ]}
-            onResetView={(): void => {
+          <ResetView
+            onReset={(): void => {
               setResetCount(resetCount + 1);
             }}
           />
@@ -681,9 +651,7 @@ export function App(): JSX.Element {
       onSilhouetteReject={(text): void => {
         setFileError('silhouette', text);
       }}
-      onExample={loadExample}
       onChoose={files.choose}
-      onShuffle={shuffle}
       onLookPicture={(look): void => {
         setLook('picture', look);
       }}
@@ -696,14 +664,6 @@ export function App(): JSX.Element {
       onInvertSilhouette={(to): void => {
         invert('silhouette', to);
       }}
-      phone={phone}
-      theme={theme.choice}
-      onTheme={theme.setChoice}
-      onReset={(): void => {
-        const reset = { ...work, design: designOf(resetKeys(settings)) };
-        change(() => reset);
-        setResetWork(reset);
-      }}
       onGauge={(): void => {
         void kit.downloadGauge();
       }}
@@ -711,17 +671,6 @@ export function App(): JSX.Element {
       gaugeError={kit.gaugeError}
       moreOpen={moreOpen}
       onMoreOpen={setMoreOpen}
-      justReset={resetWork === work}
-      onUndoReset={undo}
-      details={
-        summary && shown ? (
-          <Readout
-            summary={summary}
-            print={shownKit ? printRows(shownKit) : []}
-            stale={pending || failure !== null || lampProblem !== undefined}
-          />
-        ) : null
-      }
     />
   );
 
@@ -729,7 +678,6 @@ export function App(): JSX.Element {
     <div className="ws" data-sheet={phone && picture ? 'true' : undefined}>
       <div className="ws-header">
         <Header
-          pictureName={picture?.name ?? null}
           downloadBlocked={downloadBlocked}
           showDownload={picture !== null}
           downloading={kit.saving}
@@ -756,7 +704,7 @@ export function App(): JSX.Element {
         {phone && picture && (
           <Sheet
             label="Picture and settings"
-            title="Picture, size and blocks"
+            title="Picture, size and printer"
             open={sheetOpen}
             onOpen={(open): void => {
               setSheetOpen(open);
@@ -784,6 +732,11 @@ export function App(): JSX.Element {
             kit.closeDownload();
             runNote(fix);
             focusStatus();
+          }}
+          guessedHeight={settings.autoHeight}
+          onPrinter={(): void => {
+            flushSync(kit.closeDownload);
+            showPrinter();
           }}
           saving={kit.saving}
           error={kit.downloadError}

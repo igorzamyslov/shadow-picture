@@ -9,7 +9,7 @@
  *   block without a groove uses its corner nearest the lamp);
  * - the *far corner*: the corner farthest from that point.
  *
- * Both are marked on the template and on the plate maps. Angles are degrees
+ * Both are marked on the template and on the maps. Angles are degrees
  * clockwise from the "up" line, seen facing the surface, so a wall and a
  * ceiling read the same way as a board on a table.
  */
@@ -100,46 +100,6 @@ export function placementTable(
 export function angleText(deg: number, digits: number): string {
   const s = deg.toFixed(digits);
   return Number(s) >= 360 ? (0).toFixed(digits) : s;
-}
-
-/**
- * The table as CSV. Three decimals of a degree keep the position within
- * 0.1 mm even 5 m from the lamp.
- */
-export function placementCsv(
-  rows: readonly BlockPlacement[],
-  /** To print and fix a large kit plate by plate. */
-  more: (block: number) => { readonly plate: number; readonly grams: number },
-  /** With a centre ring: how far its rim is from the middle. Points under it come out negative. */
-  rimMm?: number,
-): string {
-  const fromRing = (p: PolarPosition): string[] =>
-    rimMm === undefined ? [] : [(p.distanceMm - rimMm).toFixed(2)];
-  const ringHeads =
-    rimMm === undefined
-      ? ''
-      : ',distance from the ring (mm),far corner distance from the ring (mm)';
-  const lines = [
-    `block,point,angle clockwise from up (deg),distance from lamp centre (mm),far corner angle (deg),far corner distance (mm),plate,weight (g)${ringHeads}`,
-  ];
-  for (const r of rows) {
-    const { plate, grams } = more(r.block);
-    lines.push(
-      [
-        String(r.block),
-        r.point,
-        angleText(r.at.angleDeg, 3),
-        r.at.distanceMm.toFixed(2),
-        angleText(r.farCorner.angleDeg, 3),
-        r.farCorner.distanceMm.toFixed(2),
-        String(plate),
-        grams.toFixed(0),
-        ...fromRing(r.at),
-        ...fromRing(r.farCorner),
-      ].join(','),
-    );
-  }
-  return lines.join('\r\n') + '\r\n';
 }
 
 /**

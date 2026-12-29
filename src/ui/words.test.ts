@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aboutLength, area, count, lengthWords, percent, sizeName, weight } from './words';
+import { count, lengthWords, percent, weight } from './words';
 
 describe('percent', () => {
   it('never rounds up to 100 % or down to 0 % a figure that is not', () => {
@@ -22,7 +22,7 @@ describe('count', () => {
 });
 
 describe('sizes from a shelf to a ceiling', () => {
-  it('turn to metres, square metres and kilograms when they get there', () => {
+  it('turn to metres and kilograms when they get there', () => {
     expect([40, 400.04, 999.5, 1000, 1500, 2345.6].map(lengthWords)).toEqual([
       '40 mm',
       '400 mm',
@@ -31,9 +31,6 @@ describe('sizes from a shelf to a ceiling', () => {
       '1.5 m',
       '2.3456 m',
     ]);
-    expect(aboutLength(2345.6)).toBe('2.35 m');
-    expect([400, 800, 1500].map(sizeName)).toEqual(['40 cm', '80 cm', '1.5 m']);
     expect([124.4, 999.7, 3210].map(weight)).toEqual(['124 g', '1.0 kg', '3.2 kg']);
-    expect([303, 24_800, 2_500_000].map(area)).toEqual(['303 mm²', '248 cm²', '2.5 m²']);
   });
 });

@@ -88,11 +88,20 @@ export function pageNotes(
         {
           label: 'Use that printer',
           onClick: (): void => {
-            act.usePrinter({ ...kitPrinter.printer, paper: printer.paper });
+            act.usePrinter(kitPrinter.printer);
           },
         },
       ],
       onHide: act.hide(key),
+    });
+  }
+  if (kitPrinter?.older === true && picture?.tone === kitPrinter.with.tone) {
+    allNotes.push({
+      key: 'older-kit',
+      tone: 'info',
+      title: 'This kit is from an older version of the app.',
+      text: 'The blocks were worked out again, so they may differ from the ones in the kit. If you have begun to print it, go on with its own files. Otherwise download this one and use only that.',
+      onHide: act.hide('older-kit'),
     });
   }
   if (picture?.guessedInvert) {

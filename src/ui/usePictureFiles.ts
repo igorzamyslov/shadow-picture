@@ -10,7 +10,7 @@ import { type Example, outlineImage } from './examples';
 import { type HistoryState } from './history';
 import { type Picture, examplePicture, makePicture } from './picture';
 import { type StoredPicture, readProjectFile } from './project';
-import { type Printer, designOf, printerOf } from './settings';
+import { type Design, type Printer, designOf, printerOf } from './settings';
 import { type FileKind } from './useFilePickers';
 import { preloadViewer } from './viewerChunk';
 import { type Work } from './work';
@@ -29,8 +29,14 @@ async function storedPicture({ name, source, look }: StoredPicture): Promise<Pic
   return makePicture(name, await readPictureFile(fileFromDataUrl(source, name)), look);
 }
 
+/** A place for the lamp was found or chosen in the picture before: the next has its own best one. */
+const anyLampPlace = (design: Design): Design =>
+  design.autoLamp ? design : { ...design, autoLamp: true };
+
 export interface KitOrigin {
   readonly printer: Printer;
+  /** See `OpenedProject.older`. */
+  readonly older: boolean;
   readonly with: Picture;
 }
 
@@ -78,7 +84,7 @@ export function usePictureFiles(
       readPicture(file).then(
         (p) => {
           if (choice !== pictureChoice.current) return;
-          change((w) => ({ ...w, picture: p }));
+          change((w) => ({ ...w, picture: p, design: anyLampPlace(w.design) }));
           onNewPicture();
         },
         (e: unknown) => {
@@ -123,7 +129,7 @@ export function usePictureFiles(
           ? null
           : examplePicture(silhouette.name, outlineImage(silhouette.outline)),
     };
-    change((w) => ({ ...w, ...opened }));
+    change((w) => ({ ...opened, design: anyLampPlace(w.design) }));
   };
 
   /**
@@ -136,7 +142,11 @@ export function usePictureFiles(
       silhouetteChoice.current++;
       setFileErrors({});
       preloadViewer();
-      const open = async (): Promise<{ readonly work: Work; readonly madeFor: Printer }> => {
+      const open = async (): Promise<{
+        readonly work: Work;
+        readonly madeFor: Printer;
+        readonly older: boolean;
+      }> => {
         const kit = await readProjectFile(file);
         const [main, other] = await Promise.all([
           storedPicture(kit.picture),
@@ -145,6 +155,7 @@ export function usePictureFiles(
         return {
           work: { picture: main, silhouette: other, design: designOf(kit.settings) },
           madeFor: printerOf(kit.settings),
+          older: kit.older,
         };
       };
       open().then(
@@ -152,7 +163,7 @@ export function usePictureFiles(
           if (choice !== pictureChoice.current) return;
           change(() => opened.work);
           const { picture: main } = opened.work;
-          setKitPrinter(main && { printer: opened.madeFor, with: main });
+          setKitPrinter(main && { printer: opened.madeFor, older: opened.older, with: main });
           onNewPicture();
         },
         (e: unknown) => {

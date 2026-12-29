@@ -3,7 +3,6 @@ import { footprintSamples, pieceTopHeight } from './cone';
 import { fixtureMask, silhouetteMask } from './fixtures';
 import {
   DEFAULT_MOSAIC_GAP_MM,
-  type TileStyle,
   fitSilhouette,
   placeSilhouette,
   solveMosaic,
@@ -15,10 +14,8 @@ import { buildProfile, percentile } from './profile';
 import {
   type Mask,
   createMask,
-  distanceTransform,
   forEachPixelInRing,
   gridAtResolution,
-  mmPerPixel,
   rasterizeRing,
 } from './raster';
 import { mulberry32 } from './random';
@@ -31,11 +28,10 @@ const scene = defaultScene(1, 400);
 const grid = gridAtResolution(scene.board, 0.5);
 const head = fixtureMask('head', grid);
 
-function solveB(silhouette: Mask, style: TileStyle, seed = 1): Assembly {
+function solveB(silhouette: Mask, seed = 1): Assembly {
   return solve({
     ...defaultSolveOptions(scene, head),
     silhouette,
-    tileStyle: style,
     gapMm: DEFAULT_MOSAIC_GAP_MM,
     seed,
   });
@@ -173,7 +169,7 @@ describe('mosaic: heart casting a head (photos 3–4)', () => {
   const heart = silhouetteMask('heart', 300, 270);
   let a: Assembly | undefined;
   beforeAll(() => {
-    a = solveB(heart, 'shards');
+    a = solveB(heart);
   });
 
   it('shards: every §6 promise holds on a non-convex silhouette', () => {
@@ -206,64 +202,13 @@ describe('mosaic: heart casting a head (photos 3–4)', () => {
   });
 });
 
-describe('mosaic: masonry disc with a trench (photos 5–6)', () => {
+describe('mosaic: a disc with a trench, a silhouette in two pieces (photos 5–6)', () => {
   const disc = silhouetteMask('trench-disc', 320, 320);
-  let solved: Assembly | undefined;
-  const wall = (): Assembly => (solved ??= solveB(disc, 'masonry'));
-  it('masonry: every §6 promise holds, B in two pieces', () => {
-    const a = wall();
+  it('every §6 promise holds', () => {
+    const a = solveB(disc);
     checkMosaic(a, disc, 13);
     expect(a.metrics.iouBeyondCluster).toBeGreaterThanOrEqual(0.97);
-    // Coursed bricks run out to the edge and are cut by it (photo 5), not a
-    // ring of radial wedges: most of the cut length lies along the courses
-    // or across them.
-    let along = 0;
-    let total = 0;
-    for (const p of a.pieces) {
-      const ring = p.footprint;
-      ring.forEach((u, i) => {
-        const v = ring[(i + 1) % ring.length] ?? u;
-        const len = Math.hypot(v.x - u.x, v.y - u.y);
-        if (len < 4) return;
-        const ang = Math.abs(Math.atan2(v.y - u.y, v.x - u.x)) % (Math.PI / 2);
-        total += len;
-        if (Math.min(ang, Math.PI / 2 - ang) < (8 * Math.PI) / 180) along += len;
-      });
-    }
-    expect(along / total).toBeGreaterThan(0.6);
     checkRelief(a);
-  });
-
-  it("masonry: courses are level and bricks true rectangles, cut only by B's edge", () => {
-    const a = wall();
-    const b = placedB(a, disc);
-    const dt = distanceTransform(b);
-    const mm = mmPerPixel(grid);
-    const nearB = (x: number, y: number): number => {
-      const px = Math.floor((x + grid.board.width / 2) / mm);
-      const py = Math.floor((grid.board.height / 2 - y) / mm);
-      return (dt.data[py * grid.width + px] ?? 0) * mm;
-    };
-    // Bricks well clear of B's outline and of the socket disc are cut by
-    // nothing but joints: those must be axis-aligned rectangles.
-    const lamp = a.scene.lamp;
-    const free = a.pieces.filter((p) =>
-      p.footprint.every(
-        (v) =>
-          nearB(v.x, v.y) > 3 && Math.hypot(v.x - lamp.x, v.y - lamp.y) > SOCKET_KEEP_OUT_MM + 4,
-      ),
-    );
-    expect(free.length).toBeGreaterThan(15);
-    const square = (ring: Piece['footprint']): boolean =>
-      ring.length === 4 &&
-      ring.every((v, i) => {
-        const w = ring[(i + 1) % 4] ?? v;
-        const ang = Math.abs(Math.atan2(w.y - v.y, w.x - v.x)) % (Math.PI / 2);
-        return Math.min(ang, Math.PI / 2 - ang) < (1 * Math.PI) / 180;
-      });
-    expect(free.filter((p) => square(p.footprint)).length / free.length).toBeGreaterThanOrEqual(
-      0.9,
-    );
   });
 });
 
@@ -279,7 +224,7 @@ describe('mosaic: solver core', () => {
       head,
       profile,
       heart,
-      { pieces, gapMm: DEFAULT_MOSAIC_GAP_MM, tileStyle: 'shards', placement: fit.placement },
+      { pieces, gapMm: DEFAULT_MOSAIC_GAP_MM, placement: fit.placement },
       mulberry32(seed),
     );
 
@@ -300,11 +245,11 @@ describe('mosaic: solver core', () => {
   };
   const disc = silhouetteMask('trench-disc', 240, 240);
 
-  it('the pieces dial moves the tile count, strictly, in both styles', () => {
+  it('the pieces dial moves the tile count, strictly, for both shapes', () => {
     expect(tileBudget(0)).toBeLessThan(tileBudget(1));
-    for (const [sil, tileStyle] of [
-      [heart, 'shards'],
-      [disc, 'masonry'],
+    for (const [sil, name] of [
+      [heart, 'heart'],
+      [disc, 'disc'],
     ] as const) {
       const { f, sc, prof } = setup(sil);
       const n = [0, 0.5, 1].map(
@@ -315,12 +260,12 @@ describe('mosaic: solver core', () => {
             head1,
             prof,
             sil,
-            { pieces, gapMm: DEFAULT_MOSAIC_GAP_MM, tileStyle, placement: f.placement },
+            { pieces, gapMm: DEFAULT_MOSAIC_GAP_MM, placement: f.placement },
             mulberry32(1),
           ).pieces.length,
       );
-      expect(n[1], `${tileStyle} ${n.join('/')}`).toBeGreaterThan(n[0] ?? 0);
-      expect(n[2], `${tileStyle} ${n.join('/')}`).toBeGreaterThan(n[1] ?? 0);
+      expect(n[1], `${name} ${n.join('/')}`).toBeGreaterThan(n[0] ?? 0);
+      expect(n[2], `${name} ${n.join('/')}`).toBeGreaterThan(n[1] ?? 0);
     }
   });
 

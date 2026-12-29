@@ -1,24 +1,22 @@
 /**
- * The build guide, written once as a small document and rendered twice:
- * `guide.html` (printable, self-contained) and `guide.md`.
+ * The build guide, `guide.html`: printable, and complete without a network.
  *
  * It is ordered so that nothing is wasted. The shadow depends on the height of
  * the light above everything else, and blocks cut for another height are
  * scrap, so the lamp is fitted and measured before the blocks are printed.
  *
  * Words: a hobbyist reads this. What went less than perfectly is told as what
- * they will see; the figures behind it are only in `assembly.json`.
+ * they will see.
  *
- * There are two builds: a board with a hole that the lamp pokes through, and a
- * wall or ceiling round a lamp fitting that is already there. They share the
- * steps but few of the sentences.
+ * There is one guide for a wall, a ceiling and a board: the app does not ask
+ * which, because only a few sentences differ. Those say which they are for.
  */
 
 import { type Assembly } from '../core/types';
 import { type CentreRing, type MeasuringParts } from '../core/centreRing';
 import { MIDDLE_ZERO_MM } from '../core/gauge';
 import { binAngle } from '../core/profile';
-import { type Part, renderHtml, renderMarkdown, writer } from './document';
+import { type Part, renderHtml, writer } from './document';
 import { gaugeFigure, readTheSpots, readingSteps, whichWay } from './gaugeSheet';
 import { type KitManifest } from './manifest';
 import { GAUGE_FILE, ringFiles } from './measuring';
@@ -29,7 +27,7 @@ import {
   markingCircle,
   measuredWithRing,
 } from './placement';
-import { type MapBlock, type MapSheet, mapSheets } from './maps';
+import { type MapBlock, type MapSheet, mapSheets, sheetSvg } from './maps';
 import {
   type Placed,
   type PlacedContext,
@@ -41,7 +39,6 @@ import {
   toleranceWords,
 } from './placing/guideText';
 import { type KitProblem } from './problems';
-import { fmt } from './svg';
 import { MANY_PAGES, PAPER_NAMES, type TileLayout } from './tiles';
 
 export interface GuideInput {
@@ -51,6 +48,8 @@ export interface GuideInput {
   readonly problems: readonly KitProblem[];
   readonly layout: TileLayout;
   readonly blocks: readonly MapBlock[];
+  /** Where each block lies on its plate, one list of maps a plate; empty where the plates need none. */
+  readonly plateMaps: readonly (readonly MapSheet[])[];
   readonly measuring: MeasuringParts;
   /** The base or the stencils; null when the blocks are placed by hand. */
   readonly placed?: Placed | null;
@@ -142,13 +141,10 @@ function placementMaps({ assembly, manifest, blocks }: GuideInput): MapSheet[] {
   });
 }
 
-function mapSvg(sheet: MapSheet): string {
-  const label =
-    sheet.part === 0
-      ? 'The whole picture, with the number of the map that shows each part'
-      : 'The blocks round the lamp, with their numbers';
-  return `<svg viewBox="0 0 ${fmt(sheet.width)} ${fmt(sheet.height)}" role="img" aria-label="${label}" font-family="Helvetica, Arial, sans-serif">${sheet.body}</svg>`;
-}
+const mapLabel = ({ part }: MapSheet): string =>
+  part === 0
+    ? 'The whole picture, with the number of the map that shows each part'
+    : 'The blocks round the lamp, with their numbers';
 
 /** Why the light is measured by hand. */
 const NO_GAUGE = {
@@ -209,9 +205,6 @@ function buildGuide(input: GuideInput): Part[] {
   const { assembly, manifest, placement, layout, measuring } = input;
   const { scene, metrics } = assembly;
   const { board, lamp } = scene;
-  const surface = manifest.mounting === 'surface';
-  /** What the blocks are fixed to, in a sentence. */
-  const ground = surface ? 'surface' : 'board';
   const w = writer();
   const { parts, heading, paragraph, bullets, note } = w;
   let stepNo = 0;
@@ -223,9 +216,7 @@ function buildGuide(input: GuideInput): Part[] {
   const lz = lamp.heightMm;
   // The shadow's reach scales with the lamp height, so the tolerance does too.
   const lzTolerance = Math.max(1, Math.round(lz * 0.025));
-  const hole = mm(manifest.lampHole.diameterMm);
-  const holeLeft = mm(lamp.x + board.width / 2);
-  const holeBottom = mm(lamp.y + board.height / 2);
+  const fitting = mm(manifest.lampHole.diameterMm);
   // To see whether there is room, a tenth of a millimetre says nothing.
   const wholeMm = (v: number): string => mm(Math.ceil(v));
   const plan = measuring.gauge.ok ? measuring.gauge.plan : null;
@@ -243,10 +234,8 @@ function buildGuide(input: GuideInput): Part[] {
   const { room, farthest } = reach(input);
   const context: PlacedContext | null = placed && {
     ...placed,
-    surface,
     ring: ring !== null,
     farthestMm: farthest,
-    linesDrawn: !surface,
   };
   // The circle has to pass well outside the ring's corners, for a direction to be read off it.
   const circle = markingCircle(room, farthest, ring ? ring.halfMm * Math.SQRT2 + 30 : 0);
@@ -262,7 +251,7 @@ function buildGuide(input: GuideInput): Part[] {
   };
   // Under the ring a dot takes a line drawn for it: with most of them there, paper is less work.
   const covered = placement.flatMap((p) => [p.at, p.farCorner]).filter((at) => marked(at).inward);
-  const paperFirst = ring !== null && !manyPages && covered.length > placement.length;
+  const paperFirst = !manyPages && (ring === null || covered.length > placement.length);
   const underRing = covered.length > 0;
   const heaviest = manifest.pieces.reduce<KitManifest['pieces'][number] | null>(
     (most, p) => (most === null || p.massGrams > most.massGrams ? p : most),
@@ -282,7 +271,8 @@ function buildGuide(input: GuideInput): Part[] {
   };
   const maps = placementMaps(input);
   const mapOf = new Map(maps.flatMap((s) => s.ids.map((id) => [id, s.part] as const)));
-  const farCornerWords = `Where two corners look equally far, ${onBase ? 'the map under "Where every block goes"' : 'the plate map (`plate-1.svg` and so on)'} shows the right one with a small circle.`;
+  const farCornerWords =
+    'Where two corners look equally far, the map under "Where every block goes" shows the right one with a small circle.';
   const paperName = PAPER_NAMES[layout.paper];
   const filament = `about ${grams(metrics.filamentGrams + manifest.placing.grams)} of filament`;
 
@@ -292,29 +282,24 @@ function buildGuide(input: GuideInput): Part[] {
 
   heading(1, 'Build your shadow picture');
   paragraph(
-    `${count(manifest.pieces.length, 'block')} ${manifest.pieces.length === 1 ? 'stands' : 'stand'} round one bare bulb${surface ? ' on your wall or ceiling' : ''}. Light it in a dark room and their shadow draws your picture. Read this once to the end before you start: **the lamp comes first, the blocks after it.**`,
+    `${count(manifest.pieces.length, 'block')} ${manifest.pieces.length === 1 ? 'stands' : 'stand'} round one bare bulb, on a wall, a ceiling or a board. Light it in a dark room and their shadow draws your picture. Read this once to the end before you start: **the lamp comes first, the blocks after it.**`,
   );
   parts.push({
     kind: 'table',
     head: ['What', 'Size'],
     words: [0, 1],
     rows: [
-      [surface ? 'Picture' : 'Picture and board', `${mm(board.width)} × ${mm(board.height)} mm`],
+      ['Picture', `${mm(board.width)} × ${mm(board.height)} mm`],
       ['Blocks', `${String(manifest.pieces.length)}, the tallest ${mm(metrics.tallestMm)} mm`],
-      ...(surface && heaviest
+      ...(heaviest
         ? [['Heaviest block', `Number ${String(heaviest.id)}, about ${grams(heaviest.massGrams)}`]]
         : []),
       [
         'To print',
         `${placed ? (onBase ? `${count(plates, 'plate')} with the base and the blocks on it,` : `${count(plates, 'plate')} of blocks and ${count(plates, 'stencil')},`) : count(plates, 'plate')} for a ${mm(manifest.bed.width)} × ${mm(manifest.bed.depth)} mm bed, ${filament}`,
       ],
-      ['Middle of the light', `${mm(lz)} mm from the ${ground}`],
-      surface
-        ? ['Lamp fitting', `At most ${hole} mm wide: the blocks keep clear of that much`]
-        : [
-            'Lamp hole',
-            `${hole} mm wide, ${holeLeft} mm from the left edge and ${holeBottom} mm from the bottom edge`,
-          ],
+      ['Middle of the light', `${mm(lz)} mm from the surface`],
+      ['Lamp fitting', `At most ${fitting} mm wide: the blocks keep clear of that much`],
     ],
   });
 
@@ -325,32 +310,19 @@ function buildGuide(input: GuideInput): Part[] {
   }
 
   heading(2, 'What you need');
-  const bulb = `glass ${mm(lamp.glassDiameterMm)} mm wide. This kit is made for a glow ${mm(lamp.emitterLateralMm)} mm wide and ${mm(lamp.emitterAxialMm)} mm high. Bulbs with long LED strips blur the picture.${
-    Math.max(board.width, board.height) > DIM_FROM_MM
-      ? ' Over a picture this big an ordinary bulb looks dim: take a brighter one whose glowing part is still small, within what your lamp holder allows.'
-      : ''
-  }`;
-  const filamentNeeds =
-    '**Opaque filament.** Light that shines through a block shows as a pale patch. Use PETG near the bulb if it gets hot.';
-  if (surface) {
-    bullets([
-      `**A wall or a ceiling**, flat, matt and light in colour, free for ${mm(board.width)} × ${mm(board.height)} mm round the lamp. The shadow falls on it.`,
-      `**A clear bulb**, not frosted, with a small glowing part and a mirrored top, ${bulb}`,
-      `**A lamp fitting** no wider than ${hole} mm where it meets the surface, that holds the bulb pointing straight away from it. You must be able to bring the middle of the light to ${mm(lz)} mm from the surface.`,
-      filamentNeeds,
-      `**Something to fix the blocks with** that suits your surface and the filament: see "${onBase ? 'Fix the base' : placed ? 'Fix the blocks through it' : 'Fix the blocks'}" before you buy it.`,
-      `**A tape measure, a ruler, thin string that does not stretch, a soft pencil, tape that comes off your surface cleanly**${ring ? '' : ', **a pin and stiff card**'} and, for a wall, a spirit level.`,
-      '**A steady ladder and a second person** for a ceiling.',
-    ]);
-  } else {
-    bullets([
-      `**A board** of ${mm(board.width)} × ${mm(board.height)} mm, flat, matt and light in colour. The shadow falls on it. Plywood or MDF of 6 mm or more is good. (To build straight on a wall or a ceiling, choose "A wall or ceiling with a lamp fitting" in the app and download that kit instead.)`,
-      `**A clear bulb**, not frosted, with a small glowing part and a mirrored top, ${bulb}`,
-      `**A lamp holder** that fits a ${hole} mm hole and that you can move up and down by about 5 mm.`,
-      filamentNeeds,
-      '**Glue** that suits the board and the filament, a ruler, a tape measure, a pencil and string.',
-    ]);
-  }
+  bullets([
+    `**A wall, a ceiling or a board**, flat, matt and light in colour, free for ${mm(board.width)} × ${mm(board.height)} mm round the lamp. The shadow falls on it. For a board, plywood or MDF of 6 mm or more is good.`,
+    `**A clear bulb**, not frosted, with a small glowing part and a mirrored top, its glass no wider than ${mm(lamp.glassDiameterMm)} mm. This kit is made for a glowing part about ${mm(lamp.emitterLateralMm)} mm wide and ${mm(lamp.emitterAxialMm)} mm high. Bulbs with long LED strips blur the picture.${
+      Math.max(board.width, board.height) > DIM_FROM_MM
+        ? ' Over a picture this big an ordinary bulb looks dim: take a brighter one whose glowing part is still small, within what your lamp holder allows.'
+        : ''
+    }`,
+    `**A lamp fitting** no wider than ${fitting} mm where it meets the surface, that holds the bulb pointing straight away from it. You must be able to bring the middle of the light to ${mm(lz)} mm from the surface.`,
+    '**Opaque filament.** Light that shines through a block shows as a pale patch. Use PETG near the bulb if it gets hot.',
+    `**Something to fix the blocks with** that suits the surface and the filament. Glue does on a board; for a wall or a ceiling see "${onBase ? 'Fix the base' : placed ? 'Fix the blocks through it' : 'Fix the blocks'}" before you buy it.`,
+    `**A tape measure, a ruler, thin string that does not stretch, a soft pencil, tape that comes off your surface cleanly**${ring ? '' : ', **a pin and stiff card**'} and, for a wall, a spirit level.`,
+    '**A steady ladder and a second person** for a ceiling.',
+  ]);
 
   heading(2, 'Get the lamp right');
   if (plan || ring) {
@@ -376,42 +348,39 @@ function buildGuide(input: GuideInput): Part[] {
       ].join(' '),
     );
   }
-  if (surface) {
-    const edge = manifest.lampHole.diameterMm / 2;
-    const beyond = (v: number): string => wholeMm(Math.max(0, v - edge));
-    const up = `Choose which way is **up** in the picture. On a wall that is up; on a ceiling, take the way you face when you look at it most. Seen like that, the picture reaches about ${beyond(board.width / 2 + lamp.x)} mm to the left of the fitting, ${beyond(board.width / 2 - lamp.x)} mm to the right, ${beyond(board.height / 2 - lamp.y)} mm up and ${beyond(board.height / 2 + lamp.y)} mm down. Check that there is room.`;
-    if (ring) {
-      step('Put the ring round the lamp');
-      bullets(
-        [
-          up,
-          `With the lamp off and cool, lay the ${ringParts} flat on the surface round the fitting, so that they close to a square${joints === 2 ? '' : ': in the order of their file names they go round clockwise, and the numbers on them rise'}. The arrow points up. On a wall, hold a spirit level along one side.`,
-          plan
-            ? `Tape the ${ringParts} to each other, and the ring lightly to the surface. Its place need not be exact yet: the light itself will show it.`
-            : `Tape the ${ringParts} to each other. Shift the ring until the gap between it and the fitting is the same all round, then tape it down firmly. It stays there until every block is marked.`,
-        ],
-        true,
-      );
-    } else if (!plan) {
-      step('Mark the middle of the lamp');
-      bullets(
-        [
-          '**Switch the power off at the fuse box** before you work at the fitting, and take the bulb out.',
-          'Lay a ruler or a tight string across the widest part of the fitting, and mark where it passes the edge on both sides. Do the same at a right angle to it.',
-          'Join the marks to a cross whose lines run well past the fitting on all four sides.',
-          up,
-        ],
-        true,
-      );
-    } else {
-      step('Choose which way is up');
-      paragraph(up);
-    }
-  } else {
-    step('Cut the lamp hole');
-    paragraph(
-      `Mark the middle of the hole ${holeLeft} mm from the left edge of the board and ${holeBottom} mm from the bottom edge. ${placed ? 'Draw two thin lines through it, one straight up and down and one straight across, from edge to edge of the board: the blocks are set by them later.' : 'Draw a cross through it that runs well past the hole, so that you can find the middle again later.'} Cut the hole ${hole} mm wide. Fit the holder from behind and put the bulb in, so that the middle of its glowing part is about ${mm(lz)} mm above the board.`,
+  heading(3, 'Building on a board? First cut its hole');
+  paragraph(
+    `Skip this on a wall or a ceiling. On a board of ${mm(board.width)} × ${mm(board.height)} mm the middle of the hole is ${mm(lamp.x + board.width / 2)} mm from the left edge and ${mm(lamp.y + board.height / 2)} mm from the bottom edge. Draw two thin lines through it, one straight up and down and one straight across, from edge to edge. Cut the hole ${fitting} mm wide. Fit the lamp holder from behind and put the bulb in, so that the middle of its glowing part is about ${mm(lz)} mm from the board.`,
+  );
+  const edge = manifest.lampHole.diameterMm / 2;
+  const beyond = (v: number): string => wholeMm(Math.max(0, v - edge));
+  const up = `Choose which way is **up** in the picture. On a ceiling, take the way you face when you look at it most. Seen like that, the picture reaches about ${beyond(board.width / 2 + lamp.x)} mm to the left of the fitting, ${beyond(board.width / 2 - lamp.x)} mm to the right, ${beyond(board.height / 2 - lamp.y)} mm up and ${beyond(board.height / 2 + lamp.y)} mm down. Check that there is room.`;
+  if (ring) {
+    step('Put the ring round the lamp');
+    bullets(
+      [
+        up,
+        `With the lamp off and cool, lay the ${ringParts} flat on the surface round the fitting, so that they close to a square${joints === 2 ? '' : ': in the order of their file names they go round clockwise, and the numbers on them rise'}. The arrow points up. On a wall, hold a spirit level along one side.`,
+        plan
+          ? `Tape the ${ringParts} to each other, and the ring lightly to the surface. Its place need not be exact yet: the light itself will show it.`
+          : `Tape the ${ringParts} to each other. Shift the ring until the gap between it and the fitting is the same all round, then tape it down firmly. It stays there until every block is marked.`,
+      ],
+      true,
     );
+  } else if (!plan) {
+    step('Mark the middle of the lamp');
+    bullets(
+      [
+        up,
+        'On a board you have its two lines already. On a wall or a ceiling, **switch the power off at the fuse box** before you work at the fitting, and take the bulb out.',
+        'Lay a ruler or a tight string across the fitting where it is widest, and mark where it passes the edge on both sides. Do the same at a right angle to it.',
+        'Join the marks to a cross whose lines run well past the fitting on all four sides.',
+      ],
+      true,
+    );
+  } else {
+    step('Choose which way is up');
+    paragraph(up);
   }
   if (plan) {
     step('Measure the light');
@@ -430,13 +399,8 @@ function buildGuide(input: GuideInput): Part[] {
     } else {
       bullets(
         [
-          ...readingSteps(manifest.mounting, plan.way),
-          ...(surface
-            ? [
-                `The gauge also finds the middle of the lamp. Shift it until the app says that the lamp is within 1 mm of its middle, and mark the surface at its middle: at the notch, and at the far end of the line ${String(plan.way.plus + MIDDLE_ZERO_MM)} on the middle scale. Take the gauge away and draw a line through both marks. Do it again from a side at about a right angle.`,
-                'The two lines meet right behind the light. Run both well past the fitting on all four sides.',
-              ]
-            : []),
+          ...readingSteps(plan.way),
+          `**On a wall or a ceiling** the gauge also finds the middle of the lamp. Shift it until the app says that the lamp is within 1 mm of its middle, and mark the surface at its middle: at the notch, and at the far end of the line ${String(plan.way.plus + MIDDLE_ZERO_MM)} on the middle scale. Take the gauge away and draw a line through both marks. Do it again from a side at about a right angle. The two lines meet right behind the light. Run both well past the fitting on all four sides.`,
         ],
         true,
       );
@@ -449,19 +413,16 @@ function buildGuide(input: GuideInput): Part[] {
   } else {
     step('Measure the light');
     paragraph(
-      `${surface ? 'With the lamp off and cool, measure' : 'With the bulb in place and the lamp off, measure'} from the ${ground} straight out to the middle of the glowing part inside the bulb, not to the end of the glass. It should be ${mm(lz)} mm, within ${String(lzTolerance)} mm. (There is no printed gauge in this kit: ${NO_GAUGE[measuring.gauge.ok ? 'bed' : measuring.gauge.why]})`,
+      `With the bulb in place and the lamp off and cool, measure from the surface straight out to the middle of the glowing part inside the bulb, not to the end of the glass. It should be ${mm(lz)} mm, within ${String(lzTolerance)} mm. (There is no printed gauge in this kit: ${NO_GAUGE[measuring.gauge.ok ? 'bed' : measuring.gauge.why]})`,
     );
     step('Set the height in the app');
     paragraph(
-      `If the height is off, ${surface ? 'change it with a longer or a shorter lamp holder' : 'move the lamp'}, or keep it where it is and let the app fit the blocks to it: ${openKit}, open "More options" and type the height you measured in "Height of the light". Then download the kit again and use the new one from here on.`,
+      `If the height is off, move the lamp or change its holder for a longer or a shorter one. Or keep it where it is and let the app fit the blocks to it: ${openKit}, open "Measure your lamp" and type what you measured in "Height of the light". Then download the kit again and use the new one from here on.`,
     );
   }
-  if (!surface) {
-    note(
-      'info',
-      `The hole must not move. If the new guide gives another place for it, set "Where the lamp goes" to "Where I put it" in the app, with Across ${mm(lamp.x)} and Up ${mm(lamp.y)}, and download once more.`,
-    );
-  }
+  paragraph(
+    'The app keeps the lamp at the same place in the picture when you do this, so a hole you have cut stays right.',
+  );
 
   heading(2, 'Make the picture');
   if (inBatches) {
@@ -472,7 +433,7 @@ function buildGuide(input: GuideInput): Part[] {
     bullets([
       `**Mark every block first**, before you fix any. The ${ring ? 'tape' : 'string'} has to lie flat on its way from the lamp, and a block in its path is in the way.`,
       '**Print plate 1 alone** and fix it. It shows whether the blocks fit their marks, whether the filament keeps the light out and whether they hold, while there is little to do again.',
-      `**Then go on in batches of about ${String(BATCH_PLATES)} plates**: print them, number the blocks, fix them, and only then print the next. The "Plate" column of the table says which blocks are due, and \`placement.csv\` can be sorted by it.`,
+      `**Then go on in batches of about ${String(BATCH_PLATES)} plates**: print them, number the blocks, fix them, and only then print the next. The table under "Where every block goes" is in the order of the plates.`,
       '**In each batch start nearest the lamp and work outward**, so that you never reach over blocks that are still setting.',
       '**Light the lamp after each batch.** Every shadow must stay inside the picture. One that sticks out belongs to a block in the wrong place, and it is easiest to find among the few new ones.',
     ]);
@@ -481,32 +442,32 @@ function buildGuide(input: GuideInput): Part[] {
   if (context) printStep(w, context);
   else
     paragraph(
-      `Print ${plateFiles} as ${plates === 1 ? 'it is' : 'they are'}: flat side down, no supports, 3 walls or more, 15 % infill, 0.2 mm layers. ${plates === 1 ? '`plate-1.svg` shows' : 'The matching `plate-1.svg`, `plate-2.svg` and so on show'} the number of every block. **Write the number under each block as it comes off the bed.** Without it they are hard to tell apart.`,
+      `Print ${plateFiles} as ${plates === 1 ? 'it is' : 'they are'}: flat side down, no supports, 3 walls or more, 15 % infill, 0.2 mm layers. The drawings under "Which block is which" show the number of every block. **Write the number under each block as it comes off the bed.** Without it they are hard to tell apart.`,
     );
   const paper = (): void => {
     heading(3, 'With paper');
-    if (surface && !paperFirst) {
+    if (!paperFirst) {
       paragraph(
-        `\`template.pdf\` is optional. It shows the same places at full size on ${count(pages, 'page')} of ${paperName} that you tape together${manyPages ? ', which is a lot of paper to keep true: at this size a tape measure is easier and more exact' : ', which is quick for a small picture on a wall'}.`,
+        `\`template.pdf\` is optional. It shows the same places at full size on ${count(pages, 'page')} of ${paperName} that you tape together${manyPages ? ', which is a lot of paper to keep true: at this size a tape measure is easier and more exact' : ', which is quick for a small picture'}.`,
       );
     }
     bullets(
       [
-        `Print \`template.pdf\` on ${paperName} paper at 100 % (actual size): ${count(pages, 'page')}. Its first page shows how the others go together. (\`template.svg\` is the same on one sheet, for a copy shop.)`,
+        `Print \`template.pdf\` on ${paperName} paper at 100 % (actual size): ${count(pages, 'page')}. Its first page shows how the others go together.`,
         'Check the printed 100 mm line with a ruler. If it is not exactly 100 mm, change the print scale and print again.',
-        surface
-          ? ring
-            ? 'Tape the pages together and cut out the dashed square round the lamp. Keep what you cut out. Pass the paper over the lamp, so that the ring sits in the opening, and hang it with the UP line on the side with the arrow. Then take the ring off and tape the square back in its place, with the middle cut away for the fitting.'
-            : 'Tape the pages together and hang them on the surface, with the cross on the middle of the lamp and the UP line pointing up. Cut the paper away where the fitting is.'
-          : layout.wholeBoard
-            ? 'Tape the pages together and lay them on the board, with the drawn edges on the edges of the board and the cross on the middle of the lamp hole.'
-            : 'Tape the pages together and lay them on the board, with the cross on the middle of the lamp hole and the UP line pointing straight up.',
-        `Push ${surface ? 'a pin' : 'an awl or a pin'} through every corner of every block, and through the short line at its groove. Take the paper off, join the marks with a ${surface ? 'soft ' : ''}pencil and write in the numbers.`,
+        ring
+          ? 'Tape the pages together and cut out the dashed square round the lamp. Keep what you cut out. Pass the paper over the lamp, so that the ring sits in the opening, and hang it with the UP line on the side with the arrow. Then take the ring off and tape the square back in its place, with the middle cut away for the fitting.'
+          : 'Tape the pages together and fix them to the surface, with the cross on the middle of the lamp, where your two lines meet, and the UP line pointing straight up. Cut the paper away where the fitting is.',
+        'Push a pin through every corner of every block, and through the short line at its groove. Take the paper off, join the marks with a soft pencil and write in the numbers.',
       ],
       true,
     );
-    note('warning', `Do not ${surface ? 'fix' : 'glue'} blocks to the paper. It creeps and lifts.`);
+    note('warning', 'Do not fix blocks to the paper. It creeps and lifts.');
   };
+  const circleWords = `On this circle **1 degree is ${mm(circle.mmPerDegree)} mm** along the line, so a soft tape measure laid along it reads the angle. Start at the up`;
+  const clockwise = `go clockwise, as you see it when you face the picture. Mark every 10 degrees (every ${mm(10 * circle.mmPerDegree)} mm).`;
+  const twoDots =
+    "Do the same for the block's **far corner**, the corner farthest from its groove. Two dots fix the block. Write its number between them.";
   const withRing = (r: CentreRing): void => {
     heading(3, 'With a tape measure from the ring');
     bullets(
@@ -514,9 +475,9 @@ function buildGuide(input: GuideInput): Part[] {
         'Leave the ring where it is and switch the lamp off.',
         `**Draw a circle round the lamp.** Lay a loop of thin string round the raised edge of the ring and put the pencil in it, so that the pencil is ${mm(circle.radiusMm - r.rimMm)} mm from that edge when the loop is tight. Keep it tight and draw all the way round.`,
         'Mark **up** on the circle: the point that is equally far from the two upper corners of the ring.',
-        `On this circle **1 degree is ${mm(circle.mmPerDegree)} mm** along the line, so a soft tape measure laid along it reads the angle. Start at the up mark and go clockwise, as you see it when you face the wall or look up at the ceiling. Mark every 10 degrees (every ${mm(10 * circle.mmPerDegree)} mm).`,
+        `${circleWords} mark and ${clockwise}`,
         'For each block, find its angle in the table. Push the end of the tape against the outside of the raised edge at that angle (the ring has a line every 5 degrees), lay it over the same angle on the circle, and make a dot at the distance in the table. The **groove** of the block goes there.',
-        "Do the same for the block's **far corner**, the corner farthest from its groove. Two dots fix the block. Write its number between them.",
+        twoDots,
         ...(underRing
           ? [
               '**Distances with a † are for dots under the ring.** Draw a line from the circle to the ring at their angle. When all other dots are done, take the ring off, draw the lines on toward the lamp, and measure these distances along them **from the circle inward**.',
@@ -531,46 +492,34 @@ function buildGuide(input: GuideInput): Part[] {
     heading(3, 'With a string from the lamp');
     bullets(
       [
-        surface
-          ? 'With the power off at the fuse box and the bulb out, tape stiff card over the fitting. Draw your two lines on it, by laying a ruler along the ends that run past the fitting, and push a pin through the point where they meet. Tie a thin string that does not stretch to the pin.'
-          : 'Take the bulb out. Tape stiff card over the hole and push a pin through it at the exact middle, where the lines of your cross meet. Tie a thin string that does not stretch to the pin.',
-        surface
-          ? 'Draw the **up line**: from the pin straight to the top of the picture. On a wall use a spirit level. On a ceiling draw it the way you chose as up.'
-          : 'Draw the **up line**: from the pin straight to the top edge of the board, at a right angle to it.',
-        `Draw a circle of ${mm(circle.radiusMm)} mm radius round the pin with the string. On this circle **1 degree is ${mm(circle.mmPerDegree)} mm** along the line, so a soft tape measure laid along it reads the angle. Start at the up line and go clockwise, as you see it when you ${surface ? 'face the wall or look up at the ceiling' : 'face the board'}. Mark every 10 degrees (every ${mm(10 * circle.mmPerDegree)} mm).`,
+        'With the power off and the bulb out, tape stiff card over the fitting. Draw your two lines on it, by laying a ruler along the ends that run past the fitting, and push a pin through the point where they meet. Tie a thin string that does not stretch to the pin.',
+        'Draw the **up line**: from the pin straight to the top of the picture. On a wall use a spirit level. On a ceiling draw it the way you chose as up.',
+        `Draw a circle of ${mm(circle.radiusMm)} mm radius round the pin with the string. ${circleWords} line and ${clockwise}`,
         'For each block, find its angle in the table on the circle, pull the string tight over that point, and measure the distance along the string from the pin. Make a dot: the **groove** of the block goes there.',
-        "Do the same for the block's **far corner**, the corner farthest from its groove. Two dots fix the block. Write its number between them.",
-        ...(surface
-          ? [
-              'Distances count along the surface. Where the fitting stands out from it, the string slants near the lamp and reads too long: for the blocks close to the fitting, lay a ruler on the surface instead, along the string, and measure from your two lines.',
-            ]
-          : []),
+        twoDots,
+        'Distances count along the surface. Where the fitting stands out from it, the string slants near the lamp and reads too long: for the blocks close to the fitting, lay a ruler on the surface instead, along the string, and measure from your two lines.',
         farCornerWords,
       ],
       true,
     );
   };
   const markByHand = (): void => {
-    if (!surface) {
-      paragraph(
-        manyPages
-          ? `There are two ways. At this size **the string is the practical one**: the paper template is ${String(pages)} pages.`
-          : 'There are two ways. Paper is quickest; the string needs no printing.',
-      );
-      paper();
-      string();
-    } else if (paperFirst) {
-      paragraph(
-        `Use the paper template: most blocks of this picture stand where the ring is now, and paper shows them all at once, on ${count(pages, 'page')}. The other way needs no printing.`,
-      );
-      paper();
-      withRing(ring);
-    } else {
-      paragraph(
-        `Use ${ring ? 'the ring' : 'a string from the middle of the lamp'} and the table under "Where every block goes". It needs no paper, works at any size, and two dots fix every block.`,
-      );
+    const measure = (): void => {
       if (ring) withRing(ring);
       else string();
+    };
+    const tool = ring ? 'The tape measure' : 'The string';
+    if (paperFirst) {
+      paragraph(
+        `There are two ways. Paper is quicker here: it shows all blocks at once, on ${count(pages, 'page')}. ${tool} needs no printing.`,
+      );
+      paper();
+      measure();
+    } else {
+      paragraph(
+        `There are two ways. **${tool} is the practical one here**, with the table under "Where every block goes": it works at any size, and two dots fix every block.`,
+      );
+      measure();
       paper();
     }
   };
@@ -578,52 +527,38 @@ function buildGuide(input: GuideInput): Part[] {
   else {
     step('Mark where the blocks go');
     markByHand();
-  }
-  if (surface) {
-    if (!placed) step('Fix the blocks');
-    if (!placed)
-      bullets([
-        ...(ring ? ['Take the ring off, once every block is marked.'] : []),
-        'Hold each block up dry first, flat side to the surface, on its own number.',
-        '**The groove faces the lamp.** It is the small notch down one wall. The top slopes, so a block that is turned round casts the wrong shadow.',
-        'Fix one block at a time, starting next to the lamp and working outward.',
-      ]);
-    note(
-      'warning',
-      `**What holds the blocks is your choice, and it carries weight over people's heads.** ${heaviest ? `${heaviestWords(heaviest)} These are estimates: weigh the heaviest once it is printed. ` : ''}Mounting putty, double-sided mounting tape and construction adhesive are examples. Go by what the maker says it holds on your kind of surface, and stay far below it.`,
-    );
+    step('Fix the blocks');
     bullets([
-      'Try the heaviest block first, low down, on the same paint or wallpaper, for a few days. Paint and wallpaper can let go before the adhesive does.',
-      `Clean and dry the surface, and hold ${onBase ? 'each section of the base' : 'each block'} with tape until the adhesive has set.`,
-      'Put nothing you are not sure of above a bed, a seat or a cot, and pull at every block again after a week.',
-      'Keep the blocks off the fitting itself, and the adhesive away from the bulb: it gets warm there.',
-    ]);
-  } else if (!placed) {
-    step('Glue the blocks');
-    bullets([
-      'Set each block down dry first, flat side to the board, on its own number.',
+      ...(ring ? ['Take the ring off, once every block is marked.'] : []),
+      'Hold each block in place dry first, flat side to the surface, on its own number.',
       '**The groove faces the lamp.** It is the small notch down one wall. The top slopes, so a block that is turned round casts the wrong shadow.',
-      'Glue one block at a time, starting next to the lamp and working outward.',
-      'Let the glue set with the board lying flat, for as long as its maker says, before you hang the board.',
+      'Fix one block at a time, starting next to the lamp and working outward.',
+      'On a board, let the glue set with the board lying flat, for as long as its maker says, before you hang it.',
     ]);
   }
+  note(
+    'warning',
+    `**On a wall or a ceiling, what holds the blocks carries weight over people's heads.** ${heaviest ? `${heaviestWords(heaviest)} These are estimates: weigh the heaviest once it is printed. ` : ''}Mounting putty, double-sided mounting tape and construction adhesive are examples. Go by what the maker says it holds on your kind of surface, and stay far below it.`,
+  );
+  bullets([
+    'Try the heaviest block first, low down, on the same paint or wallpaper, for a few days. Paint and wallpaper can let go before the adhesive does.',
+    `Clean and dry the surface, and hold ${onBase ? 'each section of the base' : 'each block'} with tape until the adhesive has set.`,
+    'Put nothing you are not sure of above a bed, a seat or a cot, and pull at every block again after a week.',
+    'Keep the blocks off the fitting itself, and the adhesive away from the bulb: it gets warm there.',
+  ]);
   step('Check the shadow');
   const shadow = shadowSize(assembly);
   const lampBack = placed
-    ? surface
-      ? 'Put the bulb back. '
-      : ''
+    ? 'Put the bulb back if you took it out. '
     : ring
       ? ''
-      : `Take the pin and the card away, put the bulb back${surface ? ' and the power on' : ''}. `;
+      : 'Take the pin and the card away if you used them, and put the bulb and the power back on. ';
   paragraph(
     `${lampBack}Make the room dark and switch the lamp on. The shadow should draw the picture, about **${wholeMm(shadow.width)} mm wide and ${wholeMm(shadow.height)} mm high**. Its edge is sharpest close to the lamp and softer far out: measure to the middle of the soft edge. Light between the blocks close to the lamp is normal.`,
   );
   paragraph('If something is off, look at the whole outline first, then at single blocks:');
   bullets([
-    '**Too big all round:** the light is too low. Move it away from the ' +
-      ground +
-      ' a little. **Too small all round:** move it closer. Do this before you touch a block.',
+    '**Too big all round:** the light is too low. Move it away from the surface a little. **Too small all round:** move it closer. Do this before you touch a block.',
     '**Too far out on one side and short on the other:** the light is not over the middle. Shift or straighten the bulb toward the side where the shadow reaches too far.',
     '**One dent or one bump:** a block has moved. It is the one in line between the lamp and that place.',
     '**Soft everywhere:** the bulb glows too wide. Take one with a smaller glowing part.',
@@ -632,7 +567,7 @@ function buildGuide(input: GuideInput): Part[] {
   if (placed) {
     heading(2, 'Place blocks by hand');
     paragraph(
-      `You need this only when ${onBase ? 'a section of the base' : 'a stencil'} broke, does not fit, or stands too far from the others. It works for every block.${surface && ring ? ' It needs the ring round the lamp: put it back first if it is off, with its sides along the tape.' : ''}`,
+      `You need this only when ${onBase ? 'a section of the base' : 'a stencil'} broke, does not fit, or stands too far from the others. It works for every block.${ring ? ' It needs the ring round the lamp: put it back first if it is off, with its sides along the tape.' : ''}`,
     );
     markByHand();
     paragraph(
@@ -651,7 +586,7 @@ function buildGuide(input: GuideInput): Part[] {
     `Height of the light: within ${String(lzTolerance)} mm. This matters most.`,
     ring && plan
       ? 'Middle of the ring: within 1 mm, as the app tells it on two sides.'
-      : `Middle of the ${surface ? 'lamp' : 'lamp hole'}: within 1 mm.`,
+      : 'Middle of the lamp: within 1 mm.',
     ...(placed ? [toleranceWords(placed)] : []),
     `${placed ? 'Placed by hand' : 'Blocks'}: within ${String(byString)} mm with the ${ring ? 'ring' : 'string'}, or ${String(byPaper)} mm with paper. That is what each way can give at this size when you read the tape to 1 mm, and it is enough.`,
     `**Take the most care with the outermost blocks**, the ones with no other block between them and the edge of the picture. They draw the outline, and 1 mm there moves the edge of the shadow by about ${String(enlarged)} mm. The blocks nearer the lamp only keep light from coming through between them: a millimetre or two there does not show.`,
@@ -665,26 +600,24 @@ function buildGuide(input: GuideInput): Part[] {
     paragraph(
       `The first map shows the whole picture and where the ${String(maps.length - 1)} larger maps after it belong. The "Map" column of the table says which one shows a block.`,
     );
-  maps.forEach((sheet, i) => {
+  for (const sheet of maps)
     parts.push({
       kind: 'figure',
-      svg: mapSvg(sheet),
+      svg: sheetSvg(sheet, mapLabel(sheet)),
       caption:
         sheet.part === 0
           ? 'The whole picture. Each number is the map that shows that part larger. Not to scale.'
           : `${several ? `Map ${String(sheet.part)}. ` : ''}Dot: groove. Circle: far corner. Dashed: the up line. Not to scale.`,
-      md:
-        i === 0
-          ? 'The maps are in `guide.html`. The template (`template.svg`) shows every block with its number, a dot at its groove and a small circle at its far corner.'
-          : '',
     });
-  });
   paragraph(
-    `Angles are degrees clockwise from the up line, seen facing the ${ground}. Distances are in mm from ${ring ? 'the outside of the raised edge of the ring' : 'the middle of the lamp'}${underRing ? '; those with a † are measured inward from the circle, for dots under the ring' : ''}. The same table is in \`placement.csv\` for a spreadsheet.`,
+    `Angles are degrees clockwise from the up line, seen facing the picture. Distances are in mm from ${ring ? 'the outside of the raised edge of the ring' : 'the middle of the lamp'}${underRing ? '; those with a † are measured inward from the circle, for dots under the ring' : ''}.`,
   );
   // One digit more where a tenth of a degree would be a whole millimetre.
   const digits = farthest > 600 ? 2 : 1;
   const byId = new Map(manifest.pieces.map((p) => [p.id, p]));
+  const plateOf = ({ block }: BlockPlacement): number => byId.get(block)?.plate ?? 0;
+  // A job in batches is marked and fixed plate by plate; else a block is looked up by its number.
+  const rows = inBatches ? [...placement].sort((a, b) => plateOf(a) - plateOf(b)) : placement;
   parts.push({
     kind: 'table',
     head: [
@@ -699,11 +632,11 @@ function buildGuide(input: GuideInput): Part[] {
       'Weight',
     ],
     words: [],
-    rows: placement.map((r) => {
+    rows: rows.map((r) => {
       const p = byId.get(r.block);
       return [
         `${String(r.block)}${r.point === 'groove' ? '' : ' *'}`,
-        String(p?.plate ?? 0),
+        String(plateOf(r)),
         ...(several ? [String(mapOf.get(r.block) ?? '')] : []),
         angleText(r.at.angleDeg, digits),
         distance(r.at),
@@ -717,14 +650,31 @@ function buildGuide(input: GuideInput): Part[] {
   if (placement.some((r) => r.point !== 'groove'))
     paragraph('\\* No groove: the first point is the corner nearest the lamp.');
 
+  if (input.plateMaps.length > 0) {
+    heading(2, 'Which block is which');
+    paragraph('Every plate from above, as it lies in your slicer: the front of the bed is below.');
+    input.plateMaps.forEach((sheets, i) => {
+      const plate = `Plate ${String(i + 1)}`;
+      for (const sheet of sheets)
+        parts.push({
+          kind: 'figure',
+          svg: sheetSvg(sheet, `${plate} with the numbers of its blocks`),
+          caption:
+            sheet.part === 0
+              ? `${plate}. Its numbers are on the ${String(sheets.length - 1)} maps that follow.`
+              : `${plate}${sheets.length > 1 ? `, map ${String(sheet.part)}` : ''}.`,
+        });
+    });
+  }
+
   heading(2, 'What is in the kit');
   parts.push({
     kind: 'table',
     head: ['File', 'What it is'],
     words: [0, 1],
     rows: [
-      ['`guide.html`, `guide.md`', 'This guide'],
-      ...(plan ? [[`\`${GAUGE_FILE}\``, 'The gauge that measures the lamp']] : []),
+      ['`guide.html`', 'This guide'],
+      ...(plan ? [[`\`${GAUGE_FILE}\``, 'The gauge that measures the lamp. Print it first']] : []),
       ...(ring
         ? [
             [
@@ -736,41 +686,19 @@ function buildGuide(input: GuideInput): Part[] {
           ]
         : []),
       ...(placed ? fileRows(placed) : []),
-      ...(onBase
-        ? []
-        : [
-            [plateFiles, 'The blocks, ready to slice'],
-            [
-              plates === 1 ? '`plate-1.svg`' : '`plate-1.svg` and so on',
-              'Which block is which on each plate',
-            ],
-          ]),
-      ['`placement.csv`', 'Where every block goes, as a spreadsheet'],
+      ...(onBase ? [] : [[plateFiles, 'The blocks, ready to slice']]),
       [
         '`template.pdf`',
-        surface
-          ? `${paperFirst ? 'The' : 'Optional: the'} places of the blocks at full size on ${paperName} pages`
-          : `The board at full size on ${paperName} pages`,
+        `${paperFirst && !placed ? 'The' : 'Optional: the'} places of the blocks at full size on ${paperName} pages`,
       ],
-      ['`template.svg`', 'The same on one sheet'],
       ...(manifest.hasProject
         ? [['`project.json`', 'Your picture and settings. Open it in the app to change something']]
         : []),
-      ['`assembly.json`', 'Every figure behind the kit, for programs'],
     ],
   });
   return parts;
 }
 
-export interface Guide {
-  readonly html: string;
-  readonly markdown: string;
-}
-
-export function guide(input: GuideInput): Guide {
-  const parts = buildGuide(input);
-  return {
-    html: renderHtml(parts, 'Build your shadow picture'),
-    markdown: renderMarkdown(parts),
-  };
-}
+/** The guide as a page that prints and needs nothing else. */
+export const guideHtml = (input: GuideInput): string =>
+  renderHtml(buildGuide(input), 'Build your shadow picture');

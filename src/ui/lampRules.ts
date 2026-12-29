@@ -1,7 +1,6 @@
 /**
  * What stops the lamp from working, in words, with the change that mends it. Each field is inside
- * its own range, but some combinations put the glass against the board or the glow outside the
- * glass, and then no solve can run. The rules and their numbers are the core's (`sceneProblems`).
+ * its own range, but some combinations put the glass against the board, and then no solve can run. The rules and their numbers are the core's (`sceneProblems`).
  */
 
 import { type SceneProblem, sceneProblems } from '../core/scene';
@@ -13,8 +12,6 @@ export const LAMP_KEYS = [
   'lampHeightMm',
   'autoHeight',
   'glassDiameterMm',
-  'emitterLateralMm',
-  'emitterAxialMm',
 ] as const satisfies readonly (keyof Settings)[];
 
 export type LampFields = Pick<Settings, (typeof LAMP_KEYS)[number]>;
@@ -51,31 +48,6 @@ function wordsFor(problem: SceneProblem, { lamp }: Scene): LampProblem[] {
         },
       ];
     }
-    case 'glow-too-big': {
-      const max = short(problem.maxMm);
-      const out: LampProblem[] = [];
-      if (lamp.emitterLateralMm > problem.maxMm) {
-        out.push({
-          key: `${code}-width`,
-          text: `The glow can't be wider than the glass, which is ${max} mm.`,
-          fix: {
-            label: `Set glow width to ${max} mm`,
-            patch: { emitterLateralMm: problem.maxMm },
-          },
-        });
-      }
-      if (lamp.emitterAxialMm > problem.maxMm) {
-        out.push({
-          key: `${code}-height`,
-          text: `The glow can't be taller than the glass, which is ${max} mm.`,
-          fix: {
-            label: `Set glow height to ${max} mm`,
-            patch: { emitterAxialMm: problem.maxMm },
-          },
-        });
-      }
-      return out;
-    }
     case 'lamp-off-board':
       return [
         {
@@ -100,6 +72,7 @@ function wordsFor(problem: SceneProblem, { lamp }: Scene): LampProblem[] {
         },
       ];
     case 'glass-size':
+    case 'glow-too-big':
     case 'glow-negative':
       return [
         {
@@ -122,6 +95,6 @@ export function lampFits(settings: Settings): boolean {
 
 /** Only the lamp's fields of a settings record. */
 export function lampOf(settings: LampFields): LampFields {
-  const { lampHeightMm, autoHeight, glassDiameterMm, emitterLateralMm, emitterAxialMm } = settings;
-  return { lampHeightMm, autoHeight, glassDiameterMm, emitterLateralMm, emitterAxialMm };
+  const { lampHeightMm, autoHeight, glassDiameterMm } = settings;
+  return { lampHeightMm, autoHeight, glassDiameterMm };
 }

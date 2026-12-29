@@ -36,10 +36,10 @@ import { type Viewer3DProps } from './ui/Viewer3D';
 describe('answers and failures', () => {
   it('ignores the late reply of a solve that was superseded', async () => {
     await solvedExample(matching(0.9));
-    await press('Shuffle the blocks');
+    await type('Longer side', '500');
     const old = await nextRequest(1);
     const oldWorker = StubWorker.last;
-    await press('Shuffle the blocks');
+    await type('Longer side', '600');
     const latest = await nextRequest(2);
     expect(oldWorker.terminated).toBe(true);
     await reply(oldWorker, old, matching(0.7));
@@ -81,9 +81,10 @@ describe('answers and failures', () => {
 
   it('never shows an old result as the state of a new request after a failure', async () => {
     await solvedExample(matching(0.98));
-    await press('Shuffle the blocks');
+    await type('Longer side', '500');
     await fail(StubWorker.last, await nextRequest(1), 'boom');
-    await press(/^Portrait and heart$/);
+    await drop(chosen('new.png'));
+    await finishReading('new.png', null, greySquare(0, 255));
     expect(heading()).toBe('Working out the blocks…');
     await nextRequest(2);
     expect(heading()).toBe('Working out the blocks…');
@@ -162,39 +163,40 @@ describe('the notes under the view', () => {
 
 describe('undo and redo', () => {
   it('take a box ticked and another ticked at once back one at a time', async () => {
-    await drop(chosen('far.png'));
-    await finishReading('far.png', null, greySquare(0, 255, 200, 40));
-    await tick("Keep the picture's own margins");
+    await press(/^Portrait and heart/);
+    await press(/^More options/);
+    await tick('Invert the silhouette');
     await tick('Invert the picture');
     await press('Undo');
     expect(field('Invert the picture').checked).toBe(false);
-    expect(field("Keep the picture's own margins").checked).toBe(true);
+    expect(field('Invert the silhouette').checked).toBe(true);
     await press('Undo');
-    expect(field("Keep the picture's own margins").checked).toBe(false);
+    expect(field('Invert the silhouette').checked).toBe(false);
   });
 
   it('work from a number field whose value is in, and leave one being typed in its own', async () => {
     await solvedExample();
     await press(/^More options/);
-    await type('Glow width', '10');
-    const glow = field('Glow width');
-    await key('z', { metaKey: true }, glow);
-    expect(field('Glow width').value).toBe('8');
-    await key('z', { metaKey: true, shiftKey: true }, glow);
-    expect(field('Glow width').value).toBe('10');
+    await type('Glass diameter', '50');
+    const glass = field('Glass diameter');
+    await key('z', { metaKey: true }, glass);
+    expect(field('Glass diameter').value).toBe('45');
+    await key('z', { metaKey: true, shiftKey: true }, glass);
+    expect(field('Glass diameter').value).toBe('50');
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(glow, '1');
-      glow.dispatchEvent(new Event('input', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(glass, '1');
+      glass.dispatchEvent(new Event('input', { bubbles: true }));
       await Promise.resolve();
     });
-    await key('z', { metaKey: true }, glow);
-    expect(field('Glow width').value).toBe('1');
+    await key('z', { metaKey: true }, glass);
+    expect(field('Glass diameter').value).toBe('1');
   });
 
   const blocks = (): string => field('How many blocks').value;
 
   it('take back a drag as one step, by button and by key', async () => {
     await solvedExample();
+    await press(/^More options/);
     const before = blocks();
     await slide('How many blocks', [0.6, 0.7, 0.8]);
     expect(blocks()).toBe('0.8');
@@ -209,7 +211,7 @@ describe('undo and redo', () => {
     expect(blocks()).toBe('0.8');
   });
 
-  it('go through the silhouette, the shuffle and back to the first visit', async () => {
+  it('go through the silhouette and back to the first visit', async () => {
     await press(/^Portrait and heart/);
     await press('Remove silhouette');
     await press('Undo');
@@ -220,21 +222,6 @@ describe('undo and redo', () => {
     expect(button('Undo').title).toBe('Nothing to undo');
     await press('Redo');
     expect(shownName()).toBe('Portrait');
-  });
-
-  it('take back Reset all, there or in the header', async () => {
-    await solvedExample();
-    await press(/^More options/);
-    await type('Glow width', '10');
-    await press(/^Reset all/);
-    expect(field('Glow width').value).toBe('8');
-    expect(buttons('Undo')).toHaveLength(2);
-    await act(async () => {
-      buttons('Undo')[1]?.click();
-      await Promise.resolve();
-    });
-    expect(field('Glow width').value).toBe('10');
-    expect(buttons('Undo')).toHaveLength(1);
   });
 });
 
@@ -288,12 +275,12 @@ describe('on a phone', () => {
     expect(host.querySelector('.k-sheet')).toBeNull();
     await press('Cat');
     const sheet = host.querySelector('.k-sheet');
-    expect(sheet?.querySelector('h2')?.textContent).toBe('Picture');
-    await press('Picture, size and blocks');
+    expect(sheet).not.toBeNull();
+    await press('Picture, size and printer');
     expect(sheet?.getAttribute('data-open')).toBe('true');
-    await key('Escape', {}, field('How many blocks'));
+    await key('Escape', {}, field('Longer side'));
     expect(sheet?.getAttribute('data-open')).toBe('false');
-    expect(document.activeElement === button('Picture, size and blocks')).toBe(true);
+    expect(document.activeElement === button('Picture, size and printer')).toBe(true);
   });
 });
 

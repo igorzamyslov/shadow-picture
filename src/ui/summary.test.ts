@@ -12,11 +12,9 @@ import {
 } from './summary';
 
 const AUTO: SummaryInputs = {
-  elapsedMs: null,
   autoLamp: true,
   ownThreshold: false,
   pieces: 0.5,
-  clusterPosition: 0.4,
   speckled: false,
   plates: null,
   limit: undefined,
@@ -102,7 +100,6 @@ function words(s: ReturnType<typeof summarise>): string {
     s.title,
     s.line,
     ...s.notes.flatMap((n) => [n.title, n.text, n.action?.label ?? '']),
-    ...s.details.flatMap((d) => [d.label, d.value]),
   ].join('\n');
 }
 
@@ -126,39 +123,29 @@ describe('a big print', () => {
     );
   });
 
-  it('is no plain tick: what it takes comes first, and a smaller one is one press away', () => {
+  it('is no plain tick: what it takes comes first', () => {
     const s = summarise(wall(0.7, 'scatter', 17_000), { ...AUTO, plates: 37 });
     expect(s.tone).toBe('warn');
     expect(s.cost).toBe('About 17.0 kg of filament on 37 plates.');
     expect(s.line).not.toContain('filament');
-    expect(s.notes.map((n) => n.action)).toContainEqual({
-      kind: 'settings',
-      label: 'Use the smallest cluster',
-      patch: { clusterPosition: 0 },
-    });
-    const compact = summarise(wall(0.35, 'scatter', 17_000), { ...AUTO, plates: 37 });
-    expect(compact.tone).toBe('warn');
-    expect(compact.notes.every((n) => n.info)).toBe(true);
+    // The figures are the headline's own: no note says them again.
+    expect(s.notes.every((n) => n.info)).toBe(true);
     expect(summarise(wall(0.7, 'scatter', 120), AUTO).cost).toBeUndefined();
   });
 
-  it('offers the smallest cluster only where it saves a lot', () => {
-    expect(bigPrint(wall(0.7, 'scatter'), 40, undefined)).toMatchObject({
-      fix: { kind: 'settings', patch: { clusterPosition: 0 } },
-    });
-    const usual = bigPrint(wall(0.43, 'scatter'), 40, undefined);
-    expect(usual?.fix).toBeUndefined();
-    expect(usual?.text).toContain('Print one plate first');
+  it('goes without the silhouette only where that saves a lot', () => {
+    const one = bigPrint(wall(0.7, 'scatter'), 40, undefined);
+    expect(one?.fix).toBeUndefined();
+    expect(one?.text).toContain('Print one plate first');
     expect(bigPrint(wall(0.43, 'scatter', 90), 8, undefined, 149)?.cost).toContain('149 g');
+    expect(bigPrint(wall(0.43, 'mosaic'), 40, undefined)?.fix).toBeUndefined();
     const mosaic = bigPrint(wall(0.7, 'mosaic'), 40, undefined);
     expect(mosaic?.fix?.kind).toBe('remove-silhouette');
     expect(mosaic?.text).toContain('Without the silhouette');
   });
 
   it('is told in kilograms and metres', () => {
-    const text = words(summarise(wall(0.3, 'scatter'), AUTO));
-    expect(text).toContain('about 6.0 kg of filament');
-    expect(text).toContain('3 × 3 m');
+    expect(summarise(wall(0.3, 'scatter'), AUTO).cost).toBe('About 6.0 kg of filament.');
     expect(sizeWords(3000, 2250)).toBe('3 × 2.25 m');
     expect(sizeWords(400, 300)).toBe('400 × 300 mm');
   });
@@ -222,11 +209,9 @@ describe('a lamp fitting', () => {
 
 describe('summarise', () => {
   it('says the result in plain words, never the solver’s own notes', () => {
-    const text = words(summarise(assembly(), { ...AUTO, elapsedMs: 1234 }));
+    const text = words(summarise(assembly(), AUTO));
     for (const raw of RAW_NOTES) expect(text).not.toContain(raw);
     expect(text).not.toMatch(/≈|star-shaped|penumbra|\btiles?\b|\bbins?\b|\bB\b|\bpieces?\b/);
-    expect(text).toContain('99.7 %, not counting the gaps');
-    expect(text).toContain('45 mm right and 35 mm down from the centre');
   });
 
   it('counts blocks with the right plural', () => {
@@ -315,13 +300,7 @@ describe('summarise', () => {
     expect(s.title).toBe('There is hardly any shadow to judge');
     expect(s.blocked).toBeUndefined();
     expect(words(s)).not.toContain('0 %.');
-    expect(s.details.some((d) => d.label === 'Outline')).toBe(false);
     expect(s.notes[0]?.action?.kind).toBe('remove-silhouette');
-  });
-
-  it('says what the outline figure is: 95 % of it, not the most', () => {
-    const outline = summarise(assembly(), AUTO).details.find((d) => d.label === 'Outline');
-    expect(outline?.value).toBe('off by 0.6 mm on average, within 1.4 mm for 95 % of the outline');
   });
 
   it('says that light between the blocks near the lamp is normal', () => {
@@ -374,7 +353,7 @@ describe('failureWords', () => {
     expect(silhouette.line).toMatch(/^The silhouette has nothing dark/);
     expect(silhouette.fixes).toEqual(['invert-silhouette', 'remove-silhouette']);
     expect(failureWords('scene', none).fixes).toEqual(['default-lamp']);
-    expect(failureWords('cluster-size', none).fixes).toEqual(['default-cluster']);
+    expect(failureWords('cluster-size', none).fixes).toEqual(['retry']);
     expect(failureWords('did-not-load', none).line).toContain('did not load');
   });
 

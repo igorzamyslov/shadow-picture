@@ -9,7 +9,13 @@ import { gridAtResolution } from '../core/raster';
 import { defaultScene } from '../core/scene';
 import { defaultSolveOptions, solve } from '../core/solve';
 import { type Piece, type Ring, type Vec2 } from '../core/types';
-import { DEFAULT_NOTCH_DEPTH_MM, orientationMark, partMesh, printedFootprint } from './parts';
+import {
+  type PartOptions,
+  STENCIL_NOTCH,
+  orientationMark,
+  partMesh,
+  printedFootprint,
+} from './parts';
 
 describe('groove and thin corners', () => {
   // Real blocks whose needle-sharp corner the V used to cut through (head, 1200 mm board).
@@ -39,17 +45,22 @@ describe('groove and thin corners', () => {
   const base = defaultScene(1, 1200);
 
   /** Cuts the groove, checks the outline and the mesh, and returns the wall behind the tip. */
-  function checkGroove(footprint: Ring, lamp: Vec2, id: string): number | null {
+  function checkGroove(
+    footprint: Ring,
+    lamp: Vec2,
+    id: string,
+    size: PartOptions = {},
+  ): number | null {
     const scene = { ...base, lamp: { ...base.lamp, ...lamp } };
     const piece: Piece = { id: 1, role: 'inner', plane: null, minHeightMm: 1.5, footprint };
-    const mark = orientationMark(scene, piece);
-    const ring = printedFootprint(scene, piece);
+    const mark = orientationMark(scene, piece, size);
+    const ring = printedFootprint(scene, piece, size);
     expect(isSimple(ring), id).toBe(true);
     expect(meshOpenEdges(prismMesh(ring, 10)), id).toBe(0);
     if (!mark) return null;
     const tip = {
-      x: mark.point.x - mark.outward.x * DEFAULT_NOTCH_DEPTH_MM,
-      y: mark.point.y - mark.outward.y * DEFAULT_NOTCH_DEPTH_MM,
+      x: mark.point.x - mark.outward.x * mark.depthMm,
+      y: mark.point.y - mark.outward.y * mark.depthMm,
     };
     expect(pointInRing(footprint, tip), id).toBe(true);
     return Math.min(
@@ -88,6 +99,9 @@ describe('groove and thin corners', () => {
       if (wall === null) continue;
       grooved++;
       expect(wall).toBeGreaterThanOrEqual(0.8);
+      // Where there is room for a groove there is one with a stencil too, deeper if it can be.
+      const deeper = checkGroove(footprint, { x: 0, y: 0 }, `stencil ${String(k)}`, STENCIL_NOTCH);
+      expect(deeper).toBeGreaterThanOrEqual(0.8);
     }
     expect(grooved).toBeGreaterThan(1000);
   });

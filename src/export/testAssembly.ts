@@ -9,6 +9,32 @@ import { gridAtResolution } from '../core/raster';
 import { defaultScene } from '../core/scene';
 import { defaultSolveOptions, solve } from '../core/solve';
 import { type Assembly, type Metrics, type Vec2 } from '../core/types';
+import { type ExportedFile } from './index';
+
+/** The guide's words with the few marks they were written with: `#`, `**`, `` ` `` and `|`. */
+export function wordsOf(html: string): string {
+  return html
+    .replace(/<style>[^]*?<\/style>|<title>[^]*?<\/title>|<svg[^]*?<\/svg>/g, '')
+    .replace(/<h([1-3])>/g, (_, level: string) => `\n${'#'.repeat(Number(level))} `)
+    .replace(/<\/?strong>/g, '**')
+    .replace(/<\/?code>/g, '`')
+    .replace(/<tr>/g, '\n|')
+    .replace(/<\/t[dh]>/g, ' |')
+    .replace(/<t[dh][^>]*>/g, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/’/g, "'");
+}
+
+/** The guide of a kit, as `wordsOf` gives it. */
+export function guideWords(files: readonly ExportedFile[]): string {
+  const guide = files.find((f) => f.name === 'guide.html')?.content;
+  if (typeof guide !== 'string') throw new Error('no guide');
+  return wordsOf(guide);
+}
 
 let cached: Assembly | null = null;
 
@@ -55,7 +81,6 @@ export function heartHeadMosaic(): Assembly {
     cachedMosaic = solve({
       ...defaultSolveOptions(scene, fixtureMask('head', grid)),
       silhouette: silhouetteMask('heart', 300, 270),
-      tileStyle: 'shards',
       gapMm: DEFAULT_MOSAIC_GAP_MM,
       metricsMmPerPx: 2,
     });

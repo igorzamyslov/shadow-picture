@@ -10,7 +10,8 @@ export type FileKind = 'picture' | 'silhouette' | 'kit';
 
 const KINDS: readonly FileKind[] = ['picture', 'silhouette', 'kit'];
 const ACCEPT: Readonly<Record<FileKind, string>> = {
-  picture: 'image/*',
+  // Another picture, or a kit to go on with: the rail's one button for both.
+  picture: 'image/*,.zip,.json,application/zip,application/json',
   silhouette: 'image/*',
   kit: '.zip,.json,application/zip,application/json',
 };

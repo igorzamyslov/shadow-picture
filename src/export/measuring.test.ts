@@ -82,19 +82,17 @@ describe('the lamp gauge as a part', () => {
   });
 
   it('comes on its own with a page that names what the app asks for', () => {
-    for (const mounting of ['board', 'surface'] as const) {
-      const files = gaugeKit(mounting);
-      expect(files.map((f) => f.name)).toEqual(['lamp-gauge.stl', 'lamp-gauge.html']);
-      const page = files[1]?.content;
-      for (const name of [...Object.values(READING_NAMES), 'Use these', 'Measure your lamp'])
-        expect(page).toContain(name);
-      expect(page).not.toMatch(/middle of the (?:lamp|fitting)|\bruler\b|size \d/);
-    }
+    const files = gaugeKit();
+    expect(files.map((f) => f.name)).toEqual(['lamp-gauge.stl', 'lamp-gauge.html']);
+    const page = files[1]?.content;
+    for (const name of [...Object.values(READING_NAMES), 'Use these', 'Measure your lamp'])
+      expect(page).toContain(name);
+    expect(page).not.toMatch(/middle of the (?:lamp|fitting)|\bruler\b|size \d/);
   });
 });
 
 const ringFor = (fitting: number): CentreRing => {
-  const { ring } = measuringParts(lit(63), 'surface', fitting, BED);
+  const { ring } = measuringParts(lit(63), fitting, BED);
   if (!ring) throw new Error(`no ring for ${String(fitting)}`);
   return ring;
 };
@@ -102,7 +100,7 @@ const ringFor = (fitting: number): CentreRing => {
 describe('the centre ring', () => {
   it('goes round every fitting the app allows, in closed parts that lie square on a bed of 180 mm', () => {
     let parts = 0;
-    for (let fitting = 30; fitting <= 400; fitting += 5) {
+    for (let fitting = 31; fitting <= 400; fitting += 5) {
       const ring = ringFor(fitting);
       expect(ring.innerMm).toBeGreaterThanOrEqual(fitting / 2 + 4);
       // More parts only where the bed asks for them.
@@ -125,7 +123,8 @@ describe('the centre ring', () => {
     expect(ringFor(160).joints).toHaveLength(4);
     expect(parts).toBe(8);
     expect(numberedAngles(ringFor(100)).length).toBeGreaterThanOrEqual(6);
-    expect(measuringParts(lit(63), 'board', 100, BED).ring).toBeNull();
+    // The gauge finds the middle of a plain socket without one.
+    expect(measuringParts(lit(63), 30, BED).ring).toBeNull();
     // Only a bed smaller than that refuses it.
     expect(centreRing(400, 0, { width: 110, depth: 110 })).toBeNull();
   });
@@ -138,8 +137,7 @@ describe('the centre ring', () => {
   });
 
   it('keeps its size when the light turns out a little higher or lower', () => {
-    const at = (lz: number): number | undefined =>
-      measuringParts(lit(lz), 'surface', 100, BED).ring?.halfMm;
+    const at = (lz: number): number | undefined => measuringParts(lit(lz), 100, BED).ring?.halfMm;
     expect(at(57)).toBe(at(63));
     expect(at(69)).toBe(at(63));
   });

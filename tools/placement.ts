@@ -2,7 +2,7 @@
  * The base and the stencils of a built-in example: the kit's files, how exact they are, and whether
  * the base changes the shadow.
  *
- *   npx vite-node tools/placement.ts Cat 400 180 [out-folder] [board|surface]
+ *   npx vite-node tools/placement.ts Cat 400 180 [out-folder] [fitting width]
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -17,16 +17,15 @@ import { type Drawing, type BaseDrawing, accuracyOf } from '../src/export/placin
 import { BASE_MM } from '../src/export/placing/layers';
 import { solveExample } from './exampleSolve';
 
-const [name = 'Cat', long = '400', bed = '180', out = 'tools/out/placement', on = 'board'] =
+const [name = 'Cat', long = '400', bed = '180', out = 'tools/out/placement', fitting = '30'] =
   process.argv.slice(2);
 const side = Number(bed);
-const mounting = on === 'surface' ? 'surface' : 'board';
 const { assembly } = solveExample(name, {
   boardLongMm: Number(long),
   bedWidthMm: side,
   bedDepthMm: side,
   bedHeightMm: side,
-  mounting,
+  fittingMm: Number(fitting),
 });
 const say = (text: string): void => {
   console.warn(text);
@@ -81,7 +80,7 @@ function shadowWithBase({ scene, profile, pieces }: Assembly, drawing: Drawing):
 for (const placing of ['base', 'stencil'] as const) {
   const options = {
     placing,
-    mounting,
+    holderDiameterMm: Number(fitting),
     bed: { widthMm: side, depthMm: side, heightMm: side },
   } as const;
   const t = performance.now();

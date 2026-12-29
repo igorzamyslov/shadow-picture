@@ -4,25 +4,22 @@
  */
 
 import { useEffect, useMemo } from 'react';
-import { placeSilhouette } from '../core/mosaic';
 import { type Mask, gridAtResolution, resampleMask } from '../core/raster';
 import { solverPitchFor } from '../core/scale';
+import { clusterPositionFor } from '../core/sizes';
 import { DEFAULT_CLUSTER_SIZE, type SolveOptions } from '../core/solve';
 import { type Scene } from '../core/types';
 import { maskToDataUrl } from '../io/imageLoader';
 import { type PictureView } from './ImageDrop';
 import { type LampProblem, lampProblems } from './lampRules';
 import { type Picture, THUMB_PX } from './picture';
-import { boardMask, fitMask, maskOutline } from './pictures';
+import { boardMask, fitMask } from './pictures';
 import { type Prepared, prepare } from './prepare';
-import { DEFAULT_SETTINGS, type Settings, sceneOf, silhouetteCluster, usableBed } from './settings';
+import { type Settings, sceneOf, silhouetteCluster, usableBed } from './settings';
 import { type SolverState } from './useSolver';
-import { type ViewerOutlines } from './viewerEngine';
 import { INPUTS_OF, type Work } from './work';
 
 const SOLVE_DEBOUNCE_MS = 250;
-/** Outline overlays are drawn from a mask of 1 mm or coarser: finer than the line, far fewer segments. */
-const OUTLINE_MM_PER_PX = 1;
 
 function thumbnail(mask: Mask): string {
   const scale = Math.min(1, THUMB_PX / Math.max(mask.width, mask.height));
@@ -52,7 +49,6 @@ function usePictureView(
       blank,
       look,
       threshold: prepared.threshold,
-      hasMargins: prepared.hasMargins,
       maskUrl: thumbnail(prepared.mask),
       maskUrlAt: (threshold): string =>
         thumbnail(prepare(tone, auto, { ...look, threshold }, canTrim).mask),
@@ -67,7 +63,6 @@ export interface SolveInputs {
   readonly scene: Scene;
   /** The picture on the solver's own grid. */
   readonly target: Mask | null;
-  readonly outlines: ViewerOutlines;
   readonly lampProblem: LampProblem | undefined;
   /** A picture without a shape: nothing is worked out from it. */
   readonly blank: 'picture' | 'silhouette' | null;
@@ -78,8 +73,7 @@ export interface SolveInputs {
 export function useSolveInputs(
   { picture, silhouette }: Pick<Work, 'picture' | 'silhouette'>,
   settings: Settings,
-  { result: shownResult, request }: Pick<SolverState, 'result' | 'request'>,
-  { showTarget, showSilhouette }: Pick<ViewerOutlines, 'showTarget' | 'showSilhouette'>,
+  { request }: Pick<SolverState, 'request'>,
 ): SolveInputs {
   const preparedPicture = usePrepared(picture, true);
   // The core sizes a silhouette by its shape alone, so its margins make no difference.
@@ -90,47 +84,12 @@ export function useSolveInputs(
   const silhouetteView = usePictureView(silhouette, preparedSilhouette, false);
 
   const aspect = pictureMask ? pictureMask.width / pictureMask.height : 1;
-  const {
-    boardLongMm,
-    lampHeightMm,
-    glassDiameterMm,
-    emitterLateralMm,
-    emitterAxialMm,
-    lampX,
-    lampY,
-    mounting,
-    fittingMm,
-  } = settings;
+  const { boardLongMm, fittingMm, lampHeightMm, glassDiameterMm, lampX, lampY } = settings;
   const scene = useMemo(
     () =>
-      sceneOf(
-        // Only what the scene is made of: the blocks slider must not make a new board.
-        {
-          ...DEFAULT_SETTINGS,
-          boardLongMm,
-          lampHeightMm,
-          glassDiameterMm,
-          emitterLateralMm,
-          emitterAxialMm,
-          lampX,
-          lampY,
-          mounting,
-          fittingMm,
-        },
-        aspect,
-      ),
-    [
-      aspect,
-      boardLongMm,
-      lampHeightMm,
-      glassDiameterMm,
-      emitterLateralMm,
-      emitterAxialMm,
-      lampX,
-      lampY,
-      mounting,
-      fittingMm,
-    ],
+      // Only what the scene is made of: the blocks slider must not make a new board.
+      sceneOf({ boardLongMm, fittingMm, lampHeightMm, glassDiameterMm, lampX, lampY }, aspect),
+    [aspect, boardLongMm, fittingMm, lampHeightMm, glassDiameterMm, lampX, lampY],
   );
 
   const { width: boardW, height: boardH } = scene.board;
@@ -139,11 +98,6 @@ export function useSolveInputs(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a lamp that moved makes a new scene, not a new grid
     [boardW, boardH],
   );
-  const outlineGrid = useMemo(() => {
-    const board = { width: boardW, height: boardH };
-    return gridAtResolution(board, Math.max(OUTLINE_MM_PER_PX, solverPitchFor(board)));
-  }, [boardW, boardH]);
-
   const target = useMemo(
     () => (pictureMask ? boardMask(pictureMask, solverGrid) : null),
     [pictureMask, solverGrid],
@@ -153,42 +107,7 @@ export function useSolveInputs(
     [silhouetteMask, solverGrid],
   );
 
-  // The silhouette outline is where the solver put B, not B stretched over
-  // the board: rasterised with the solver's own mapping (placement, image and
-  // grid of the request that produced the shown assembly), so the line traces
-  // exactly the region the tiles were cut from.
-  const placedOutline = useMemo((): Float32Array | null => {
-    const placement = shownResult?.assembly.placement;
-    const image = shownResult?.options.silhouette;
-    if (!shownResult || !placement || !image) return null;
-    const { board } = shownResult.assembly.scene;
-    const grid = gridAtResolution(
-      board,
-      shownResult.options.solverMmPerPx ?? solverPitchFor(board),
-    );
-    return maskOutline(placeSilhouette(grid, image, placement), board);
-  }, [shownResult]);
-
-  const outlines = useMemo((): ViewerOutlines => {
-    const board = { width: boardW, height: boardH };
-    return {
-      target: pictureMask ? maskOutline(boardMask(pictureMask, outlineGrid), board) : null,
-      silhouette: placedOutline,
-      showTarget,
-      showSilhouette: showSilhouette && silhouetteMask !== null && placedOutline !== null,
-    };
-  }, [
-    pictureMask,
-    silhouetteMask,
-    placedOutline,
-    outlineGrid,
-    boardW,
-    boardH,
-    showTarget,
-    showSilhouette,
-  ]);
-
-  const { pieces, clusterPosition, gapMm, seed, autoLamp, tileStyle } = settings;
+  const { pieces, seed, autoLamp } = settings;
   const { bedWidthMm, bedDepthMm, bedHeightMm } = settings;
   const mosaicClusterSize = silhouetteCluster(settings);
   // Lamp fields that do not go together cannot be solved: they wait for the person, with the fix.
@@ -200,13 +119,11 @@ export function useSolveInputs(
     const made: SolveOptions = {
       scene,
       target,
-      ...(silhouetteBoard ? { silhouette: silhouetteBoard, tileStyle, mosaicClusterSize } : {}),
+      ...(silhouetteBoard ? { silhouette: silhouetteBoard, mosaicClusterSize } : {}),
       pieces,
-      // The place on the slider decides; the size stands in for it where there is none.
       clusterSize: DEFAULT_CLUSTER_SIZE,
-      clusterPosition,
+      clusterPosition: clusterPositionFor(boardLongMm),
       maxPieceMm: usableBed({ bedWidthMm, bedDepthMm, bedHeightMm }),
-      gapMm,
       seed,
       autoLamp,
     };
@@ -218,14 +135,12 @@ export function useSolveInputs(
     lampOk,
     blank,
     silhouetteBoard,
-    tileStyle,
     mosaicClusterSize,
     pieces,
-    clusterPosition,
+    boardLongMm,
     bedWidthMm,
     bedDepthMm,
     bedHeightMm,
-    gapMm,
     seed,
     autoLamp,
     picture,
@@ -248,7 +163,6 @@ export function useSolveInputs(
     silhouetteView,
     scene,
     target,
-    outlines,
     lampProblem,
     blank,
     options,

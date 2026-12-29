@@ -32,6 +32,6 @@ export function noPlacingText(no: NoPlacing): string {
     case 'too-many-sections':
       return `It would take ${String(no.sections)} on this printer. Past ${String(no.most)}, small errors add up from one to the next. A smaller picture or a bigger bed would do it.`;
     case 'gap-too-narrow':
-      return `Some blocks are only ${no.gapMm.toFixed(1)} mm apart, and a stencil needs ${no.leastMm.toFixed(1)} mm between them. Choose a wider gap, or the base.`;
+      return `Some blocks are only ${no.gapMm.toFixed(1)} mm apart, and a stencil needs ${no.leastMm.toFixed(1)} mm between them. Choose the base.`;
   }
 }

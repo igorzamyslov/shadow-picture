@@ -8,7 +8,7 @@ import { gridAtResolution, pixelToWorld } from '../../core/raster';
 import { renderShadow } from '../../core/simulate';
 import { type Assembly, type Ring, type Vec2 } from '../../core/types';
 import { type BuildKitOptions, type KitPlan, makeKit, planKit, summariseKit } from '../index';
-import { enlarged, headAssembly, heartHeadMosaic } from '../testAssembly';
+import { enlarged, guideWords, headAssembly, heartHeadMosaic } from '../testAssembly';
 import { fieldArea, lineField, regionArea, traceField } from './field';
 import { BaseDrawing, type Drawing, StencilDrawing, accuracyOf, sectionMeshes } from './index';
 import { BASE_MM } from './layers';
@@ -345,7 +345,7 @@ describe('what cannot be made', () => {
     const names = kit.files.map((f) => f.name);
     expect(names).toContain('plate-1.stl');
     expect(names.some((n) => /^(?:base|stencil)-/.test(n))).toBe(false);
-    const md = kit.files.find((f) => f.name === 'guide.md')?.content as string;
+    const md = guideWords(kit.files);
     expect(md).toContain('**This kit has no printed base.**');
     expect(md).toContain('Mark where the blocks go');
   });
@@ -391,15 +391,13 @@ describe('a picture of a metre or more', () => {
       const kit = makeKit(enlarged(2.6), {
         ...kitOptions(placing, 180),
         meshPitchMm: 30,
-        mounting: 'surface',
         holderDiameterMm: 60,
       });
       const { sections } = drawn(enlarged(2.6), placing, 180, {
-        mounting: 'surface',
         holderDiameterMm: 60,
       });
       const { setBy } = accuracyOf(sections);
-      const md = kit.files.find((f) => f.name === 'guide.md')?.content as string;
+      const md = guideWords(kit.files);
       const byHand = setBy.filter((s) => s === 'table').length;
       expect(byHand).toBeGreaterThan(0);
       expect(md.match(/goes on marks:/g) ?? []).toHaveLength(byHand);
@@ -413,7 +411,7 @@ describe('the kit', () => {
   const guideOf = (options: BuildKitOptions): { md: string; names: string[] } => {
     const { files } = makeKit(headAssembly(), { ...options, meshPitchMm: 4 });
     return {
-      md: files.find((f) => f.name === 'guide.md')?.content as string,
+      md: guideWords(files),
       names: files.map((f) => f.name),
     };
   };
@@ -422,7 +420,7 @@ describe('the kit', () => {
     const { md, names } = guideOf(kitOptions('base', 180));
     expect(names).toContain('base-1.stl');
     expect(names.some((n) => n.startsWith('plate-'))).toBe(false);
-    expect(names).toEqual(expect.arrayContaining(['template.pdf', 'placement.csv']));
+    expect(names).toContain('template.pdf');
     expect(md).toContain('Print the base and the blocks');
     expect(md).not.toContain('Mark where the blocks go');
     expect(md.indexOf('## Place blocks by hand')).toBeGreaterThan(md.indexOf('Check the shadow'));
@@ -438,18 +436,17 @@ describe('the kit', () => {
     for (const [, name] of md.matchAll(/`([\w-]+\.\w+)`/g)) expect(names, name).toContain(name);
   });
 
-  it('on a wall or ceiling: set by the sides of the ring, with the bulb out', () => {
-    const wall = { mounting: 'surface', holderDiameterMm: 60 } as const;
+  it('round a wide fitting: set by the sides of the ring, with the bulb out', () => {
+    const wall = { holderDiameterMm: 60 };
     const { md } = guideOf({ ...kitOptions('base', 180), ...wall });
     expect(md).toContain('carry two of its sides on with tape');
     expect(md).toContain('Fix the base');
-    expect(md).not.toMatch(/\bglue\b/i);
     const { sections, measuring } = drawn(headAssembly(), 'base', 180, wall);
     const { lamp } = headAssembly().scene;
     expect(sections.plan.lines[0]?.at.x).toBeCloseTo(lamp.x + (measuring.ring?.halfMm ?? 0), 9);
   });
 
-  it('records the choice in assembly.json', () => {
+  it('counts what the base takes', () => {
     const { manifest } = drawn(headAssembly(), 'base', 180);
     expect(manifest.placing).toMatchObject({ asked: 'base', way: 'base', no: null });
     expect(manifest.placing.grams).toBeGreaterThan(0);

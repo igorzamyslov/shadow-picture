@@ -160,6 +160,24 @@
   border: 2px solid var(--danger);
 }
 
+/* A native list in the field's box, with the kit's chevron for the browser's own. */
+.k-select {
+  position: relative;
+}
+
+.k-select select.k-field__input {
+  padding-right: var(--s-28);
+  appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.k-select > svg {
+  position: absolute;
+  right: var(--s-10);
+  pointer-events: none;
+}
+
 .k-field__unit {
   flex: none;
   color: var(--muted);
@@ -250,65 +268,6 @@
   box-shadow: var(--shadow-thumb);
   color: var(--ink);
   font-weight: 600;
-}
-
-/* ---- ChoiceChips: pressed pills ---- */
-.k-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-8);
-}
-
-/* Short choices that share one row of the rail, however many there are. */
-.k-chips--row {
-  flex-wrap: nowrap;
-}
-
-.k-chips--row .k-chip {
-  flex: 1 1 auto;
-  justify-content: center;
-  min-width: var(--control-h);
-  padding: 0 var(--s-4);
-}
-
-/* Choices too long to stand side by side. */
-.k-chips--stack {
-  flex-direction: column;
-}
-
-.k-chip {
-  --k-bg: var(--sheet);
-
-  display: inline-flex;
-  gap: var(--s-8);
-  align-items: center;
-  height: var(--control-h);
-  margin: 0;
-  padding: 0 var(--s-14);
-  border: 1px solid var(--field-line);
-  border-radius: var(--r-pill);
-  background: var(--k-bg);
-  color: var(--ink);
-  font: 400 var(--text-sm) / 1.2 var(--font-ui);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.k-chip[aria-pressed='true'] {
-  --k-bg: var(--ink);
-
-  border: 1.5px solid var(--ink);
-  color: var(--sheet);
-  font-weight: 600;
-}
-
-/* The colour a chip stands for (an outline in the 3D view). */
-.k-chip__swatch {
-  width: 12px; /* one-off */
-  height: 3px; /* one-off: a line */
-  border-radius: var(--r-pill);
-  background: var(--swatch);
-  box-shadow: 0 0 0 1px var(--sheet);
 }
 
 /* ---- CheckRow: the words on the left, a 22 px checkbox on the right ---- */

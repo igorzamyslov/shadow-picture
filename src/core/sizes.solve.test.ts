@@ -16,13 +16,9 @@ describe('any size solves, as the app sets it up', () => {
     checkPrintable(a);
   });
 
-  it.each([
-    ['masonry', 1200],
-    ['shards', 3000],
-    ['shards', 10_000],
-  ] as const)('mosaic, %s, %i mm', (style, long) => {
+  it.each([[1200], [3000], [10_000]])('mosaic, %i mm', (long) => {
     const s = sceneOf(long);
-    const a = run(s, 'head', mosaic(style, s));
+    const a = run(s, 'head', mosaic(s));
     expect(a.status).toBe('ok');
     expect(a.metrics.iouBeyondCluster).toBeGreaterThan(0.97);
     checkPrintable(a);
@@ -41,7 +37,7 @@ describe('any size solves, as the app sets it up', () => {
 
   it('a mosaic does not fit round the bulb at 150 mm, and says so', () => {
     const s = sceneOf(150);
-    const a = run(s, 'head', mosaic('shards', s));
+    const a = run(s, 'head', mosaic(s));
     expect(a.status).toBe('not-scorable');
     expect(a.reasons.map((r) => r.code)).toContain('cluster-covers-picture');
   });

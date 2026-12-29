@@ -9,10 +9,9 @@
  */
 
 import { bounds } from '../core/polygon';
-import { type Assembly, type Vec2 } from '../core/types';
+import { type Vec2 } from '../core/types';
 import { type Group, MIN_NUMBER_MM, type Shape } from './drawing';
 import { PdfPage, type Stroke, writePdf } from './pdf';
-import { type Mounting, SCALE_BAR_MM } from './template';
 
 export type Paper = 'a4' | 'letter';
 
@@ -25,6 +24,8 @@ export const PAPER_MM: Readonly<
 
 export const PAPER_NAMES: Readonly<Record<Paper, string>> = { a4: 'A4', letter: 'Letter' };
 
+/** To catch a printer that fits the drawing to the page. */
+export const SCALE_BAR_MM = 100;
 /** Unprintable on most home printers, so nothing that matters goes there. */
 export const PAGE_MARGIN_MM = 10;
 export const TILE_OVERLAP_MM = 10;
@@ -32,8 +33,6 @@ export const TILE_OVERLAP_MM = 10;
 const LABEL_STRIP_MM = 10;
 /** More pages than this: the guide sends the builder to the string method. */
 export const MANY_PAGES = 30;
-/** The whole board is tiled only while that is this few pages; else just the part with blocks. */
-const WHOLE_BOARD_PAGES = 12;
 const REGION_MARGIN_MM = 5;
 /** Spacing of the short lines across each seam, and how far they reach either side. */
 const SEAM_MARK_STEP_MM = 60;
@@ -52,11 +51,8 @@ export interface Tile {
 
 export interface TileLayout {
   readonly paper: Paper;
-  readonly mounting: Mounting;
   readonly rows: number;
   readonly cols: number;
-  /** False when only the area round the blocks is covered, not the board's edges. */
-  readonly wholeBoard: boolean;
   readonly tiles: readonly Tile[];
   /** With the overview page. */
   readonly pageCount: number;
@@ -132,36 +128,15 @@ function gridOver(region: Box, paper: Paper): { rows: number; cols: number; tile
   return { rows, cols, tiles };
 }
 
-/** Which pages the template needs. */
-export function layoutTiles(
-  assembly: Assembly,
-  drawing: readonly Group[],
-  paper: Paper,
-  mounting: Mounting = 'board',
-): TileLayout {
-  const { width, height } = assembly.scene.board;
+/** Which pages the template needs: those with blocks, and the lamp they are set by. */
+export function layoutTiles(drawing: readonly Group[], paper: Paper): TileLayout {
   const m = REGION_MARGIN_MM;
-  const whole = gridOver(
-    {
-      min: { x: -width / 2 - m, y: -height / 2 - m },
-      max: { x: width / 2 + m, y: height / 2 + m },
-    },
+  const b = groupBox({ id: 'all', shapes: drawing.flatMap((g) => g.shapes) });
+  const grid = gridOver(
+    { min: { x: b.min.x - m, y: b.min.y - m }, max: { x: b.max.x + m, y: b.max.y + m } },
     paper,
   );
-  let grid = whole;
-  let wholeBoard = true;
-  if (mounting === 'surface' || whole.tiles.length > WHOLE_BOARD_PAGES) {
-    const b = groupBox({
-      id: 'blocks',
-      shapes: drawing.filter((g) => g.id !== 'board').flatMap((g) => g.shapes),
-    });
-    grid = gridOver(
-      { min: { x: b.min.x - m, y: b.min.y - m }, max: { x: b.max.x + m, y: b.max.y + m } },
-      paper,
-    );
-    wholeBoard = false;
-  }
-  return { paper, mounting, ...grid, wholeBoard, pageCount: grid.tiles.length + 1 };
+  return { paper, ...grid, pageCount: grid.tiles.length + 1 };
 }
 
 /** "2-3": row 2, column 3. */
@@ -193,13 +168,12 @@ function scaleBar(page: PdfPage, x: number, y: number): void {
     page.line({ x: end, y: y - 1.5 }, { x: end, y: y + 1.5 }, pen);
 }
 
-function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: TileLayout): PdfPage {
+function overviewPage(drawing: readonly Group[], layout: TileLayout): PdfPage {
   const paper = PAPER_MM[layout.paper];
   const page = new PdfPage(paper.width, paper.height);
   const left = 15;
   let y = paper.height - 22;
-  const board = layout.mounting === 'board';
-  page.text({ x: left, y }, 7, board ? 'Board template' : 'Wall or ceiling template');
+  page.text({ x: left, y }, 7, 'Template: where the blocks go');
   y -= 9;
   const lines = [
     `${String(layout.tiles.length)} pages in ${String(layout.rows)} rows and ${String(layout.cols)} columns. 2-3 means row 2, column 3.`,
@@ -207,9 +181,8 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
     'Cut each page along its left and top edge lines. Leave the other two edges.',
     'Lay the pages left to right, top to bottom, each on top of the last, with its cut edges on the',
     'dashed lines. The short grey lines that cross each seam must run on unbroken. Tape as you go.',
-    layout.wholeBoard
-      ? "The pages show the board's edges: line them up with your board."
-      : `The pages cover only the area with blocks. Line up the ${board ? 'lamp hole' : 'cross on the middle of the lamp'} and the UP line.`,
+    'The pages cover only the area with blocks. Put the cross on the middle of the lamp, and the',
+    'UP line straight up.',
   ];
   for (const l of lines) {
     page.text({ x: left, y }, 3.8, l);
@@ -220,11 +193,8 @@ function overviewPage(assembly: Assembly, drawing: readonly Group[], layout: Til
   page.text({ x: left + SCALE_BAR_MM + 3, y: y - 1.2 }, 3.6, '100 mm');
   y -= 10;
 
-  const { width, height } = assembly.scene.board;
-  // A wall has no edges to show the pages against, and they would be tiny in the middle of it.
-  const edges = board ? [-0.5, 0.5] : [];
-  const xs = layout.tiles.flatMap((t) => [t.min.x, t.max.x]).concat(edges.map((e) => e * width));
-  const ys = layout.tiles.flatMap((t) => [t.min.y, t.max.y]).concat(edges.map((e) => e * height));
+  const xs = layout.tiles.flatMap((t) => [t.min.x, t.max.x]);
+  const ys = layout.tiles.flatMap((t) => [t.min.y, t.max.y]);
   const min = { x: Math.min(...xs), y: Math.min(...ys) };
   const max = { x: Math.max(...xs), y: Math.max(...ys) };
   // Room at the left and the top for the numbers of rows and columns, where the pages are too small
@@ -341,17 +311,10 @@ function tilePage(
   return page;
 }
 
-export function templatePdf(
-  assembly: Assembly,
-  drawing: readonly Group[],
-  layout: TileLayout,
-): ArrayBuffer {
+export function templatePdf(drawing: readonly Group[], layout: TileLayout): ArrayBuffer {
   const groups = drawing.map((group) => ({ group, box: groupBox(group) }));
   return writePdf(
-    [
-      overviewPage(assembly, drawing, layout),
-      ...layout.tiles.map((t, i) => tilePage(groups, layout, t, i)),
-    ],
-    `Shadow Picture ${layout.mounting === 'board' ? 'board' : 'wall or ceiling'} template`,
+    [overviewPage(drawing, layout), ...layout.tiles.map((t, i) => tilePage(groups, layout, t, i))],
+    'Shadow Picture template',
   );
 }

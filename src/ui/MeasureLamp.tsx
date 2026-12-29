@@ -6,18 +6,21 @@
 
 import { type JSX, useId, useState } from 'react';
 import { GAUGE_REACH_MM, gaugeTooBig } from '../core/gauge';
+import { NumberField } from './Fields';
+import { RANGES } from './fieldRules';
 import { Button } from './kit/Button';
 import {
   NOTHING_READ,
   READING_NAMES,
   READING_ORDER,
   type TypedReadings,
+  atHeight,
   checkReadings,
   lampPlace,
   measureWords,
   measuredDesign,
 } from './measureRules';
-import { type Design, type Settings, usableBed } from './settings';
+import { type Design, type Settings, suggestedHeight, usableBed } from './settings';
 
 export interface MeasureLampProps {
   readonly settings: Settings;
@@ -28,7 +31,7 @@ export interface MeasureLampProps {
 }
 
 const BY_HAND =
-  'Measure from the surface to the middle of the glow, with the lamp off, and type that in "Height of the light" under More options.';
+  'measure from the surface to the middle of the glowing part, with the lamp off, and type it here.';
 
 function ReadingField(props: {
   readonly label: string;
@@ -67,8 +70,7 @@ export function MeasureLamp(props: MeasureLampProps): JSX.Element {
   const checked = checkReadings(typed);
   const patch = checked.kind === 'read' ? measuredDesign(checked.measure) : null;
   const inUse =
-    patch !== null &&
-    (Object.keys(patch) as (keyof Design)[]).every((k) => settings[k] === patch[k]);
+    patch !== null && !settings.autoHeight && settings.lampHeightMm === patch.lampHeightMm;
   const field = (key: keyof TypedReadings): JSX.Element => (
     <ReadingField
       key={key}
@@ -94,7 +96,7 @@ export function MeasureLamp(props: MeasureLampProps): JSX.Element {
           Download the gauge
         </Button>
       ) : (
-        <p className="opt-hint">{`The gauge does not fit your printer. ${BY_HAND}`}</p>
+        <p className="opt-hint">{`The gauge does not fit your printer: ${BY_HAND}`}</p>
       )}
       {props.error !== null && (
         <p className="k-field__error" role="alert">
@@ -126,6 +128,27 @@ export function MeasureLamp(props: MeasureLampProps): JSX.Element {
         Use these
       </Button>
       {inUse && <p className="opt-hint">In use. Undo takes them back.</p>}
+      <NumberField
+        label="Height of the light"
+        long
+        value={settings.lampHeightMm}
+        fallback={suggestedHeight(settings)}
+        own={{
+          changed: !settings.autoHeight,
+          onBack: (): void => {
+            props.onUse({ autoHeight: true });
+          },
+        }}
+        {...RANGES.lampHeightMm}
+        onCommit={(lampHeightMm): void => {
+          props.onUse(atHeight(lampHeightMm));
+        }}
+      />
+      <p className="opt-hint">
+        {settings.autoHeight
+          ? `It goes with the picture size. For a light you cannot move, or one over ${String(GAUGE_REACH_MM / 10)} cm up, ${BY_HAND}`
+          : 'This is your own height, and the lamp keeps its place in the picture. "Where the lamp goes" under More options changes that.'}
+      </p>
     </>
   );
 }

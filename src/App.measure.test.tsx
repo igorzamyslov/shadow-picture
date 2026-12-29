@@ -13,10 +13,12 @@ import {
   solvedExample,
   type,
   until,
+  viewer,
 } from './App.testutil';
 import { gaugeTooBig } from './core/gauge';
 import { READING_NAMES } from './ui/measureRules';
 import { PRINTER_PRESETS, usableBed } from './ui/settings';
+import { type Viewer3DProps } from './ui/Viewer3D';
 import { readZipEntry } from './ui/unzip';
 
 async function open(): Promise<void> {
@@ -52,18 +54,25 @@ describe('measuring the lamp', () => {
     expect(why('Use these')).toBe('Type "Left spot" first.');
     await readOff('62', '64', '69');
     expect(host.textContent).toContain('Light 42.5 mm above the surface, give or take 1 mm.');
+    await until('the view', () => viewer.props !== null);
+    const before = (viewer.props as Viewer3DProps).assembly?.scene.lamp;
+    if (!before) throw new Error('no blocks yet');
     await press('Use these');
     await settledRequest();
     const { lamp } = lastOptions().scene;
     expect(lamp.heightMm).toBe(42.5);
+    // The hole for it may be cut: it stays where the blocks shown have it.
+    expect(lastOptions().autoLamp).toBe(false);
+    expect(lamp.x).toBeCloseTo(before.x, 1);
+    expect(lamp.y).toBeCloseTo(before.y, 1);
     expect(why('Use these')).toBe('These are in use. Undo takes them back.');
     // They are the person's own now, and still open to change by hand.
-    await press(/^More options/);
     expect(field('Height of the light').value).toContain(String(lamp.heightMm));
 
     await press('Undo');
     await settledRequest();
     expect(lastOptions().scene.lamp).toMatchObject({ heightMm: 40 });
+    expect(lastOptions().autoLamp).toBe(true);
   });
 
   it('blocks readings that cannot be right, and says which one to look at', async () => {
@@ -74,12 +83,10 @@ describe('measuring the lamp', () => {
   });
 
   it('offers the gauge whatever height is set, on a printer of 180 mm as well', async () => {
-    await solvedExample();
-    await press(/^More options/);
+    await open();
     await type('Height of the light', '400');
-    await press(/^Measure your lamp/);
     const [smallest] = PRINTER_PRESETS;
-    expect(smallest).toEqual({ side: 180, height: 180 });
+    expect(smallest).toEqual({ side: 180, height: 180, names: 'Bambu A1 mini, Prusa Mini' });
     const { side, height } = smallest;
     const bed = usableBed({ bedWidthMm: side, bedDepthMm: side, bedHeightMm: height });
     expect(gaugeTooBig(bed)).toBeNull();

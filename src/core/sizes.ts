@@ -38,8 +38,6 @@ export function maxPieceHeight(scene: Scene, limit?: PieceLimit): number {
 export const MIN_SOLVE_GAP_MM = 0.6;
 /** The gap between blocks at 400 mm. */
 export const DEFAULT_GAP_MM = 1;
-/** The widest gap at 400 mm: from there on a mosaic's cracks begin to show in the shadow. */
-const WIDEST_GAP_MM = 5;
 
 /**
  * A good gap between neighbouring blocks, and a mosaic's crack, for a board
@@ -54,14 +52,6 @@ const WIDEST_GAP_MM = 5;
 export function defaultGapFor(boardLongMm: number): number {
   const over = Math.max(1, boardLongMm / REFERENCE_BOARD_MM);
   return Math.round(10 * DEFAULT_GAP_MM * over ** 0.4) / 10;
-}
-
-/** The gaps that work on a board this long, mm: what can be printed apart, to where the picture starts to suffer. */
-export function gapRange(boardLongMm: number): { min: number; max: number } {
-  return {
-    min: MIN_SOLVE_GAP_MM,
-    max: Math.round(WIDEST_GAP_MM * Math.sqrt(defaultGapFor(boardLongMm) / DEFAULT_GAP_MM)),
-  };
 }
 
 /**
@@ -167,6 +157,19 @@ export function clusterAt(
   const usual = Math.min((USUAL_OVER_LEAST - 1) * min, USUAL_CLUSTER_POSITION * (max - min));
   const bend = Math.log(usual / (max - min)) / Math.log(USUAL_CLUSTER_POSITION);
   return min + (max - min) * p ** bend;
+}
+
+/** From this long side up blocks stand as close round the lamp as they can. */
+const COMPACT_FROM_MM = 800;
+
+/**
+ * The place on the dial for a board this long: the usual one up to 400 mm, the most compact from
+ * 800 mm. There the closest blocks match as well (within 0.4 points on six pictures from 0.8 to
+ * 3 m) and take 6 to 28 % less filament; on a small picture they leave the outline less sharp.
+ */
+export function clusterPositionFor(boardLongMm: number): number {
+  const over = (boardLongMm - REFERENCE_BOARD_MM) / (COMPACT_FROM_MM - REFERENCE_BOARD_MM);
+  return USUAL_CLUSTER_POSITION * (1 - Math.min(1, Math.max(0, over)));
 }
 
 /**

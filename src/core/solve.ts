@@ -6,13 +6,7 @@
  * penumbra at the outline's typical radius), and only then can pieces be cut.
  */
 
-import {
-  type SilhouetteFit,
-  type TileStyle,
-  fitSilhouette,
-  solveMosaic,
-  tilesNeeded,
-} from './mosaic';
+import { type SilhouetteFit, fitSilhouette, solveMosaic, tilesNeeded } from './mosaic';
 import { computeMetrics } from './metrics';
 import { rasterizeAssembly } from './heightfield';
 import { buildProfile, chooseLamp, lampGate, prefilterTarget } from './profile';
@@ -83,7 +77,6 @@ export interface SolveOptions {
   readonly seed: number;
   /** Choose the lamp position from the picture (spec §4) instead of `scene.lamp`. */
   readonly autoLamp: boolean;
-  readonly tileStyle?: TileStyle;
   /**
    * Mosaic only: ρ the silhouette is fitted at. `clusterSize` is the scatter
    * dial (spec §10); a mosaic sits larger in its picture, as in photos 3–6.
@@ -201,7 +194,6 @@ interface Finished {
   readonly report: SolveReport;
   readonly judging: Pick<
     JudgeInput,
-    | 'penumbraMm'
     | 'outlineMm'
     | 'filterRadiusMm'
     | 'mergeGapMm'
@@ -409,7 +401,6 @@ function finish(job: Job, scene: Scene, r: Finished): Assembly {
     clusterSize: r.solvedAt,
     clusterAsked: r.asked,
     ...(limit ? { bed: limit } : {}),
-    gapMm: job.gapMm,
     allDark: !raw.data.includes(0),
     strokeMm: () => {
       const { widthPx, reachPx } = strokeAndReach(raw);
@@ -440,7 +431,7 @@ function readPicture(
   job: Job,
   scene: Scene,
   rho: number,
-): { filtered: Mask; profile: PolarProfile; judging: Pick<JudgeInput, keyof FilterParams> } {
+): { filtered: Mask; profile: PolarProfile; judging: Omit<FilterParams, 'penumbraMm'> } {
   const { grid, raw, notes } = job;
   const fp = filterParams(scene, grid, raw, rho);
   const filtered = prefilterTarget(grid, raw, fp.filterRadiusMm);
@@ -451,7 +442,8 @@ function readPicture(
   notes.push(
     `penumbra ≈ ${fp.penumbraMm.toFixed(1)} mm; picture filtered at ${fp.filterRadiusMm.toFixed(1)} mm`,
   );
-  return { filtered, profile, judging: fp };
+  const { penumbraMm: _blur, ...judging } = fp;
+  return { filtered, profile, judging };
 }
 
 /** A mosaic's silhouette set in the picture, and the lamp where that put it. */
@@ -509,7 +501,6 @@ function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB
     {
       pieces: job.pieces,
       gapMm: job.gapMm,
-      tileStyle: options.tileStyle ?? 'shards',
       clusterSize: rho,
       placement: fit.placement,
       ...(limit ? { maxPieceMm: limit } : {}),

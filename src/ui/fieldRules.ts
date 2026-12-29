@@ -1,10 +1,9 @@
 /**
  * The rules and words of the rail's fields, kept apart from the components so they can be tested
- * alone: what a typed number means, the sliders' values in words.
+ * alone: what a typed number means, the blocks slider's value in words.
  */
 
 import { SOCKET_KEEP_OUT_MM } from '../core/scene';
-import { gapRange } from '../core/sizes';
 import { type Settings } from './settings';
 import { BOARD_MAX_MM, BOARD_MIN_MM } from './limits';
 import { lengthWords } from './words';
@@ -24,21 +23,15 @@ export const THRESHOLD: Range = { min: 1, max: 255 };
 /** The id of a picture's threshold slider, so that a note can lead to it. */
 export const thresholdId = (kind: 'picture' | 'silhouette'): string => `${kind}-threshold`;
 
-/** The fields a note about the printer leads to. */
-export const PRINTER_FIELD_IDS = { bed: 'bed-width', height: 'print-height' } as const;
+/** The printer's field, so that a note and the Download dialog can lead to it. */
+export const PRINTER_ID = 'printer';
 
 /** What each field allows, and so what a stored setting must be inside to be taken back. */
 export const RANGES = {
   pieces: { min: 0, max: 1 },
-  // A place between the most compact and the most spread that works at this size (`clusterAt`).
-  clusterPosition: { min: 0, max: 1 },
   boardLongMm: { min: BOARD_MIN_MM, max: BOARD_MAX_MM },
-  // At any size; the field allows what works at the size there is (`gapRange`).
-  gapMm: gapRange(BOARD_MAX_MM),
   lampHeightMm: { min: LAMP_MIN_MM, max: LAMP_MAX_MM },
   glassDiameterMm: { min: 10, max: 300 },
-  emitterLateralMm: { min: 0, max: 40 },
-  emitterAxialMm: { min: 0, max: 40 },
   bedWidthMm: { min: 100, max: 2000 },
   bedDepthMm: { min: 100, max: 2000 },
   bedHeightMm: { min: 50, max: 2000 },
@@ -168,13 +161,4 @@ export function piecesWords(v: number): string {
   if (v <= 0.65) return 'A middling number of blocks';
   if (v < 0.95) return 'Many blocks';
   return 'Most blocks';
-}
-
-/** The cluster slider's value in words, for a screen reader. */
-export function clusterWords(share: number): string {
-  if (share < 0.2) return 'Compact, close round the lamp';
-  if (share < 0.45) return 'Fairly compact';
-  if (share <= 0.55) return 'Middling';
-  if (share < 0.8) return 'Fairly spread';
-  return 'Spread, far from the lamp';
 }

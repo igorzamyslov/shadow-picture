@@ -90,11 +90,19 @@ export function checkReadings(typed: TypedReadings): Checked {
 
 const half = (v: number): number => Math.round(v * 2) / 2;
 
-/** The measured height as a setting: the person's own from then on, and one step to undo. */
-export const measuredDesign = ({ heightMm }: LampMeasure): Partial<Design> => ({
-  lampHeightMm: half(heightMm),
+/**
+ * A height the person knows, as settings: theirs from then on, and one step to undo. The lamp keeps
+ * the place it has in the picture, since the hole for it may be cut: the best spot is another one
+ * at every height, by up to some 3 cm.
+ */
+export const atHeight = (lampHeightMm: number): Partial<Design> => ({
+  lampHeightMm,
   autoHeight: false,
+  autoLamp: false,
 });
+
+export const measuredDesign = ({ heightMm }: LampMeasure): Partial<Design> =>
+  atHeight(half(heightMm));
 
 /** Where the lamp is, for whoever sets the ring by it or looks for its middle. */
 export const lampPlace = ({ lampAsideMm }: LampMeasure): string =>

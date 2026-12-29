@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fixtureMask, silhouetteMask } from '../core/fixtures';
 import { type Mask, createMask, gridAtResolution } from '../core/raster';
+import { clusterPositionFor } from '../core/sizes';
 import { DEFAULT_CLUSTER_SIZE, solve } from '../core/solve';
 import { type Assembly, type SolveReason } from '../core/types';
 import { type NoteAction } from './reasonNotes';
@@ -20,14 +21,11 @@ function solved(s: Settings, silhouette: Mask | null): Assembly {
   return solve({
     scene,
     target: fixtureMask('head', gridAtResolution(scene.board, s.boardLongMm / 400)),
-    ...(silhouette
-      ? { silhouette, tileStyle: s.tileStyle, mosaicClusterSize: silhouetteCluster(s) }
-      : {}),
+    ...(silhouette ? { silhouette, mosaicClusterSize: silhouetteCluster(s) } : {}),
     pieces: s.pieces,
     clusterSize: DEFAULT_CLUSTER_SIZE,
-    clusterPosition: s.clusterPosition,
+    clusterPosition: clusterPositionFor(s.boardLongMm),
     maxPieceMm: usableBed(s),
-    gapMm: s.gapMm,
     seed: 1,
     autoLamp: s.autoLamp,
     solverMmPerPx: s.boardLongMm / 400,
@@ -38,11 +36,9 @@ function solved(s: Settings, silhouette: Mask | null): Assembly {
 
 const said = (a: Assembly, s: Settings): Summary =>
   summarise(a, {
-    elapsedMs: null,
     autoLamp: s.autoLamp,
     ownThreshold: false,
     pieces: s.pieces,
-    clusterPosition: s.clusterPosition,
     speckled: false,
     plates: null,
     limit: usableBed(s),
@@ -71,20 +67,11 @@ const SMALL_BED = { boardLongMm: 10_000, bedWidthMm: 100, bedDepthMm: 100 };
 const withThe = (patch: Partial<Settings>): Settings => changeSettings(DEFAULT_SETTINGS, patch);
 
 describe('one press answers', () => {
-  it('a gap left over from a larger size', () => {
-    const own = withThe({ boardLongMm: 10_000, gapMm: 9 });
-    const small = changeSettings(own, { boardLongMm: 150 });
-    const { next } = press('gap-too-wide', 'The gaps are too wide.', small);
-    expect(next).toMatchObject({ gapMm: 1, autoGap: true });
-  });
-
   it('a light too low for any block under it', () => {
     const low = withThe({
       boardLongMm: 150,
       lampHeightMm: 12,
       glassDiameterMm: 10,
-      emitterAxialMm: 0,
-      emitterLateralMm: 2,
     });
     const { next } = press('lamp-too-low', 'The light is too low.', low);
     expect(next.autoHeight).toBe(false);
@@ -112,22 +99,6 @@ describe('one press answers', () => {
     expect(before.blocked).toBeUndefined();
     expect(action.kind).toBe('remove-silhouette');
     expect(after.title).toMatch(/^The shadow matches \d+ % of the picture$/);
-  });
-
-  it('a cluster of too many blocks', () => {
-    const { before, then, next, after } = press(
-      'too-many-blocks',
-      'A cluster this big would take too many blocks.',
-      withThe({ ...SMALL_BED, clusterPosition: 1 }),
-    );
-    // It was made all the same, closer together, and matches well.
-    expect(before.title).toMatch(/^The shadow matches \d+ % of the picture$/);
-    expect(before.tone).toBe('warn');
-    expect(next.clusterPosition).toBe(DEFAULT_SETTINGS.clusterPosition);
-    expect(then.pieces.length).toBeLessThan(400);
-    expect(after.notes.map((n) => n.title)).not.toContain(
-      'The light is too high for this picture.',
-    );
   });
 
   it('a silhouette of too many blocks, which was not made', () => {

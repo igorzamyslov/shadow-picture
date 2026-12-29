@@ -4,7 +4,7 @@
  * every code has its words here, and the compiler refuses a new one without them.
  */
 
-import { USUAL_CLUSTER_POSITION, defaultGapFor } from '../core/sizes';
+import { DEFAULT_PIECES } from '../core/solve';
 import { type SolveMode, type SolveReason } from '../core/types';
 import { RANGES } from './fieldRules';
 import { BED_MARGIN_MM, type Settings } from './settings';
@@ -13,10 +13,9 @@ import { count, lengthWords, mm, percent } from './words';
 
 export type NoteAction =
   | { readonly kind: 'settings'; readonly label: string; readonly patch: Partial<Settings> }
-  | { readonly kind: 'shuffle'; readonly label: string }
   | { readonly kind: 'auto-threshold'; readonly label: string }
-  /** Not a change: it leads to the printer's size, which only the person knows. */
-  | { readonly kind: 'show-printer'; readonly label: string; readonly field: 'bed' | 'height' }
+  /** Not a change: it leads to the printer, which only the person knows. */
+  | { readonly kind: 'show-printer'; readonly label: string }
   /** It leads to the slider that says how much of the picture is dark. */
   | { readonly kind: 'show-threshold'; readonly label: string }
   | { readonly kind: 'choose-picture'; readonly label: string }
@@ -44,7 +43,6 @@ export interface ReasonContext {
   /** How much of the picture is dark was set by hand. */
   readonly ownThreshold: boolean;
   readonly pieces: number;
-  readonly clusterPosition: number;
   /** The lowest the light can be with this bulb: a lower one is no fix. */
   readonly leastLampHeightMm: number;
   /** The picture itself is what to change (`pictureAdvice`): a bigger one would be as poor. */
@@ -84,6 +82,8 @@ const REMOVE_SILHOUETTE: NoteAction = {
   kind: 'remove-silhouette',
   label: 'Remove the silhouette',
 };
+
+const SHOW_PRINTER: NoteAction = { kind: 'show-printer', label: 'Change the printer' };
 
 const CHOOSE_PICTURE: NoteAction = { kind: 'choose-picture', label: 'Choose another picture' };
 
@@ -177,15 +177,6 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
         text: `Its widest part is ${mm(reason.widthMm)}, and a picture that reaches this far needs one of about ${mm(reason.minWidthMm)}. A solid shape works better than a line.`,
         action: CHOOSE_PICTURE,
       };
-    case 'gap-too-wide': {
-      const gap = lengthWords(defaultGapFor(boardLongMm));
-      return {
-        title: 'The gaps are too wide.',
-        text: `Light comes through between the blocks. At this size a gap of ${gap} suits it, and ${mm(reason.maxGapMm)} is the most.`,
-        // Back to following the size, so that the next size does not bring the note back.
-        action: { kind: 'settings', label: `Set the gap to ${gap}`, patch: { autoGap: true } },
-      };
-    }
     case 'silhouette-open':
       return {
         title: 'The silhouette is open on some sides.',
@@ -206,23 +197,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
               },
             }
           : {}),
-        other: { kind: 'show-printer', field: 'height', label: "Change the printer's size" },
-      };
-    }
-    case 'glow-too-large': {
-      const { maxGlowHeightMm: high, maxGlowWidthMm: wide, minLampHeightMm: height } = reason;
-      const bulb =
-        high !== undefined
-          ? `A bulb with a glow at most ${mm(high)} tall gives a sharper one.`
-          : wide !== undefined
-            ? `A bulb with a glow at most ${mm(wide)} wide gives a sharper one.`
-            : 'A bulb with a smaller glow gives a sharper one.';
-      return {
-        title: "The shadow's edge is soft.",
-        text: `The glow is large for this picture, so the edge fades over about ${mm(reason.penumbraMm)} and corners are lost. ${bulb}${
-          height !== undefined ? ` So does the light ${mm(height)} up.` : ''
-        }`,
-        ...(height !== undefined ? lampHeight(height) : {}),
+        other: SHOW_PRINTER,
       };
     }
     case 'detail-too-fine':
@@ -233,8 +208,9 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
     case 'parts-over-budget':
       return {
         title: 'Some separate parts are left out.',
-        text: `They would take ${count(reason.droppedPieces, 'more block')} than the number you chose allows.`,
-        ...(context.pieces < 1
+        text: `They would take ${count(reason.droppedPieces, 'more block')}.`,
+        // The usual number was raised by itself, as far as it goes, before this was said.
+        ...(context.pieces < 1 && context.pieces !== DEFAULT_PIECES
           ? {
               action: {
                 kind: 'settings',
@@ -247,38 +223,23 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
     case 'too-many-blocks': {
       const needs = `On your printer it would take about ${String(reason.blocks)}, and ${String(reason.maxBlocks)} is the most.`;
       const bed = `A bed at least ${mm(reason.neededPieceMm + 2 * BED_MARGIN_MM)} wide and deep makes bigger ones, and so fewer.`;
-      const other: NoteAction = {
-        kind: 'show-printer',
-        field: 'bed',
-        label: "Change the printer's size",
-      };
       return mode === 'mosaic'
         ? {
             title: 'The silhouette would take too many blocks.',
             text: `${needs} ${bed} Without the silhouette the blocks stand closer together and take fewer.`,
             action: REMOVE_SILHOUETTE,
-            other,
+            other: SHOW_PRINTER,
           }
         : {
-            title: 'A cluster this big would take too many blocks.',
-            text: `${needs} So the blocks stand closer to the lamp than you chose. ${bed}`,
-            ...(context.clusterPosition > USUAL_CLUSTER_POSITION
-              ? {
-                  action: {
-                    kind: 'settings',
-                    label: 'Use the usual cluster',
-                    patch: { clusterPosition: USUAL_CLUSTER_POSITION },
-                  },
-                }
-              : {}),
-            other,
+            title: 'This picture would take too many blocks.',
+            text: `${needs} So there are fewer than it asks for, closer to the lamp. ${bed}`,
+            other: SHOW_PRINTER,
           };
     }
     case 'pieces-broke-rules':
       return {
         title: `${count(reason.pieces, 'block')} left out.`,
-        text: 'There was no room to build there: too thin, too near the bulb or too near a neighbour. Another layout may do without.',
-        action: { kind: 'shuffle', label: 'Shuffle the blocks' },
+        text: 'There was no room to build there: too thin, too near the bulb or too near a neighbour. Another number of blocks, under More options, may do without.',
       };
     case 'silhouette-too-thin':
       return {
@@ -299,24 +260,12 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
         ...(action ? { action } : {}),
       };
     }
-    case 'cluster-covers-picture': {
-      const { min } = RANGES.clusterPosition;
+    case 'cluster-covers-picture':
       return {
         title: 'The blocks stand on nearly the whole picture.',
         text: `Only ${percent(reason.visibleShare)} of it is left for their shadow to draw.`,
-        ...(mode === 'mosaic'
-          ? { action: REMOVE_SILHOUETTE }
-          : context.clusterPosition > min
-            ? {
-                action: {
-                  kind: 'settings',
-                  label: 'Use the smallest cluster',
-                  patch: { clusterPosition: min },
-                },
-              }
-            : {}),
+        ...(mode === 'mosaic' ? { action: REMOVE_SILHOUETTE } : {}),
       };
-    }
     case 'poor-match':
       return reason.severity === 'weak'
         ? {

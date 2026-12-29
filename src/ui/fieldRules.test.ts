@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkLength, checkNumber, clusterWords, piecesWords } from './fieldRules';
+import { checkLength, checkNumber, piecesWords } from './fieldRules';
 
 describe('checkNumber', () => {
   it('keeps a value inside the range, with a comma as the decimal point', () => {
@@ -84,7 +84,5 @@ describe('slider words', () => {
   it('reads the values as words, not bare fractions', () => {
     expect(piecesWords(0.5)).toBe('A middling number of blocks');
     expect(piecesWords(0)).toBe('Fewest blocks');
-    expect(clusterWords(0)).toMatch(/^Compact/);
-    expect(clusterWords(1)).toMatch(/^Spread/);
   });
 });

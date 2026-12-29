@@ -19,6 +19,7 @@ import { type Assembly } from './core/types';
 import type * as Exporters from './export/index';
 import { type LoadedPicture } from './io/imageLoader';
 import { crc32 } from './io/zip';
+import { PRINTER_ID } from './ui/fieldRules';
 import { maskToRaster } from './ui/pictures';
 import { type Viewer3DProps } from './ui/Viewer3D';
 import { type SolveRequest, type WorkerMessage } from './worker/solve.worker';
@@ -276,7 +277,7 @@ async function finishReading(
     await Promise.resolve();
   });
 }
-const shownName = (): string => host.querySelector('.hd-name')?.textContent ?? '';
+const shownName = (): string => host.querySelector('.pic__name')?.textContent ?? '';
 
 const items = new Map<string, string>();
 const downloads: { readonly name: string; readonly blob: Blob }[] = [];
@@ -367,6 +368,20 @@ async function slide(label: string, values: readonly number[], end = 'pointerup'
     await Promise.resolve();
   });
 }
+const printer = (): HTMLSelectElement => {
+  const list = document.getElementById(PRINTER_ID);
+  if (!(list instanceof HTMLSelectElement)) throw new Error('no printer');
+  return list;
+};
+/** Choose a printer by the side of its bed, or "other". */
+async function choosePrinter(side: string): Promise<void> {
+  await act(async () => {
+    const list = printer();
+    list.value = side;
+    list.dispatchEvent(new Event('change', { bubbles: true }));
+    await Promise.resolve();
+  });
+}
 async function tick(label: string): Promise<void> {
   await act(async () => {
     field(label).click();
@@ -434,6 +449,8 @@ export {
   greySquare,
   darkShare,
   slide,
+  printer,
+  choosePrinter,
   tick,
   key,
   downloadKit,

@@ -11,6 +11,7 @@
 
 import { bounds, centroid } from '../core/polygon';
 import { type Ring, type Vec2 } from '../core/types';
+import { type Nesting } from './plate';
 import { fmt, pathOf, svgLine, svgText } from './svg';
 
 /** Fits between the margins of A4 and of Letter. */
@@ -44,7 +45,6 @@ export interface MapInput {
   readonly rings?: readonly Ring[];
   readonly lines?: readonly (readonly [Vec2, Vec2])[];
   readonly circles?: readonly { readonly c: Vec2; readonly r: number }[];
-  readonly words?: readonly { readonly at: Vec2; readonly text: string }[];
 }
 
 export interface MapSheet {
@@ -191,7 +191,6 @@ function drawSheet(
       `<circle cx="${fmt(f.x)}" cy="${fmt(f.y)}" r="${fmt(RING_MM)}" fill="none" stroke="#000" stroke-width="0.25"/>`,
     );
   }
-  for (const w of input.words ?? []) if (inside(w.at, shown)) out.push(text(to(w.at), w.text));
   if (parts) {
     parts.forEach((r, i) => {
       const a = to({ x: r.min.x, y: r.max.y });
@@ -241,4 +240,39 @@ export function mapSheets(input: MapInput): MapSheet[] {
       ...drawSheet(r, input, labels, null),
     })),
   ];
+}
+
+export const sheetSvg = ({ width, height, body }: MapSheet, label: string): string =>
+  `<svg viewBox="0 0 ${fmt(width)} ${fmt(height)}" role="img" aria-label="${label}" font-family="Helvetica, Arial, sans-serif">${body}</svg>`;
+
+/**
+ * Where each block lies on one print plate, so that blocks can be numbered as they come off. The
+ * back of the bed is up, as in a slicer.
+ */
+export function plateMap(
+  nesting: Nesting,
+  plate: number,
+  blocks: ReadonlyMap<number, MapBlock>,
+): MapSheet[] {
+  const { width, depth } = nesting.bed;
+  const onPlate = nesting.placements.flatMap((p): MapBlock[] => {
+    const block = p.plate === plate ? blocks.get(p.id) : undefined;
+    if (!block) return [];
+    const onBed = (q: Vec2): Vec2 => ({ x: q.x + p.offset.x, y: q.y + p.offset.y });
+    return [
+      {
+        id: p.id,
+        ring: block.ring.map(onBed),
+        at: onBed(block.at),
+        farCorner: onBed(block.farCorner),
+      },
+    ];
+  });
+  const bed: Ring = [
+    { x: 0, y: 0 },
+    { x: width, y: 0 },
+    { x: width, y: depth },
+    { x: 0, y: depth },
+  ];
+  return mapSheets({ blocks: onPlate, rings: [bed] });
 }

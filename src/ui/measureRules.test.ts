@@ -66,7 +66,8 @@ describe('readings typed off the gauge', () => {
     expect(lampPlace(c.measure)).toContain('within 1 mm of the gauge’s middle');
     expect(lampPlace({ ...c.measure, lampAsideMm: -2.2 })).toContain('about 2 mm to the left');
     const design = measuredDesign(c.measure);
-    expect(design).toMatchObject({ autoHeight: false });
+    // The lamp keeps its place: the hole for it may be cut.
+    expect(design).toMatchObject({ autoHeight: false, autoLamp: false });
     expect(Math.abs((design.lampHeightMm ?? 0) - 40)).toBeLessThan(1.5);
   });
 

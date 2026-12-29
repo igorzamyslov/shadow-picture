@@ -8,9 +8,9 @@ import {
   DEFAULT_MOSAIC_CLUSTER_SIZE,
   USUAL_CLUSTER_POSITION,
   clusterAt,
+  clusterPositionFor,
   clusterRange,
   defaultGapFor,
-  gapRange,
   mosaicClusterFor,
   suggestLampHeight,
 } from './sizes';
@@ -54,6 +54,17 @@ function drops(f: (long: number) => number): number[] {
   return SIZES.filter((long, i) => i > 0 && f(long) < f(SIZES[i - 1] ?? long));
 }
 
+describe('clusterPositionFor', () => {
+  it('is the usual place up to 400 mm, the most compact from 800 mm, and falls evenly between', () => {
+    expect([150, 400].map(clusterPositionFor)).toEqual([
+      USUAL_CLUSTER_POSITION,
+      USUAL_CLUSTER_POSITION,
+    ]);
+    expect(clusterPositionFor(600)).toBeCloseTo(USUAL_CLUSTER_POSITION / 2);
+    expect([800, 10_000].map(clusterPositionFor)).toEqual([0, 0]);
+  });
+});
+
 describe('suggestLampHeight', () => {
   it('gives a valid scene at every size, never lower for a larger board nor past the printer', () => {
     expect(SIZES.at(-1)).toBe(10_000);
@@ -75,18 +86,6 @@ describe('defaultGapFor', () => {
       1, 1, 1.6, 2.2, 3, 3.6,
     ]);
     expect(drops(defaultGapFor)).toEqual([]);
-  });
-
-  it('stays inside a range that widens with the picture', () => {
-    expect(gapRange(400)).toEqual({ min: 0.6, max: 5 });
-    expect(gapRange(10_000)).toEqual({ min: 0.6, max: 9 });
-    expect(drops((long) => gapRange(long).max)).toEqual([]);
-    expect(
-      SIZES.filter(
-        (long) =>
-          defaultGapFor(long) < gapRange(long).min || defaultGapFor(long) > gapRange(long).max,
-      ),
-    ).toEqual([]);
   });
 
   it('is what a solve uses when no gap is given', () => {

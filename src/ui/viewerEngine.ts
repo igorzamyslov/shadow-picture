@@ -78,8 +78,6 @@ export interface SceneColors {
   readonly warm: string;
   readonly bounce: string;
   readonly skyGround: string;
-  readonly outlinePicture: string;
-  readonly outlineSilhouette: string;
 }
 
 /** The token each colour is read from. */
@@ -95,23 +93,13 @@ export const SCENE_TOKENS: Record<keyof SceneColors, string> = {
   warm: '--scene-warm',
   bounce: '--scene-bounce',
   skyGround: '--scene-sky-ground',
-  outlinePicture: '--outline-picture',
-  outlineSilhouette: '--outline-silhouette',
 };
-
-export interface ViewerOutlines {
-  readonly target: Float32Array | null;
-  readonly silhouette: Float32Array | null;
-  readonly showTarget: boolean;
-  readonly showSilhouette: boolean;
-}
 
 export interface ViewerEngine {
   readonly setScene: (scene: Scene) => void;
   readonly setAssembly: (assembly: Assembly | null) => void;
   readonly setLitBoard: (image: RasterImage | null) => void;
   readonly setLampOn: (on: boolean) => void;
-  readonly setOutlines: (outlines: ViewerOutlines) => void;
   readonly setBoardClick: (handler: ((p: Vec2) => void) | null) => void;
   /** The scene's colours, from the tokens; again on a change of scheme. */
   readonly setColors: (colors: SceneColors) => void;
@@ -181,8 +169,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     warm: new THREE.Color(),
     bounce: new THREE.Color(),
     skyGround: new THREE.Color(),
-    outlinePicture: new THREE.Color(),
-    outlineSilhouette: new THREE.Color(),
   };
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -288,17 +274,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
   pieces.receiveShadow = true;
   world.add(pieces);
 
-  // --- outlines ----------------------------------------------------------
-  const targetLine = new THREE.LineSegments(
-    new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: colors.outlinePicture, toneMapped: false }),
-  );
-  const silhouetteLine = new THREE.LineSegments(
-    new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: colors.outlineSilhouette, toneMapped: false }),
-  );
-  world.add(targetLine, silhouetteLine);
-
   let lampOn = false;
   let framedKey = '';
   let boardSize = { width: 400, height: 400 };
@@ -341,8 +316,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     socketMaterial.color.copy(colors.socket);
     glow.material.color.copy(colors.warm);
     pieceMaterial.color.copy(colors.block);
-    targetLine.material.color.copy(colors.outlinePicture);
-    silhouetteLine.material.color.copy(colors.outlineSilhouette);
     applyLampState();
   }
 
@@ -476,30 +449,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
     requestRender();
   }
 
-  function setLine(line: THREE.LineSegments, segments: Float32Array | null, show: boolean): void {
-    line.geometry.dispose();
-    const g = new THREE.BufferGeometry();
-    if (segments && segments.length >= 4) {
-      const n = segments.length / 2;
-      const pos = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) {
-        pos[i * 3] = segments[i * 2] ?? 0;
-        pos[i * 3 + 1] = segments[i * 2 + 1] ?? 0;
-        // Just above the board, below every piece top; higher on a large one, seen from farther off.
-        pos[i * 3 + 2] = 0.3 * timesReference(boardSize);
-      }
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    }
-    line.geometry = g;
-    line.visible = show;
-  }
-
-  function setOutlines(o: ViewerOutlines): void {
-    setLine(targetLine, o.target, o.showTarget);
-    setLine(silhouetteLine, o.silhouette, o.showSilhouette);
-    requestRender();
-  }
-
   // --- click on the board (manual lamp placement) -------------------------
   let clickHandler: ((p: Vec2) => void) | null = null;
   let downAt: { x: number; y: number } | null = null;
@@ -620,7 +569,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
       lampOn = on;
       applyLampState();
     },
-    setOutlines,
     setBoardClick: (handler): void => {
       clickHandler = handler;
       renderer.domElement.style.cursor = handler ? 'crosshair' : '';
@@ -640,8 +588,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
         warm: read(next.warm, colors.warm),
         bounce: read(next.bounce, colors.bounce),
         skyGround: read(next.skyGround, colors.skyGround),
-        outlinePicture: read(next.outlinePicture, colors.outlinePicture),
-        outlineSilhouette: read(next.outlineSilhouette, colors.outlineSilhouette),
       };
       applyColors();
     },
@@ -663,8 +609,7 @@ export function createViewer(container: HTMLElement): ViewerEngine {
       controls.dispose();
       world.traverse((obj) => {
         // `instanceof Mesh` narrows to Mesh<any>; go through unknown.
-        const g: unknown =
-          obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments ? obj.geometry : null;
+        const g: unknown = obj instanceof THREE.Mesh ? obj.geometry : null;
         if (g instanceof THREE.BufferGeometry) g.dispose();
       });
       for (const m of [
@@ -675,8 +620,6 @@ export function createViewer(container: HTMLElement): ViewerEngine {
         socketMaterial,
         pieceMaterial,
         glow.material,
-        targetLine.material,
-        silhouetteLine.material,
       ]) {
         m.dispose();
       }

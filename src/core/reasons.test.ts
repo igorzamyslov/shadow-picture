@@ -181,9 +181,7 @@ describe('verdicts: blocks left out', () => {
       infeasibleBins: 0,
       clusterSize: 0.55,
       clusterAsked: 0.55,
-      gapMm: 1,
       allDark: false,
-      penumbraMm: 5,
       outlineMm: 120,
       filterRadiusMm: 1,
       mergeGapMm: 2,
@@ -232,38 +230,6 @@ describe('verdicts: the lamp', () => {
       ).toBe(false);
       expect(a.metrics.iouBeyondCluster).toBeGreaterThan(high.metrics.iouBeyondCluster);
     }
-  });
-
-  it('a glow too tall for its height: each change named answers it alone', () => {
-    const target = fixtureMask('star', grid);
-    const tall = { emitterAxialMm: 40 };
-    const r = reason(run(target, {}, withLamp(tall)), 'glow-too-large');
-    expect(r.penumbraMm).toBeGreaterThan(80);
-    const { maxGlowHeightMm, minLampHeightMm } = r;
-    if (maxGlowHeightMm === undefined || minLampHeightMm === undefined)
-      throw new Error('no way out offered');
-    for (const lamp of [
-      { emitterAxialMm: maxGlowHeightMm },
-      { ...tall, heightMm: minLampHeightMm },
-    ]) {
-      const a = run(target, {}, withLamp(lamp));
-      expect(
-        a.reasons.some((x) => x.code === 'glow-too-large'),
-        JSON.stringify(lamp),
-      ).toBe(false);
-      expect(a.status).toBe('ok');
-    }
-  });
-
-  it('a glow too wide offers a width, not a height that would not help', () => {
-    const r = reason(
-      run(fixtureMask('bird', grid), {}, withLamp({ emitterLateralMm: 45 })),
-      'glow-too-large',
-    );
-    expect(r.maxGlowHeightMm).toBeUndefined();
-    expect(r.minLampHeightMm).toBeUndefined();
-    expect(r.maxGlowWidthMm).toBeGreaterThan(5);
-    expect(r.maxGlowWidthMm).toBeLessThan(45);
   });
 });
 

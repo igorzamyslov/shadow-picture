@@ -28,10 +28,8 @@ import {
   slide,
   solvedExample,
   StubWorker,
-  tick,
   until,
 } from './App.testutil';
-import { EXAMPLES } from './ui/examples';
 import { SETTINGS_KEY } from './ui/persist';
 
 describe('choosing pictures', () => {
@@ -50,27 +48,10 @@ describe('choosing pictures', () => {
     expect(host.textContent).toContain('It is 32 × 24 pixels');
   });
 
-  it('changes to another example from the small ones beside it, silhouette and all', async () => {
-    await press('Hare and moon');
-    expect(shownName()).toBe('Hare');
-    expect(buttons('Remove silhouette')).toHaveLength(1);
-    const group = host.querySelector('.rail-picker');
-    const names = [...(group?.querySelectorAll('button') ?? [])].map((b) =>
-      b.getAttribute('aria-label'),
-    );
-    expect(names).toEqual(EXAMPLES.map((e) => e.name));
-    await press('Horse');
-    expect(shownName()).toBe('Horse');
-    expect(buttons('Remove silhouette')).toHaveLength(0);
-    await press('Undo');
-    expect(shownName()).toBe('Hare');
-    expect(buttons('Remove silhouette')).toHaveLength(1);
-  });
-
   it('puts the keyboard on the way to a new silhouette after Remove', async () => {
     await press(/^Portrait and heart/);
     await press('Remove silhouette');
-    expect(document.activeElement?.textContent).toBe('Choose a file for the silhouette');
+    expect(document.activeElement?.textContent).toBe('Add a silhouette');
   });
 });
 
@@ -79,6 +60,7 @@ describe('how a picture is read', () => {
     await drop(chosen('pale.png'));
     await finishReading('pale.png', null, greySquare(150, 220));
     expect(darkShare(await nextRequest(0))).toBeCloseTo(0.74, 1);
+    await press(/^More options/);
 
     await slide('What counts as dark', [160, 240]);
     // All of it is dark now: nothing round the shape is left to cut off either.
@@ -90,6 +72,7 @@ describe('how a picture is read', () => {
   it('gives each new picture its own threshold', async () => {
     await drop(chosen('a.png'));
     await finishReading('a.png', null, greySquare(0, 255));
+    await press(/^More options/);
     await slide('What counts as dark', [40]);
     await drop(chosen('b.png'));
     await finishReading('b.png', null, greySquare(150, 220));
@@ -97,12 +80,10 @@ describe('how a picture is read', () => {
     expect(items.get(SETTINGS_KEY)).not.toContain('threshold');
   });
 
-  it('cuts off empty margins, and keeps them when asked', async () => {
+  it('cuts off empty margins', async () => {
     await drop(chosen('far.png'));
     await finishReading('far.png', null, greySquare(0, 255, 200, 40));
     expect(darkShare(await nextRequest(0))).toBeGreaterThan(0.6);
-    await tick("Keep the picture's own margins");
-    expect(darkShare(await nextRequest(1))).toBeCloseTo(0.04, 2);
   });
 });
 
@@ -184,6 +165,7 @@ describe('a picture of one plain colour', () => {
       (b) => b.textContent,
     );
     expect(offered).toEqual(['Choose another picture']);
+    await press(/^More options/);
     expect(() => field('What counts as dark')).toThrow();
     const blocked = button('Download');
     expect(blocked.getAttribute('aria-disabled')).toBe('true');

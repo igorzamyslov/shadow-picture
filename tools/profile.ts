@@ -26,7 +26,7 @@ for (let k = 0; k < runs; k++) {
   const base = { ...defaultSolveOptions(scene, target), seed: 1 };
   const a = solve(
     which === 'heart'
-      ? { ...base, silhouette: silhouetteMask('heart', 360, 330), tileStyle: 'shards', gapMm: 1.1 }
+      ? { ...base, silhouette: silhouetteMask('heart', 360, 330), gapMm: 1.1 }
       : base,
   );
   times.push(performance.now() - t0);

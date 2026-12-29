@@ -24,7 +24,7 @@ const REPACKED =
   'UEsDBAoAAAAAAPyjmF0AAAAAAAAAAAAAAAAHAAAAbXkta2l0L1BLAwQUAAAACAD8o5hdanYsuQsAAAAvAAAAEwAAAG15LWtpdC9wcm9qZWN0Lmpzb27LSM3JyVfIIJYEAFBLAQIeAwoAAAAAAPyjmF0AAAAAAAAAAAAAAAAHAAAAAAAAAAAAEADtQQAAAABteS1raXQvUEsBAh4DFAAAAAgA/KOYXWp2LLkLAAAALwAAABMAAAAAAAAAAQAAAKSBJQAAAG15LWtpdC9wcm9qZWN0Lmpzb25QSwUGAAAAAAIAAgB2AAAAYQAAAAAA';
 
 describe('a project file', () => {
-  it('gives back the settings, the shuffle, the picture and how it is read', () => {
+  it('gives back the settings, the cut, the picture and how it is read', () => {
     const opened = parseProject(written);
     expect(opened.settings).toEqual(settings);
     expect(opened.settings.boardLongMm).toBe(6000);
@@ -71,6 +71,42 @@ describe('a project file', () => {
     expect(await readProjectFile(new Blob([new Uint8Array(old)]))).toEqual(parseProject(written));
   });
 
+  it('opens one made when the app asked for more, at its size and for its printer, and says so', () => {
+    const old = {
+      ...DEFAULT_SETTINGS,
+      pieces: 0.8,
+      clusterPosition: 0.9,
+      tileStyle: 'masonry',
+      gapMm: 3,
+      autoGap: false,
+      seed: 4,
+      boardLongMm: 750,
+      mounting: 'surface',
+      fittingMm: 90,
+      lampHeightMm: 61,
+      autoHeight: false,
+      emitterLateralMm: 14,
+      emitterAxialMm: 9,
+      autoLamp: false,
+      lampX: 33,
+      lampY: 7,
+      bedWidthMm: 220,
+      bedDepthMm: 220,
+      bedHeightMm: 250,
+      paper: 'letter',
+    };
+    const opened = parseProject(JSON.stringify({ ...project, settings: old }));
+    expect(opened.older).toBe(true);
+    expect(parseProject(written).older).toBe(false);
+    const { boardLongMm, fittingMm, lampHeightMm, bedWidthMm, lampX, lampY, seed } = old;
+    expect(opened.settings).toEqual({
+      ...DEFAULT_SETTINGS,
+      ...{ boardLongMm, fittingMm, lampHeightMm, lampX, lampY, seed },
+      ...{ pieces: 0.8, autoHeight: false, autoLamp: false },
+      ...{ bedWidthMm, bedDepthMm: 220, bedHeightMm: 250 },
+    });
+  });
+
   it('says what is wrong with a file that is not one', async () => {
     await expect(readProjectFile(new Blob(['x']))).rejects.toThrow(/isn't a kit from this app/);
     await expect(readProjectFile(new Blob(['{"a":1}']))).rejects.toThrow(/isn't a kit/);
@@ -91,9 +127,9 @@ describe('a project file', () => {
 
   it('puts settings no field allows back to their defaults', () => {
     const opened = parseProject(
-      JSON.stringify({ ...project, settings: { boardLongMm: -4, gapMm: 2, seed: 'x' } }),
+      JSON.stringify({ ...project, settings: { boardLongMm: -4, pieces: 0.9, seed: 'x' } }),
     );
-    expect(opened.settings).toEqual({ ...DEFAULT_SETTINGS, gapMm: 2, autoGap: false });
+    expect(opened.settings).toEqual({ ...DEFAULT_SETTINGS, pieces: 0.9 });
   });
 });
 

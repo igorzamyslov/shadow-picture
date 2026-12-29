@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { bounds, isSimple } from '../../core/polygon';
 import { type Mask, gridAtResolution } from '../../core/raster';
 import { solverPitchFor } from '../../core/scale';
-import { DEFAULT_CLUSTER_SIZE, solve } from '../../core/solve';
+import { solveWell } from '../../core/automatic';
+import { clusterPositionFor } from '../../core/sizes';
+import { DEFAULT_CLUSTER_SIZE } from '../../core/solve';
 import { type Assembly, type Ring } from '../../core/types';
 import { boardMask, fitMask } from '../pictures';
 import { prepare, toneOf } from '../prepare';
@@ -21,19 +23,17 @@ function solved(picture: ExampleShape, silhouette?: ExampleShape): Assembly {
     const { tone, threshold } = toneOf(outlineImage(outline));
     return prepare(tone, threshold, { threshold: 'auto', invert: false, keepMargins: true }).mask;
   };
-  return solve({
+  return solveWell({
     scene,
     target: boardMask(maskOf(picture), grid),
     ...(silhouette && {
       silhouette: fitMask(maskOf(silhouette), grid.width, grid.height),
-      tileStyle: s.tileStyle,
       mosaicClusterSize: silhouetteCluster(s),
     }),
     pieces: s.pieces,
     clusterSize: DEFAULT_CLUSTER_SIZE,
-    clusterPosition: s.clusterPosition,
+    clusterPosition: clusterPositionFor(s.boardLongMm),
     maxPieceMm: usableBed(s),
-    gapMm: s.gapMm,
     seed: s.seed,
     autoLamp: s.autoLamp,
   });
@@ -62,15 +62,13 @@ describe('the examples', () => {
     expect(assembly.metrics.iouBeyondCluster).toBeGreaterThanOrEqual(silhouette ? 0.95 : 0.96);
     expect(assembly.reasons).toEqual([]);
     // Nor in the page's own words, which speak of smaller things too (a part no block draws).
-    const { autoLamp, pieces, clusterPosition } = DEFAULT_SETTINGS;
+    const { autoLamp, pieces } = DEFAULT_SETTINGS;
     const said = summarise(assembly, {
       autoLamp,
       pieces,
-      clusterPosition,
       limit: usableBed(DEFAULT_SETTINGS),
       ownThreshold: false,
       speckled: false,
-      elapsedMs: null,
       plates: null,
     });
     expect(said.notes).toEqual([]);

@@ -1,8 +1,7 @@
 /**
- * What the template shows, once, in board coordinates (mm, +y up): the board's
- * outline, the blocks with their numbers and marks, the lamp hole, the "up"
- * line and, on a wall or ceiling, the edge of the centre ring. `template.svg`, `template.pdf` and the
- * overview in the guide all draw this same list, so they cannot disagree.
+ * What the template shows, once, in board coordinates (mm, +y up): the blocks with their numbers
+ * and marks, the lamp fitting, the "up" line and the edge of the centre ring, if there is one.
+ * `template.pdf` draws this list.
  */
 
 import { type CentreRing } from '../core/centreRing';
@@ -11,7 +10,6 @@ import { type Assembly, type Ring, type Vec2 } from '../core/types';
 import { type OrientationMark } from './parts';
 import { referencePoints } from './placement';
 import { ringOutline } from './ringPart';
-import { type Mounting } from './template';
 
 export interface Pen {
   readonly width: number;
@@ -27,7 +25,6 @@ export type Shape =
       readonly a: Vec2;
       readonly b: Vec2;
       readonly pen: Pen;
-      readonly cls?: string;
     }
   | {
       readonly kind: 'circle';
@@ -35,7 +32,6 @@ export type Shape =
       readonly r: number;
       readonly pen: Pen;
       readonly filled?: boolean;
-      readonly cls?: string;
     }
   | {
       readonly kind: 'text';
@@ -44,7 +40,6 @@ export type Shape =
       readonly size: number;
       readonly text: string;
       readonly grey?: number;
-      readonly cls?: string;
     };
 
 export interface Group {
@@ -65,21 +60,8 @@ export interface DrawingInput {
   readonly marks: ReadonlyMap<number, OrientationMark | null>;
   readonly ring: CentreRing | null;
   readonly holderDiameterMm: number;
-  readonly mounting: Mounting;
   /** Say on the sheet which blocks have no groove; off when grooves are switched off. */
   readonly flagNoGroove: boolean;
-}
-
-function boardGroup({ scene }: Assembly): Group {
-  const w = scene.board.width / 2;
-  const h = scene.board.height / 2;
-  const ring = [
-    { x: -w, y: -h },
-    { x: w, y: -h },
-    { x: w, y: h },
-    { x: -w, y: h },
-  ];
-  return { id: 'board', shapes: [{ kind: 'ring', ring, pen: { width: 0.4 } }] };
 }
 
 function blockGroups(input: DrawingInput): Group[] {
@@ -106,7 +88,6 @@ function blockGroups(input: DrawingInput): Group[] {
         a: point,
         b: { x: point.x + outward.x * TICK_MM, y: point.y + outward.y * TICK_MM },
         pen: { width: 0.35 },
-        cls: 'orientation',
       });
     }
     shapes.push({
@@ -122,7 +103,6 @@ function blockGroups(input: DrawingInput): Group[] {
         at: { x: c.x, y: c.y - size * 1.4 },
         size: MIN_NUMBER_MM,
         text: 'no groove: match outline',
-        cls: 'no-groove',
       });
     }
     // The two points of the placement table: a dot and a ring.
@@ -134,14 +114,12 @@ function blockGroups(input: DrawingInput): Group[] {
         r: GROOVE_DOT_MM,
         pen: { width: 0.2 },
         filled: true,
-        cls: 'reference',
       },
       {
         kind: 'circle',
         c: ref.farCorner,
         r: FAR_CORNER_RING_MM,
         pen: { width: 0.2 },
-        cls: 'far-corner',
       },
     );
     return { id: `piece-${String(piece.id)}`, shapes };
@@ -177,7 +155,7 @@ function lampGroup(input: DrawingInput): Group {
       },
       // Inside the hole, between the arms of the cross: outside it there are blocks.
       label(-1, 1, 'lamp'),
-      label(1, 1, input.mounting === 'board' ? 'hole' : 'fitting'),
+      label(1, 1, 'fitting'),
       label(-1, -1, `Ø${String(input.holderDiameterMm)}`),
       label(1, -1, 'mm'),
     ],
@@ -217,12 +195,5 @@ function ringGroups({ assembly, ring }: DrawingInput): Group[] {
 }
 
 export function templateDrawing(input: DrawingInput): Group[] {
-  return [
-    // A wall has no edges to line up with.
-    ...(input.mounting === 'board' ? [boardGroup(input.assembly)] : []),
-    ...blockGroups(input),
-    lampGroup(input),
-    upGroup(input),
-    ...ringGroups(input),
-  ];
+  return [...blockGroups(input), lampGroup(input), upGroup(input), ...ringGroups(input)];
 }

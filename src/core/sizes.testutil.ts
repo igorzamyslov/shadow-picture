@@ -15,7 +15,6 @@ import {
   suggestLampHeight,
 } from './sizes';
 import { type SolveOptions, defaultSolveOptions, solve } from './solve';
-import { type TileStyle } from './tiling';
 import { type Assembly, type PieceLimit, type Scene } from './types';
 
 /** What fits a common 256 mm printer with its margins off. */
@@ -43,11 +42,10 @@ export function run(scene: Scene, name: FixtureName, over: Partial<SolveOptions>
   });
 }
 
-export function mosaic(style: TileStyle, scene: Scene, limit = BED): Partial<SolveOptions> {
+export function mosaic(scene: Scene, limit = BED): Partial<SolveOptions> {
   const { min } = clusterRange(scene, 0.29 * scene.board.width, limit);
   return {
-    silhouette: silhouetteMask(style === 'shards' ? 'heart' : 'trench-disc', 360, 330),
-    tileStyle: style,
+    silhouette: silhouetteMask('heart', 360, 330),
     mosaicClusterSize: mosaicClusterFor(min),
     maxPieceMm: limit,
   };

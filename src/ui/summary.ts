@@ -1,31 +1,18 @@
 /**
  * The result in plain words: the headline (how well the shadow matches and what it takes to build),
- * the notes that need the person's attention, each with a way out where there is one, and the
- * details behind a disclosure. Every sentence is built from structured fields: the core's verdict
+ * and the notes that need the person's attention, each with a way out where there is one. Every sentence is built from structured fields: the core's verdict
  * (`assembly.status` and `reasons`, worded in `reasonNotes.ts`), the metrics and the report's
  * numbers. The solver's own `report.notes` are diagnostics and are never shown.
  * One noun for what is printed: "blocks". Estimates say "about"; nothing is glossed.
  */
 
-import { type KitSummary } from '../export/index';
-import { placingRows } from './placingWords';
 import { minLampHeight, socketRadius } from '../core/scene';
 import { clusterRange, pictureRadius } from '../core/sizes';
 import { type SolveInputError } from '../core/solve';
-import {
-  type Assembly,
-  type Metrics,
-  type Piece,
-  type PieceLimit,
-  type SolveReason,
-} from '../core/types';
-import { RANGES } from './fieldRules';
+import { type Assembly, type PieceLimit, type SolveReason } from '../core/types';
 import { DIM_FROM_MM } from './limits';
 import { type Note, type NoteAction, pictureAdvice, reasonNote } from './reasonNotes';
-import { PAPER_NAMES, aboutLength, area, count, lengthWords, mm, percent, weight } from './words';
-
-/** 1.75 mm filament: mm³ per metre. */
-const FILAMENT_MM3_PER_M = Math.PI * 0.875 ** 2 * 1000;
+import { count, lengthWords, mm, percent, weight } from './words';
 
 /**
  * Under this share of the picture matched, the headline says "only" and names the likely cause. It
@@ -38,11 +25,6 @@ export const UNUSABLE_MATCH = 0.2;
 /** A picture of specks can score higher than it looks: under this its specks are the first thing said. */
 const SPECKLED_MATCH = 0.85;
 
-export interface DetailRow {
-  readonly label: string;
-  readonly value: string;
-}
-
 export interface Summary {
   readonly tone: 'fit' | 'warn';
   readonly title: string;
@@ -50,7 +32,6 @@ export interface Summary {
   readonly cost?: string;
   readonly line: string;
   readonly notes: readonly Note[];
-  readonly details: readonly DetailRow[];
   /** Set when the result is not worth printing: why Download is blocked. */
   readonly blocked?: string;
 }
@@ -58,22 +39,6 @@ export interface Summary {
 /** Profile bins → degrees of direction round the lamp. */
 const degrees = (bins: number, total: number): string =>
   `${((360 * bins) / Math.max(1, total)).toFixed(0)}°`;
-
-function clusterExtent(pieces: readonly Piece[]): { w: number; h: number } | null {
-  let x0 = Infinity;
-  let x1 = -Infinity;
-  let y0 = Infinity;
-  let y1 = -Infinity;
-  for (const p of pieces) {
-    for (const v of p.footprint) {
-      x0 = Math.min(x0, v.x);
-      x1 = Math.max(x1, v.x);
-      y0 = Math.min(y0, v.y);
-      y1 = Math.max(y1, v.y);
-    }
-  }
-  return x1 > x0 ? { w: x1 - x0, h: y1 - y0 } : null;
-}
 
 /**
  * The parts of the picture away from the main one that no block draws, or draws in part: one note
@@ -143,7 +108,6 @@ const NOT_THE_PICTURE: ReadonlySet<SolveReason['code']> = new Set([
   'lamp-too-high',
   'lamp-too-low',
   'picture-too-thin',
-  'gap-too-wide',
   'silhouette-open',
   'too-many-blocks',
   'printer-too-low',
@@ -192,7 +156,7 @@ function fittingNote(a: Assembly): Note | null {
   };
 }
 
-function notesOf(a: Assembly, inputs: SummaryInputs, big: BigPrint | null): Note[] {
+function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
   const { report, metrics, profile, reasons } = a;
   const context = {
     // The result's own board, not the setting: a fix pressed twice must ask for the same board twice.
@@ -202,7 +166,6 @@ function notesOf(a: Assembly, inputs: SummaryInputs, big: BigPrint | null): Note
     autoLamp: inputs.autoLamp,
     ownThreshold: inputs.ownThreshold,
     pieces: inputs.pieces,
-    clusterPosition: inputs.clusterPosition,
     leastLampHeightMm: Math.ceil(
       minLampHeight(
         a.scene.lamp.glassDiameterMm,
@@ -236,7 +199,6 @@ function notesOf(a: Assembly, inputs: SummaryInputs, big: BigPrint | null): Note
       text: `${percent(metrics.spill)} of the picture's area in shadow lands outside its outline.`,
     });
   }
-  if (big?.fix) out.push({ title: 'This is a big print.', text: big.text, action: big.fix });
   if (Math.max(a.scene.board.width, a.scene.board.height) > DIM_FROM_MM) {
     out.push({
       title: 'An ordinary bulb looks dim over a picture this big.',
@@ -286,84 +248,22 @@ export function bigPrint(
   const least = clusterRange(a.scene, pictureRadius(a.profile), limit).min;
   const wide = least < WORTH_SHRINKING * a.clusterSize;
   const cost = `About ${weight(grams)} of filament${plates === null ? '' : ` on ${count(plates, 'plate')}`}.`;
-  if (!wide) return { cost, text: 'Print one plate first, to check the fit and the colour.' };
-  return a.mode === 'scatter'
-    ? {
-        cost,
-        text: 'The smallest cluster casts the same picture with at least a third less filament.',
-        fix: {
-          kind: 'settings',
-          label: 'Use the smallest cluster',
-          patch: { clusterPosition: RANGES.clusterPosition.min },
-        },
-      }
-    : {
-        cost,
-        text: 'Without the silhouette the blocks can stand closer together and take at least a third less filament.',
-        fix: { kind: 'remove-silhouette', label: 'Remove the silhouette' },
-      };
-}
-
-/** What the kit will hold, once it is counted, for the end of the details. */
-export function printRows(
-  kit: Pick<KitSummary, 'plates' | 'placing' | 'templatePages' | 'paper'>,
-): readonly DetailRow[] {
-  return [
-    { label: 'Print plates', value: String(kit.plates) },
-    ...placingRows(kit).map(([label, value]) => ({ label, value })),
-    {
-      label: 'Template',
-      value: `${count(kit.templatePages, 'page')} of ${PAPER_NAMES[kit.paper]}`,
-    },
-  ];
-}
-
-/** Where the lamp stands, from the picture's centre, in words. */
-function lampWhere(a: Assembly): string {
-  const { x, y, heightMm } = a.scene.lamp;
-  const parts: string[] = [];
-  if (Math.abs(x) >= 1) parts.push(`${aboutLength(Math.abs(x))} ${x < 0 ? 'left' : 'right'}`);
-  if (Math.abs(y) >= 1) parts.push(`${aboutLength(Math.abs(y))} ${y < 0 ? 'down' : 'up'}`);
-  const at = parts.length > 0 ? `${parts.join(' and ')} from the centre` : 'at the centre';
-  return `the light ${mm(heightMm)} from the surface, ${at}`;
-}
-
-/** To a tenth on a small print, where it is read against what is left on a spool. */
-function filamentMetres(mm3: number): string {
-  const metres = mm3 / FILAMENT_MM3_PER_M;
-  return metres.toFixed(metres < 100 ? 1 : 0);
-}
-
-/** How close the shadow is, in figures. */
-function shadowDetails(m: Metrics): DetailRow[] {
-  const out: DetailRow[] = [];
-  out.push({
-    label: 'Outline',
-    value: `off by ${mm(m.outlineErrorMeanMm, 1)} on average, within ${mm(m.outlineErrorP95Mm, 1)} for 95 % of the outline`,
-  });
-  out.push({
-    label: 'Light gaps in the shadow',
-    value: `${area(m.litBeyondClusterMm2)} (${m.litBeyondClusterPct > 0 && m.litBeyondClusterPct < 0.05 ? 'under 0.1 %' : `${m.litBeyondClusterPct.toFixed(1)} %`})`,
-  });
-  // Runs beyond the first are the picture's separate parts on a ray.
-  const detached = m.runCoverage.filter((r) => r.run > 1 && r.targetMm2 > 0);
-  if (detached.length > 0) {
-    const area = detached.reduce((s, r) => s + r.targetMm2, 0);
-    const dark = detached.reduce((s, r) => s + r.targetMm2 * r.darkFraction, 0);
-    out.push({ label: 'Separate parts in shadow', value: percent(area > 0 ? dark / area : 1) });
-  }
-  return out;
+  if (!wide || a.mode === 'scatter')
+    return { cost, text: 'Print one plate first, to check the fit and the colour.' };
+  return {
+    cost,
+    text: 'Without the silhouette the blocks can stand closer together and take at least a third less filament.',
+    fix: { kind: 'remove-silhouette', label: 'Remove the silhouette' },
+  };
 }
 
 export interface SummaryInputs {
-  readonly elapsedMs: number | null;
   /** False when the person placed the lamp. */
   readonly autoLamp: boolean;
   /** The person set how much of the picture is dark. */
   readonly ownThreshold: boolean;
-  /** The two sliders, as the result was asked for. */
+  /** The blocks slider, as the result was asked for. */
   readonly pieces: number;
-  readonly clusterPosition: number;
   /** The black-and-white picture is texture, not a shape (`speckled`). */
   readonly speckled: boolean;
   /** The print plates, once counted. */
@@ -373,47 +273,21 @@ export interface SummaryInputs {
 }
 
 export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
-  const { elapsedMs } = inputs;
   const m = a.metrics;
   const big = bigPrint(a, inputs.plates, inputs.limit);
-  const notes = notesOf(a, inputs, big);
+  const notes = notesOf(a, inputs);
   // With next to nothing of the picture in view, the shares of it in shadow measure a sliver.
   const scored = a.status !== 'not-scorable';
-  const details: DetailRow[] = [];
-  const coverage = a.report.mosaicCoverage;
-  if (coverage)
-    details.push({
-      label: 'Silhouette covered',
-      value: `${percent(coverage.exceptGaps)}, not counting the gaps`,
-    });
-  if (scored) details.push(...shadowDetails(m));
-  details.push({ label: 'Blocks', value: `${String(m.pieces)}, the tallest ${mm(m.tallestMm)}` });
-  const extent = clusterExtent(a.pieces);
-  const { width, height } = a.scene.board;
-  details.push({
-    label: 'Picture size',
-    value: extent
-      ? `${sizeWords(width, height)}, the blocks cover ${sizeWords(extent.w, extent.h)}`
-      : sizeWords(width, height),
-  });
-  details.push({
-    label: 'To print',
-    value: `about ${weight(m.filamentGrams)} of filament (${filamentMetres(m.filamentMm3)} m)`,
-  });
-  details.push({ label: 'Lamp', value: lampWhere(a) });
-  if (elapsedMs !== null)
-    details.push({ label: 'Worked out in', value: `${(elapsedMs / 1000).toFixed(1)} s` });
-
   const cost = big ? { cost: big.cost } : {};
-  const takes = big ? '' : ` · about ${weight(m.filamentGrams)} of filament`;
-  const built = `${count(m.pieces, 'block')} · the tallest ${mm(m.tallestMm)}${takes}. Light between the blocks near the lamp is normal.`;
+  const plates = inputs.plates === null ? '' : ` · ${count(inputs.plates, 'plate')}`;
+  const takes = big ? '' : `${plates} · about ${weight(m.filamentGrams)} of filament`;
+  const built = `${count(m.pieces, 'block')}${takes}. Light between the blocks near the lamp is normal.`;
   if (m.pieces === 0) {
     return {
       tone: 'warn',
       title: 'No blocks for this picture yet',
       line: notes[0]?.title ?? 'The picture has no part the blocks can cast.',
       notes,
-      details,
       blocked: 'There are no blocks to print.',
     };
   }
@@ -423,7 +297,6 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
       title: 'The whole picture is dark',
       line: 'A shadow needs some light round it to have a shape.',
       notes,
-      details,
       blocked: 'The whole picture is dark, so there is no shape to make.',
     };
   }
@@ -434,7 +307,6 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
       title: 'There is hardly any shadow to judge',
       line: `The blocks stand on nearly the whole picture, so how well they match it cannot be said. You can still download them: ${built}`,
       notes,
-      details,
     };
   }
   const match = m.iouBeyondCluster;
@@ -459,7 +331,6 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
             ? cause
             : `${cause} ${built}`,
       notes,
-      details,
       ...(match < UNUSABLE_MATCH ? { blocked: 'The shadow hardly matches the picture yet.' } : {}),
     };
   }
@@ -470,7 +341,6 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
     title: `The shadow matches ${percent(match)} of the picture`,
     line: built,
     notes,
-    details,
   };
 }
 
@@ -481,7 +351,6 @@ export type FailureFix =
   | 'remove-silhouette'
   | 'auto-threshold'
   | 'default-lamp'
-  | 'default-cluster'
   | 'default-printer'
   | 'retry';
 
@@ -523,17 +392,12 @@ function failureLine(
           };
     case 'scene':
       return {
-        line: 'The lamp cannot work as it is set. Go back to the usual lamp, or change it in More options.',
+        line: 'The lamp cannot work as it is set. Go back to the usual lamp, or change it under More options.',
         fixes: ['default-lamp'],
-      };
-    case 'cluster-size':
-      return {
-        line: 'The cluster size is outside what can be built.',
-        fixes: ['default-cluster'],
       };
     case 'piece-limit':
       return {
-        line: 'The printer is set too small to print any block. Go back to the usual size, or change it in More options.',
+        line: 'The printer is set too small to print any block. Go back to the usual one, or choose yours under Printer.',
         fixes: ['default-printer'],
       };
     case 'did-not-load':
@@ -541,6 +405,8 @@ function failureLine(
         line: 'A part of this page did not load. Check your connection, then retry.',
         fixes: ['retry'],
       };
+    // The app works the cluster size out: a wrong one is its own mistake.
+    case 'cluster-size':
     case undefined:
       return hasSilhouette
         ? {

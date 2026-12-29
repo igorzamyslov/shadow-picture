@@ -105,14 +105,14 @@ describe('copy', () => {
     expect(sources.size).toBeGreaterThan(15);
     const all = [...sources].flatMap(([p, s]) => texts(p, s));
     expect(all.length).toBeGreaterThan(200);
-    expect(all.some((t) => t.text.includes('Shuffle the blocks'))).toBe(true);
+    expect(all.some((t) => t.text.includes('How many blocks'))).toBe(true);
     // Comments are not read.
     expect(
       texts('x.ts', "// Advanced mode ≈ 3 tiles\nconst a = 'Blocks';").map((t) => t.text),
     ).toEqual(['Blocks']);
     expect(notWordIn('54 tiles (shards)')).toBe('tiles');
     expect(notWordIn('B covered 76 %')).toBe('B');
-    expect(notWordIn('Shuffle the blocks')).toBeNull();
+    expect(notWordIn('How many blocks')).toBeNull();
     expect(isNotCopy('k-field__box field-box')).toBe(true);
     expect(isNotCopy('Use a bin')).toBe(false);
   });
@@ -149,17 +149,12 @@ describe('copy', () => {
 
 describe('the words the kit’s guide quotes', () => {
   it.each([
-    'More options',
     'Measure your lamp',
     'Left spot',
     'Middle spot',
     'Right spot',
     'Use these',
     'Height of the light',
-    'Where the lamp goes',
-    'Where I put it',
-    'Across',
-    'Up',
   ])('are on the page as they are: %s', (label) => {
     const controls = ['ui/Controls.tsx', 'ui/MeasureLamp.tsx', 'ui/measureRules.ts'].flatMap((f) =>
       texts(f, sources.get(f) ?? ''),

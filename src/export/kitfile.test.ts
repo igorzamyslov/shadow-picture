@@ -11,8 +11,8 @@ import { makeKit, planKit } from './index';
 import { orientationMark } from './parts';
 import { PdfPage, pdfString, writePdf } from './pdf';
 import { angleText, fromPolar, markingCircle, referencePoints, toPolar } from './placement';
-import { enlarged, headAssembly, heartHeadMosaic } from './testAssembly';
-import { MANY_PAGES, PAPER_MM, TILE_OVERLAP_MM, layoutTiles } from './tiles';
+import { enlarged, guideWords, headAssembly, heartHeadMosaic } from './testAssembly';
+import { MANY_PAGES, PAPER_MM, TILE_OVERLAP_MM } from './tiles';
 
 /** Store-only unzip, by the central directory; checks sizes and CRCs against zlib. */
 function unzip(archive: Uint8Array): Map<string, Uint8Array> {
@@ -83,21 +83,22 @@ describe('the zip', () => {
 });
 
 describe('placement table', () => {
-  it('puts both points of every block back within 0.1 mm, from the file’s own figures', () => {
+  it('puts both points of every block back within half a millimetre, from the guide’s own figures', () => {
     for (const a of [headAssembly(), heartHeadMosaic()]) {
-      const csv = new TextDecoder().decode(kitBytes(a).get('placement.csv'));
-      const rows = csv.trim().split('\r\n').slice(1);
+      const rows = [
+        ...guideWords(makeKit(a, { meshPitchMm: 4 }).files).matchAll(
+          /^\| (\d+)(?: \*)? \| \d+ \| ([\d.]+) \| ([\d.]+) \| ([\d.]+) \| ([\d.]+) \|/gm,
+        ),
+      ];
       expect(rows).toHaveLength(a.pieces.length);
-      for (const row of rows) {
-        const [id, point, a1, d1, a2, d2] = row.split(',');
+      for (const [row, id, a1, d1, a2, d2] of rows) {
         const piece = a.pieces.find((p) => p.id === Number(id));
         if (!piece) throw new Error(`no block ${String(id)}`);
         const ref = referencePoints(a.scene, piece.footprint, orientationMark(a.scene, piece));
-        expect(point).toBe(ref.point);
         const p = fromPolar(a.scene, { angleDeg: Number(a1), distanceMm: Number(d1) });
         const q = fromPolar(a.scene, { angleDeg: Number(a2), distanceMm: Number(d2) });
-        expect(Math.hypot(p.x - ref.at.x, p.y - ref.at.y), row).toBeLessThan(0.1);
-        expect(Math.hypot(q.x - ref.farCorner.x, q.y - ref.farCorner.y), row).toBeLessThan(0.1);
+        expect(Math.hypot(p.x - ref.at.x, p.y - ref.at.y), row).toBeLessThan(0.5);
+        expect(Math.hypot(q.x - ref.farCorner.x, q.y - ref.farCorner.y), row).toBeLessThan(0.5);
       }
     }
   });
@@ -217,20 +218,17 @@ describe('template.pdf', () => {
     );
   });
 
-  it('tiles only the part with blocks on a big board, and the guide turns to the string', () => {
-    const base = headAssembly();
+  it('tiles only the part with blocks, and the guide turns to the string', () => {
     const five = makeKit(enlarged(5), { meshPitchMm: 50 });
-    const text = (kit: typeof five): string =>
-      kit.files.find((f) => f.name === 'guide.md')?.content as string;
     expect(five.summary.templatePages).toBeLessThanOrEqual(MANY_PAGES);
-    expect(text(five)).toContain('with the cross on the middle of the lamp hole and the UP line');
-    expect(text(five)).not.toContain('the string is the practical one');
+    expect(guideWords(five.files)).toContain(
+      'with the cross on the middle of the lamp, where your two lines meet, and the UP line',
+    );
+    expect(guideWords(five.files)).not.toContain('The string is the practical one');
     const twenty = makeKit(enlarged(20), { meshPitchMm: 200 });
     expect(twenty.summary.templatePages).toBeGreaterThan(MANY_PAGES);
-    expect(text(twenty)).toContain('the string is the practical one');
+    expect(guideWords(twenty.files)).toContain('The string is the practical one');
     const pdf = twenty.files.find((f) => f.name === 'template.pdf')?.content as ArrayBuffer;
     expect(readPdf(pdf).pages).toBe(twenty.summary.templatePages);
-    const plan = planKit(base, { meshPitchMm: 4 });
-    expect(layoutTiles(base, plan.drawing, 'a4').wholeBoard).toBe(true);
   }, 60_000);
 });

@@ -9,14 +9,12 @@
 import { type ScoredMetrics } from './metrics';
 import { type SilhouetteFit } from './mosaic';
 import { LAMP_HEADROOM_MM, minLampHeight, socketRadius } from './scene';
-import { longSide } from './scale';
 import {
   MAX_BLOCKS,
   RIM_INNER,
   TALLEST_SHARE,
   USUAL_CLUSTER,
   bestLampForOutline,
-  gapRange,
   maxLampForBed,
 } from './sizes';
 import {
@@ -68,11 +66,6 @@ const NARROW_SLACK = 1.3;
 const LINE_WIDTH = 0.08;
 /** Directions the silhouette leaves open (share) before that is blamed. */
 const OPEN_SHARE = 0.05;
-/**
- * Penumbra over outline radius from which the glow is worth a word: the bird
- * has lost its beak by then and the 12-point star its tips.
- */
-const MAX_PENUMBRA_SHARE = 0.35;
 /** Share of the picture lost to (or gained from) filtering worth reporting. */
 const FINE_DETAIL_SHARE = 0.15;
 const OVERHANG_SHARE = 0.002;
@@ -88,13 +81,11 @@ export interface JudgeInput {
   readonly clusterAsked: number;
   /** The printer's limits, when given. */
   readonly bed?: PieceLimit;
-  readonly gapMm: number;
   /** Mosaic: share of the directions in which the silhouette ends close to the lamp; absent for a scatter. */
   readonly openShare?: number;
   /** The whole board is dark. */
   readonly allDark: boolean;
-  /** Width of the shadow's edge and the median outline radius it was taken at. */
-  readonly penumbraMm: number;
+  /** Median radius of the outline round the lamp. */
   readonly outlineMm: number;
   readonly filterRadiusMm: number;
   /** Width of the picture at its widest and how far it reaches, mm; worked out only for a poor result. */
@@ -134,30 +125,6 @@ function lampHeightRange(i: JudgeInput): { min: number; max: number } | null {
   if (spillsWide(m)) max = Math.min(max, NARROW_SLACK * bestLampForOutline(b));
   max = Math.floor(max);
   return max >= min ? { min, max } : null;
-}
-
-/** The glow, if it is too large, with each single change that would answer it. */
-function glowReason(i: JudgeInput): SolveReason | null {
-  const { emitterLateralMm: lat, emitterAxialMm: ax, heightMm: lz } = i.scene.lamp;
-  const b = i.outlineMm;
-  const rho = i.clusterSize;
-  const allowed = MAX_PENUMBRA_SHARE * b;
-  if (b <= 0 || i.penumbraMm <= allowed) return null;
-  // `penumbraMm` = lat·side + ax·b·side/Lz, solved for each of the three.
-  const side = 1 / rho - 1;
-  const glowHeight = Math.floor(((allowed - lat * side) * lz) / (b * side));
-  const glowWidth = Math.floor((allowed - (ax * b * side) / lz) / side);
-  const lampHeight = Math.ceil((ax * b * side) / Math.max(allowed - lat * side, 1e-9));
-  const range = lampHeightRange(i);
-  return {
-    code: 'glow-too-large',
-    penumbraMm: i.penumbraMm,
-    ...(glowHeight >= 1 ? { maxGlowHeightMm: glowHeight } : {}),
-    ...(glowWidth >= 1 ? { maxGlowWidthMm: glowWidth } : {}),
-    ...(allowed > lat * side && range && lampHeight <= range.max
-      ? { minLampHeightMm: Math.max(range.min, lampHeight) }
-      : {}),
-  };
 }
 
 /** The printer, if blocks as tall as this lamp asks for do not fit it. */
@@ -255,12 +222,8 @@ export function judge(i: JudgeInput): Verdict {
   const thin = weak && !hidden ? thinReason(i) : null;
   if (thin) reasons.push(thin);
   reasons.push(...lampAndSizeReasons(i, shows, thin));
-  const maxGapMm = gapRange(longSide(scene.board)).max;
-  if (weak && i.gapMm > maxGapMm) reasons.push({ code: 'gap-too-wide', gapMm: i.gapMm, maxGapMm });
   if (weak && i.openShare !== undefined && i.openShare > OPEN_SHARE)
     reasons.push({ code: 'silhouette-open', openShare: i.openShare });
-  const glow = glowReason(i);
-  if (glow) reasons.push(glow);
   if (m.lostShare + m.filledShare > FINE_DETAIL_SHARE) {
     reasons.push({
       code: 'detail-too-fine',
@@ -279,7 +242,7 @@ export function judge(i: JudgeInput): Verdict {
   }
   if (i.tooMany) reasons.push({ code: 'too-many-blocks', maxBlocks: MAX_BLOCKS, ...i.tooMany });
   if (i.ruleDrops > 0) reasons.push({ code: 'pieces-broke-rules', pieces: i.ruleDrops });
-  // With lamp, printer and gaps in order, a mosaic is weak where its shape is:
+  // With lamp and printer in order, a mosaic is weak where its shape is:
   // no tile of it stands where a block would have to.
   if (weak && reasons.length === 0 && i.openShare !== undefined && m.pieces > 0) {
     reasons.push({

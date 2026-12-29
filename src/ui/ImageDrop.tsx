@@ -1,22 +1,17 @@
 /**
- * A picture field. Empty: a dashed drop area with "Choose a file". Set: the picture as it was given
- * beside the black-and-white version the solver sees, with Change (and Remove, where the picture is
- * optional), and under them how it is read: how much of it counts as dark, which the second
- * thumbnail follows while the slider moves, and which way round. A drop here goes to this field; a drop
- * anywhere else on the page is the main picture (App). `data-drop` names the field, so the page's
- * drop message can say where a file held over it will go. A file that is not a picture says so.
+ * A picture field. Set: the picture as it was given beside the black-and-white version the solver
+ * sees, with its name and Change (and Remove, where the picture is optional). Not set: one button to
+ * add it. A drop here goes to this field; a drop anywhere else on the page is the main picture
+ * (App). `data-drop` names the field, so the page's drop message can say where a file held over it
+ * will go. A file that is not a picture says so.
  */
 
 import { type DragEvent, type JSX, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { dragHasFiles, pictureFrom } from '../io/imageLoader';
-import { BackTo, CheckRow, Slider } from './Fields';
-import { THRESHOLD, thresholdId } from './fieldRules';
 import { Button } from './kit/Button';
-import { Icon } from './kit/icons';
 import { type Look } from './prepare';
 import { kitFrom } from './project';
-import { percent } from './words';
 
 /** What a drop of anything but a picture says. */
 export const NOT_A_PICTURE = "That isn't a picture. Use a PNG, JPEG, GIF or WebP file.";
@@ -36,8 +31,6 @@ export interface PictureView {
   readonly look: Look;
   /** The threshold in use, whoever chose it. */
   readonly threshold: number;
-  /** There are empty margins that are cut off, or would be. */
-  readonly hasMargins: boolean;
 }
 
 export interface ImageDropProps {
@@ -45,13 +38,10 @@ export interface ImageDropProps {
   readonly label: string;
   /** What a drop here is used as; the page's drop message reads it. */
   readonly kind: 'picture' | 'silhouette';
-  readonly hint: string;
   readonly picture: PictureView | null;
   /** Ask for a file. */
   readonly onChoose: () => void;
   readonly onFile: (file: File) => void;
-  readonly onLook: (look: Look) => void;
-  readonly onInvert: (invert: boolean) => void;
   readonly onClear?: () => void;
   /** A file dropped here that is not a picture. */
   readonly onReject: (message: string) => void;
@@ -60,19 +50,14 @@ export interface ImageDropProps {
 export function ImageDrop({
   label,
   kind,
-  hint,
   picture,
   onChoose,
   onFile,
-  onLook,
-  onInvert,
   onClear,
   onReject,
 }: ImageDropProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
   const [hovering, setHovering] = useState(false);
-  /** The threshold under the finger, while the slider moves. */
-  const [preview, setPreview] = useState<number | null>(null);
 
   const onDrop = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
@@ -125,7 +110,7 @@ export function ImageDrop({
             </figure>
             <figure className="pic__thumb">
               <img
-                src={preview === null ? picture.maskUrl : picture.maskUrlAt(preview)}
+                src={picture.maskUrl}
                 alt={`${label} in black and white, as the blocks will cast it`}
               />
               <figcaption>As a shadow</figcaption>
@@ -135,7 +120,13 @@ export function ImageDrop({
             <span className="pic__name ellipsis" title={picture.name}>
               {picture.name}
             </span>
-            <Button variant="secondary" onClick={onChoose}>
+            <Button
+              variant="secondary"
+              title={
+                kind === 'picture' ? 'Another picture, or a kit you downloaded here' : undefined
+              }
+              onClick={onChoose}
+            >
               Change<span className="visually-hidden"> {lower}</span>
             </Button>
             {onClear && (
@@ -144,62 +135,15 @@ export function ImageDrop({
               </Button>
             )}
           </div>
-          {!picture.blank && (
-            <>
-              <div className="k-field">
-                <Slider
-                  id={thresholdId(kind)}
-                  label="What counts as dark"
-                  value={picture.threshold}
-                  {...THRESHOLD}
-                  step={1}
-                  ends={['less', 'more']}
-                  format={(v): string =>
-                    picture.look.threshold === 'auto' && preview === null
-                      ? 'Automatic'
-                      : percent(v / THRESHOLD.max)
-                  }
-                  onPreview={setPreview}
-                  onCommit={(threshold): void => {
-                    onLook({ ...picture.look, threshold });
-                  }}
-                />
-                {picture.look.threshold !== 'auto' && (
-                  <BackTo
-                    words="automatic"
-                    name={`what counts as dark in the ${lower}`}
-                    onBack={(): void => {
-                      onLook({ ...picture.look, threshold: 'auto' });
-                    }}
-                  />
-                )}
-              </div>
-              <div className="pic__checks">
-                <CheckRow
-                  label={`Invert the ${lower}`}
-                  checked={picture.look.invert}
-                  onChange={onInvert}
-                />
-                {picture.hasMargins && (
-                  <CheckRow
-                    label={`Keep the ${lower}'s own margins`}
-                    checked={picture.look.keepMargins}
-                    onChange={(keepMargins): void => {
-                      onLook({ ...picture.look, keepMargins });
-                    }}
-                  />
-                )}
-              </div>
-            </>
-          )}
         </>
       ) : (
         <div className="pic__empty">
-          <Icon name="upload" size={20} />
-          <p className="pic__hint">{hint}</p>
-          <Button variant="secondary" onClick={onChoose}>
-            Choose a file<span className="visually-hidden"> for the {lower}</span>
+          <Button variant="secondary" icon="image" onClick={onChoose}>
+            Add a {lower}
           </Button>
+          <p className="opt-hint">
+            A second picture for the blocks themselves to form, seen with the lamp off.
+          </p>
         </div>
       )}
     </div>

@@ -12,14 +12,6 @@ import { Icon } from './kit/icons';
 import { Segmented } from './kit/Segmented';
 import { StatusHeading, type StatusTone } from './kit/StatusHeading';
 
-export interface OutlineChip {
-  readonly label: string;
-  readonly pressed: boolean;
-  /** A colour token, the line's colour in the view. */
-  readonly swatch: string;
-  readonly onToggle: () => void;
-}
-
 /** The 3D view unlit or lit, or the shadow straight on. */
 export type StageView = 'off' | 'on' | 'flat';
 
@@ -104,35 +96,11 @@ export function Stage(props: StageProps): JSX.Element {
   );
 }
 
-/** The 3D view's controls: which outlines it draws, and the way back to where the camera started. */
-export function ViewControls({
-  outlines,
-  onResetView,
-}: {
-  readonly outlines: readonly OutlineChip[];
-  readonly onResetView: () => void;
-}): JSX.Element {
+/** The 3D view's one control: the way back to where the camera started. */
+export function ResetView({ onReset }: { readonly onReset: () => void }): JSX.Element {
   return (
-    <>
-      {outlines.map((o) => (
-        <button
-          key={o.label}
-          type="button"
-          className="k-chip"
-          aria-pressed={o.pressed}
-          onClick={o.onToggle}
-        >
-          <span
-            className="k-chip__swatch"
-            style={{ ['--swatch' as string]: `var(${o.swatch})` }}
-            aria-hidden="true"
-          />
-          {o.label}
-        </button>
-      ))}
-      <Button variant="quiet" icon="refresh" onClick={onResetView}>
-        Reset view
-      </Button>
-    </>
+    <Button variant="quiet" icon="refresh" onClick={onReset}>
+      Reset view
+    </Button>
   );
 }

@@ -22,7 +22,7 @@ export { numberedBlock } from './undersides';
 
 export type Drawing = BaseDrawing | StencilDrawing;
 
-/** For the summary, the guide and `assembly.json`. */
+/** For the summary and the guide. */
 export interface PlacingSummary {
   readonly asked: Placing;
   /** What the kit has: `paper` where the one that was asked for cannot be made. */

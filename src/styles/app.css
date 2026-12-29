@@ -44,19 +44,6 @@
   white-space: nowrap;
 }
 
-.hd-divider {
-  flex: none;
-  width: 1px;
-  height: 22px; /* one-off: the header board's divider */
-  margin-inline: var(--s-4);
-  background: var(--field-line);
-}
-
-.hd-name {
-  flex: 0 1 auto;
-  color: var(--muted-strong);
-}
-
 .hd-history {
   display: flex;
   flex: none;
@@ -126,48 +113,11 @@
   font: 700 var(--h2-section) / 1.2 var(--font-display);
 }
 
-.rail-head__aside {
-  margin-left: var(--s-6);
-  color: var(--muted);
-  font: 400 var(--text-xs) / 1 var(--font-ui);
-}
-
 .rail-subhead {
   margin: 0;
   padding: 0;
   color: var(--ink);
   font: 600 var(--text-sm) / 1.2 var(--font-ui);
-}
-
-.rail-examples {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-
-.rail-picker {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-8);
-}
-
-.rail-picker__row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-4);
-}
-
-.example-pick {
-  flex: none;
-  width: var(--control-h);
-  height: var(--control-h);
-  margin: 0;
-  padding: var(--s-2);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-icon);
-  background: var(--sheet);
-  color: var(--ink);
-  cursor: pointer;
 }
 
 .link {
@@ -260,23 +210,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s-8);
-  align-items: center;
-  padding: var(--s-18) var(--s-16);
-  border: 1.5px dashed var(--box-dash);
-  border-radius: var(--r-field);
-  background: var(--row);
-  color: var(--muted);
-  text-align: center;
-}
-
-.pic__checks {
-  display: flex;
-  flex-direction: column;
-}
-
-.pic__hint {
-  margin: 0;
-  font-size: var(--text-xs);
+  align-items: flex-start;
 }
 
 /* ---- More options ---- */
@@ -326,10 +260,6 @@
   font-size: var(--text-xs);
 }
 
-.opt-reset {
-  padding-top: var(--s-4);
-}
-
 /* ---- Changed from the default: a dot, and "Back to <default>" under the field ---- */
 .k-back {
   align-self: flex-start;
@@ -352,16 +282,6 @@
 
 .k-disclosure__summary[data-changed='true'] .k-dot {
   margin-inline: 0 var(--s-6);
-}
-
-.opt-undo {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-4) var(--s-10);
-  align-items: center;
-  margin: 0;
-  color: var(--muted-strong);
-  font-size: var(--text-sm);
 }
 
 /* ---- First visit's rail: the steps ---- */
@@ -406,43 +326,6 @@
 .step__line {
   color: var(--muted);
   font-size: var(--text-xs);
-}
-
-/* ---- Details ---- */
-.readout {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-10);
-  margin: 0;
-  transition: opacity 200ms;
-}
-
-.readout--stale {
-  opacity: 0.6;
-}
-
-.readout__row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-}
-
-.readout dt {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-
-.readout dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.readout__notes ul {
-  margin: var(--s-8) 0 0;
-  padding-left: var(--s-18);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: 1.5;
 }
 
 /* ---- Stage ---- */
@@ -736,8 +619,7 @@
   cursor: pointer;
 }
 
-.example:hover,
-.example-pick:hover {
+.example:hover {
   border-color: var(--line-strong);
 }
 
@@ -797,11 +679,6 @@
     padding: 0 var(--s-8) 0 var(--s-16);
   }
 
-  .hd-divider,
-  .hd-name {
-    display: none;
-  }
-
   .ws-body {
     flex: none;
     flex-direction: column;
@@ -836,19 +713,6 @@
 
   .empty__title {
     font-size: var(--h1-first-phone);
-  }
-
-  /* The picture's name says more than the app's once there is one, and there is room for one. */
-  .hd[data-picture] .hd-wordmark {
-    display: none;
-  }
-
-  .hd[data-picture] .hd-name {
-    display: block;
-  }
-
-  .hd[data-picture] {
-    gap: var(--s-8);
   }
 
   .ws[data-sheet] {

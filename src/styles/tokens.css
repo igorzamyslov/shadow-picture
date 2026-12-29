@@ -69,10 +69,6 @@
   --changed-ink: #22457e;
   --changed-bg: #e6eefc;
 
-  /* The 3D view's outline colours: the picture's and the silhouette's (also their chips' swatches). */
-  --outline-picture: #ff5544; /* the 3D view draws the lines in these (viewerEngine.ts) */
-  --outline-silhouette: #55c8ff;
-
   /*
    * The 3D scene (viewerEngine.ts reads these at start and on a change of scheme). The room with the
    * lamp off is --page; the rest are the physical things in it, so they are the same in both schemes:
@@ -138,7 +134,6 @@
   --r-card: 14px; /* cards, notices, the example tiles */
   --r-field: 12px; /* fields, drop zones, rows */
   --r-tile: 10px; /* thumbnails */
-  --r-icon: 9px;
   --r-logo: 8px;
   --r-cell: 6px;
 

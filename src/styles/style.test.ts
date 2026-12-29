@@ -178,11 +178,8 @@ describe('touch targets', () => {
     expect(ruleFor('.k-btn', kit)).toMatch(/height:\s*var\(--control-h\)/);
     expect(ruleFor('.k-iconbtn', kit)).toMatch(/width:\s*var\(--control-h\)/);
     expect(ruleFor('.k-seg__item', kit)).toMatch(/height:\s*var\(--control-h\)/);
-    expect(ruleFor('.k-chip', kit)).toMatch(/height:\s*var\(--control-h\)/);
     expect(ruleFor('.link', app)).toMatch(/min-height:\s*var\(--control-h\)/);
     expect(ruleFor('.example', app)).toMatch(/min-height:\s*var\(--control-h\)/);
-    expect(ruleFor('.example-pick', app)).toMatch(/(?<!-)width:\s*var\(--control-h\)/);
-    expect(ruleFor('.example-pick', app)).toMatch(/(?<!-)height:\s*var\(--control-h\)/);
     expect(ruleFor('input[type="range"]', base)).toMatch(/min-height:\s*var\(--control-h\)/);
     expect(ruleFor('.k-field__box', kit)).toMatch(/height:\s*var\(--field-h-compact\)/);
     expect(declarations(tokens).get('--field-h-compact')).toBe('44px');
@@ -192,11 +189,11 @@ describe('touch targets', () => {
     const found: string[] = [];
     for (const [path, css] of Object.entries(sheets)) {
       for (const [, selectors = '', body = ''] of strip(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-        // A target itself, not a part drawn inside one (a chip's swatch, a tile's picture).
+        // A target itself, not a part drawn inside one (a tile's picture).
         const target = selectors
           .split(',')
           .some((sel) =>
-            /(?:button|\.k-btn[\w-]*|\.k-chip|\.k-seg__item|\.link|\.k-iconbtn|\.example(?:-pick)?)(?:\[[^\]]*\]|:[\w-]+)*\s*$/.test(
+            /(?:button|\.k-btn[\w-]*|\.k-seg__item|\.link|\.k-iconbtn|\.example)(?:\[[^\]]*\]|:[\w-]+)*\s*$/.test(
               sel.trim(),
             ),
           );

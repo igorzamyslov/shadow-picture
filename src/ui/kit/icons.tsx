@@ -83,18 +83,6 @@ const DRAWINGS = {
       </>
     ),
   },
-  shuffle: {
-    stroke: 2,
-    shapes: (
-      <>
-        <path d="M16 4h4v4" />
-        <path d="M4 20L20 4" />
-        <path d="M20 16v4h-4" />
-        <path d="M14.5 14.5L20 20" />
-        <path d="M4 4l5 5" />
-      </>
-    ),
-  },
   refresh: {
     stroke: 2,
     shapes: (
@@ -103,15 +91,6 @@ const DRAWINGS = {
         <path d="M21 3v5h-5" />
         <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
         <path d="M8 16H3v5" />
-      </>
-    ),
-  },
-  bulb: {
-    stroke: 2,
-    shapes: (
-      <>
-        <path d="M9 18h6M10 21h4" />
-        <path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z" />
       </>
     ),
   },

@@ -6,6 +6,7 @@ import {
   asked,
   button,
   buttons,
+  choosePrinter,
   darkShare,
   digest,
   downloadKit,
@@ -16,8 +17,10 @@ import {
   heading,
   host,
   items,
+  mount,
   nextRequest,
   press,
+  printer,
   reply,
   settledRequest,
   shownName,
@@ -25,9 +28,11 @@ import {
   solvedExample,
   StubWorker,
   tick,
+  type,
   until,
 } from './App.testutil';
 import { fixtureMask } from './core/fixtures';
+import { type RasterImage } from './core/raster';
 import { solve } from './core/solve';
 import { crc32 } from './io/zip';
 import { SETTINGS_KEY } from './ui/persist';
@@ -36,6 +41,11 @@ import { maskToRaster } from './ui/pictures';
 import { makeProject } from './ui/project';
 import { DEFAULT_SETTINGS } from './ui/settings';
 import { type SolveRequest } from './worker/solve.worker';
+
+const head = (): RasterImage =>
+  maskToRaster(
+    fixtureMask('head', { width: 200, height: 200, board: { width: 400, height: 400 } }),
+  );
 
 describe('from a picture to a kit', () => {
   it('solves an example, says how well it matches and downloads a zip', async () => {
@@ -55,7 +65,11 @@ describe('from a picture to a kit', () => {
     await press('Download');
     // A summary first: nothing is saved until it is asked for.
     await until('the summary', () => host.textContent.includes('Print plates'));
-    expect(document.activeElement?.textContent).toBe('Ready to print');
+    expect(document.activeElement?.textContent).toBe('Your kit');
+    // The blocks are for a height nobody has measured: that comes first.
+    expect(host.querySelector('dialog')?.textContent).toContain(
+      'Print the gauge first, not the blocks.',
+    );
     expect(downloads).toHaveLength(0);
     await press('Download the kit');
     await until('the download', () => downloads.length > 0);
@@ -71,7 +85,7 @@ describe('from a picture to a kit', () => {
 
   it('never downloads the blocks of settings that have changed since', async () => {
     await solvedExample();
-    await press('Shuffle the blocks');
+    await type('Longer side', '500');
     // Nothing is running yet (the request waits for a pause in the edits): the result is still old.
     expect(asked()).toHaveLength(1);
     expect(button('Download').getAttribute('aria-disabled')).toBe('true');
@@ -85,7 +99,7 @@ describe('from a picture to a kit', () => {
 describe('a kit opened again', () => {
   it('gives the same blocks', async () => {
     await press(/^Portrait and heart/);
-    await press('Shuffle the blocks');
+    await press(/^More options/);
     await slide('How many blocks', [0.4]);
     await tick('Invert the silhouette');
     await tick('Invert the silhouette');
@@ -93,10 +107,12 @@ describe('a kit opened again', () => {
     await reply(StubWorker.last, first);
     const blob = await downloadKit();
 
-    for (let i = 0; i < 3; i++) await press('Undo');
-    await press(/^Reset|^Cat$/);
+    items.clear();
+    await mount();
     await drop(new File([blob], 'head-shadow-kit.zip', { type: 'application/zip' }));
-    await until('the kit', () => field('How many blocks').value === '0.4');
+    await until('the kit', () => shownName() === 'Portrait');
+    await press(/^More options/);
+    expect(field('How many blocks').value).toBe('0.4');
     const again = await settledRequest();
     expect(again === first).toBe(false);
     expect(digest(again)).toBe(digest(first));
@@ -128,13 +144,11 @@ describe('a kit opened again', () => {
 describe('the printer', () => {
   it('stays the person’s own when somebody else’s kit is opened, and is offered theirs', async () => {
     await solvedExample();
-    await press(/^More options/);
-    await press(/^180 mm bed/);
     await reply(StubWorker.last, await settledRequest());
     const blob = await downloadKit();
     const kit = new File([blob], 'head-shadow-kit.zip', { type: 'application/zip' });
 
-    await press(/^256 mm bed/);
+    await choosePrinter('256');
     await drop(kit);
     await until('the note', () =>
       host.textContent.includes('This kit was made for a 180 × 180 × 180 mm printer.'),
@@ -149,11 +163,11 @@ describe('the printer', () => {
 
   it('is not a step of Undo', async () => {
     await solvedExample();
-    await press(/^More options/);
-    await press('Shuffle the blocks');
-    await press(/^180 mm bed/);
+    await type('Longer side', '500');
+    await choosePrinter('256');
     await press('Undo');
-    expect(button(/^180 mm bed/).getAttribute('aria-pressed')).toBe('true');
+    expect(field('Longer side').value).toBe('400 mm');
+    expect(printer().value).toBe('256');
   });
 });
 
@@ -191,7 +205,39 @@ describe('when the kit cannot be made', () => {
   });
 });
 
+describe('an older kit', () => {
+  it('opens at its size, with what went left out, and says that its blocks may differ', async () => {
+    const old = JSON.parse(
+      JSON.stringify(makeProject(DEFAULT_SETTINGS, examplePicture('Head', head()), null)),
+    ) as { settings: object };
+    old.settings = {
+      ...old.settings,
+      ...{ boardLongMm: 750, mounting: 'surface', fittingMm: 90, paper: 'letter' },
+      ...{ clusterPosition: 1, gapMm: 3, autoGap: false, tileStyle: 'masonry' },
+      ...{ emitterLateralMm: 20, emitterAxialMm: 20 },
+    };
+    await drop(new File([JSON.stringify(old)], 'project.json', { type: 'application/json' }));
+    await until('the kit', () => shownName() === 'Head');
+    const { options } = await nextRequest(0);
+    expect(options.scene.board.width).toBe(750);
+    expect(options.scene.lamp).toMatchObject({ socketRadiusMm: 45, emitterLateralMm: 8 });
+    expect(options.gapMm).toBeUndefined();
+    await reply(StubWorker.last, await nextRequest(0));
+    expect(host.textContent).toContain('This kit is from an older version of the app.');
+  });
+});
+
 describe('the Download summary', () => {
+  it('names the printer, and leads back to it', async () => {
+    await solvedExample();
+    await press('Download');
+    await until('the summary', () => host.textContent.includes('Print plates'));
+    expect(host.querySelector('dialog')?.textContent).toContain('180 × 180 × 180 mm');
+    await press('Change the printer');
+    expect(host.querySelector('dialog')).toBeNull();
+    expect(document.activeElement).toBe(printer());
+  });
+
   it('lists a block that does not fit the printer', async () => {
     await solvedExample((a) => ({
       ...a,

@@ -49,7 +49,7 @@ describe('the work of a solve is bounded', () => {
 
   it('a mosaic over the limit is not started', () => {
     const s = sceneOf(10_000);
-    const a = run(s, 'head', { ...mosaic('shards', s, SMALL_BED), solverMmPerPx: 25 });
+    const a = run(s, 'head', { ...mosaic(s, SMALL_BED), solverMmPerPx: 25 });
     expect(a.status).toBe('unsuitable');
     expect(a.pieces).toEqual([]);
     expect(a.reasons.map((x) => x.code)).toEqual(['too-many-blocks']);

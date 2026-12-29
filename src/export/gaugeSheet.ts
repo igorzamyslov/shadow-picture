@@ -22,7 +22,6 @@ import { renderHtml, writer } from './document';
 import { openings, scaleMarks, scaleNumbers } from './gaugePart';
 import { GAUGE_FILE } from './measuring';
 import { fmt } from './svg';
-import { type Mounting } from './template';
 
 const FONT = 'font-family="Helvetica, Arial, sans-serif"';
 const LIGHT = 'fill="#ffe9a8" stroke="#c2620f"';
@@ -155,13 +154,10 @@ export const whichWay = (way: GaugeWay | null): string =>
       : 'Stand the gauge **the tall way**, with the narrow plate flat and the wide one up. You read the narrow plate, where all numbers are over 100.';
 
 /** How to set the gauge by the lamp and read it, as steps. */
-export function readingSteps(mounting: Mounting, way: GaugeWay | null): string[] {
-  const surface = mounting === 'surface';
+export function readingSteps(way: GaugeWay | null): string[] {
   return [
     whichWay(way),
-    surface
-      ? 'Hold the gauge against the surface beside the fitting, the upright plate toward the lamp, as close as it goes. Tape over its ends and its far edge keeps it there and leaves your hands free.'
-      : 'Put the gauge on the board beside the lamp, the upright plate toward the lamp, as close to the bulb as it goes without touching.',
+    'Put the gauge flat on the surface beside the lamp, the upright plate toward the lamp, as close as it goes without touching the bulb. On a wall or a ceiling, tape over its ends and its far edge keeps it there and leaves your hands free.',
     'Switch the lamp on and make the room dim, not dark: you have to see the numbers. Do not touch the bulb, it is hot. **Lines of three light spots** fall on the flat plate, one spot through each window.',
     'Point the middle of the gauge, where the notch is, at the lamp as straight as you can by eye. You need no distance: the app tells you if it is too far off, and to which side. If no full line of spots lies on the scales, move the gauge a little closer or farther away.',
     readTheSpots(),
@@ -176,18 +172,17 @@ export const gaugeFigure = (plan: GaugePlan, heightMm: number) =>
     kind: 'figure',
     svg: gaugeSvg(plan, heightMm),
     caption: FIGURE_CAPTION,
-    md: 'The drawing of the gauge is in `guide.html`.',
   }) as const;
 
 /** The one page that comes with the gauge when it is downloaded by itself. */
-export function gaugeSheetHtml(mounting: Mounting): string {
+export function gaugeSheetHtml(): string {
   const { parts, heading, paragraph, bullets, note } = writer();
   heading(1, 'Measure your lamp');
   paragraph(
     `Print \`${GAUGE_FILE}\` as it lies: wide plate down, no supports, layers of 0.2 or 0.28 mm, in a filament that is light in colour and lets no light through. One gauge serves lights up to ${String(GAUGE_REACH_MM / 10)} cm from the surface.`,
   );
-  parts.push({ kind: 'figure', svg: waysSvg(), caption: 'The two ways to stand it.', md: '' });
-  bullets(readingSteps(mounting, null), true);
+  parts.push({ kind: 'figure', svg: waysSvg(), caption: 'The two ways to stand it.' });
+  bullets(readingSteps(null), true);
   parts.push(gaugeFigure(samplePlan(), SAMPLE.heightMm));
   paragraph(
     'In the app, open "Measure your lamp", type the numbers and press "Use these". The app finds out which line you read and how high the light is. It nearly always notices a spot from another line, and asks again.',

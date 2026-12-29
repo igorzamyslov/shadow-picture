@@ -5,7 +5,8 @@ import {
   betterHeight,
   changeSettings,
   changedCount,
-  resetKeys,
+  heldAt,
+  sceneOf,
   silhouetteCluster,
   usableBed,
 } from './settings';
@@ -40,7 +41,7 @@ afterEach(() => {
 });
 
 describe('persist', () => {
-  it('keeps the settings, but not the shuffle or a lamp placed by hand', () => {
+  it('keeps the settings, but not the cut or a lamp placed by hand', () => {
     saveSettings({
       ...DEFAULT_SETTINGS,
       boardLongMm: 500,
@@ -65,47 +66,70 @@ describe('persist', () => {
       boardLongMm: 5000,
       bedWidthMm: 350,
       bedDepthMm: 350,
-      paper: 'letter',
     });
     saveSettings(s);
     expect(loadSettings()).toEqual(s);
   });
 
-  it('keeps where the picture goes, and refuses a place it does not know', () => {
-    const s = changeSettings(DEFAULT_SETTINGS, { mounting: 'surface', fittingMm: 100 });
+  it('keeps the width of the fitting, and refuses one no lamp has', () => {
+    const s = changeSettings(DEFAULT_SETTINGS, { fittingMm: 100 });
     saveSettings(s);
     expect(loadSettings()).toEqual(s);
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mounting: 'floor', fittingMm: 4 }));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ fittingMm: 4 }));
     expect(loadSettings()).toEqual(DEFAULT_SETTINGS);
   });
 
-  it('takes over what an older version stored', () => {
+  it('takes over what an older version stored, less what is worked out now', () => {
     const old = (v: object): void => {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(v));
     };
-    // The height was the default then, not a choice; the cluster size was the slider's own value.
+    // The height was the default then, not a choice.
     old({ boardLongMm: 1200, lampHeightMm: 40, clusterSize: 0.7 });
-    expect(loadSettings()).toMatchObject({
-      lampHeightMm: 69,
-      autoHeight: true,
-      clusterPosition: 1,
-    });
+    expect(loadSettings()).toEqual(changeSettings(DEFAULT_SETTINGS, { boardLongMm: 1200 }));
     old({ boardLongMm: 1200, lampHeightMm: 52 });
     expect(loadSettings()).toMatchObject({ lampHeightMm: 52, autoHeight: false });
-    // Nor was a 1 mm gap a choice; another one was.
-    old({ boardLongMm: 3000, gapMm: 1 });
-    expect(loadSettings()).toMatchObject({ gapMm: 2.2, autoGap: true });
-    old({ boardLongMm: 3000, gapMm: 2 });
-    expect(loadSettings()).toMatchObject({ gapMm: 2, autoGap: false });
+
+    const last = {
+      boardLongMm: 900,
+      mounting: 'surface',
+      fittingMm: 100,
+      clusterPosition: 1,
+      tileStyle: 'masonry',
+      gapMm: 4,
+      autoGap: false,
+      emitterLateralMm: 20,
+      emitterAxialMm: 1,
+      paper: 'letter',
+    };
+    const plain = changeSettings(DEFAULT_SETTINGS, { boardLongMm: 900, fittingMm: 100 });
+    old(last);
+    expect(loadSettings()).toEqual(plain);
+    // On a board the hole was 30 mm, whatever the fitting had been set to before.
+    old({ ...last, mounting: 'board' });
+    expect(loadSettings()).toEqual({ ...plain, fittingMm: 30 });
+  });
+
+  it('takes the old default printer for no choice, and another one for the person’s own', () => {
+    const old = (bed: object): void => {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mounting: 'board', ...bed }));
+    };
+    old({ bedWidthMm: 220, bedDepthMm: 220, bedHeightMm: 250 });
+    expect(loadSettings()).toEqual(DEFAULT_SETTINGS);
+    old({ bedWidthMm: 256, bedDepthMm: 256, bedHeightMm: 256 });
+    expect(loadSettings().bedWidthMm).toBe(256);
+    // Chosen since, it is a choice.
+    const own = { ...DEFAULT_SETTINGS, bedWidthMm: 220, bedDepthMm: 220, bedHeightMm: 250 };
+    saveSettings(own);
+    expect(loadSettings()).toEqual(own);
   });
 
   it('ignores a seed or lamp stored by an older version', () => {
     localStorage.setItem(
       SETTINGS_KEY,
-      JSON.stringify({ seed: 9, lampX: 40, autoLamp: false, gapMm: 2 }),
+      JSON.stringify({ seed: 9, lampX: 40, autoLamp: false, pieces: 0.9 }),
     );
     const loaded = loadSettings();
-    expect(loaded).toMatchObject({ seed: 1, lampX: 0, autoLamp: true, gapMm: 2 });
+    expect(loaded).toMatchObject({ seed: 1, lampX: 0, autoLamp: true, pieces: 0.9 });
   });
 });
 
@@ -117,20 +141,17 @@ describe('a stored setting no solve could run with', () => {
   it('is ignored when it is outside its field’s range, one field at a time', () => {
     store({
       boardLongMm: 9,
-      gapMm: -1,
       pieces: 7,
-      clusterSize: 0,
-      clusterPosition: 2,
       bedWidthMm: 5,
-      paper: 'a0',
+      placing: 'magnets',
       glassDiameterMm: 30,
     });
     expect(loadSettings()).toEqual({ ...DEFAULT_SETTINGS, glassDiameterMm: 30 });
   });
 
   it('gives the lamp’s defaults, and only those, when its fields do not go together', () => {
-    store({ glassDiameterMm: 95, lampHeightMm: 41, emitterLateralMm: 12, gapMm: 2 });
-    expect(loadSettings()).toEqual({ ...DEFAULT_SETTINGS, gapMm: 2, autoGap: false });
+    store({ glassDiameterMm: 95, lampHeightMm: 41, pieces: 0.9 });
+    expect(loadSettings()).toEqual({ ...DEFAULT_SETTINGS, pieces: 0.9 });
   });
 
   it('is never written: the last lamp that worked stays, with the other changes', () => {
@@ -140,29 +161,45 @@ describe('a stored setting no solve could run with', () => {
       glassDiameterMm: 95,
       lampHeightMm: 50,
       autoHeight: false,
-      gapMm: 2,
+      pieces: 0.9,
     });
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}')).toMatchObject({
       glassDiameterMm: 60,
       lampHeightMm: 50,
-      gapMm: 2,
+      pieces: 0.9,
     });
   });
 });
 
 describe('More options’ changes', () => {
-  it('counts what differs from the default and puts it back', () => {
+  it('counts what differs from the default there, and nothing of the rail', () => {
     const s = changeSettings(DEFAULT_SETTINGS, {
       boardLongMm: 1500,
-      gapMm: 2,
+      fittingMm: 80,
       pieces: 0.9,
+      placing: 'stencil',
       lampHeightMm: 50,
     });
     expect(changedCount(s)).toBe(2);
-    const reset = resetKeys(s);
-    expect(changedCount(reset)).toBe(0);
-    // The rail's own size and slider are not More options'.
-    expect(reset).toMatchObject({ pieces: 0.9, boardLongMm: 1500, lampHeightMm: 77 });
+    expect(changedCount(changeSettings(s, { autoLamp: false }))).toBe(3);
+  });
+});
+
+describe('a lamp that has its place', () => {
+  it('keeps it, to the tenth of a millimetre, whatever the light and the bulb', () => {
+    const held = changeSettings(DEFAULT_SETTINGS, {
+      ...heldAt({ ...sceneOf(DEFAULT_SETTINGS).lamp, x: 12.345, y: -40.06 }),
+    });
+    expect(held).toMatchObject({ autoLamp: false, lampX: 12.3, lampY: -40.1 });
+    expect(
+      changeSettings(held, { lampHeightMm: 44, glassDiameterMm: 60, pieces: 1 }),
+    ).toMatchObject({ lampX: 12.3, lampY: -40.1 });
+  });
+
+  it('grows with the picture, so that it stays in the same part of it', () => {
+    const held = changeSettings(DEFAULT_SETTINGS, { autoLamp: false, lampX: 20, lampY: -10 });
+    expect(changeSettings(held, { boardLongMm: 800 })).toMatchObject({ lampX: 40, lampY: -20 });
+    expect(changeSettings(held, { boardLongMm: 800, lampX: 5 }).lampX).toBe(5);
   });
 });
 
@@ -176,16 +213,6 @@ describe('what follows the size', () => {
     const own = changeSettings(at(3000), { lampHeightMm: 60 });
     expect(changeSettings(own, { boardLongMm: 10_000 }).lampHeightMm).toBe(60);
     expect(changeSettings(own, { autoHeight: true }).lampHeightMm).toBe(110);
-  });
-
-  it('widens the gap, until the person says how wide it is', () => {
-    expect([400, 3000, 10_000].map((v) => at(v).gapMm)).toEqual([1, 2.2, 3.6]);
-    const own = changeSettings(at(3000), { gapMm: 4 });
-    expect(changeSettings(own, { boardLongMm: 400 })).toMatchObject({ gapMm: 4, autoGap: false });
-    expect(changedCount(own)).toBe(1);
-    expect(changeSettings(own, { autoGap: true }).gapMm).toBe(2.2);
-    saveSettings(own);
-    expect(loadSettings()).toEqual(own);
   });
 
   it('keeps the light low enough for the narrow blocks of a small bed', () => {
@@ -211,6 +238,6 @@ describe('what follows the size', () => {
   });
 
   it('keeps the edges of the bed free', () => {
-    expect(usableBed(DEFAULT_SETTINGS)).toEqual({ width: 210, depth: 210, height: 250 });
+    expect(usableBed(DEFAULT_SETTINGS)).toEqual({ width: 170, depth: 170, height: 180 });
   });
 });

@@ -1,12 +1,12 @@
 /**
  * A kit's `project.json`: the pictures as they were given, how each is read, and the settings with
- * the shuffle, so that opening it gives the same kit again. `version` goes up when a file of the
+ * its cut, so that opening it gives the same kit again. `version` goes up when a file of the
  * new kind would be misread by an app that knows only the old one.
  */
 
 import { type KitProject } from '../export/index';
 import { PlainError } from '../io/plainError';
-import { readSettings } from './persist';
+import { fromBefore, readSettings } from './persist';
 import { THRESHOLD } from './fieldRules';
 import { type Picture } from './picture';
 import { type Look } from './prepare';
@@ -42,6 +42,8 @@ export interface OpenedProject {
   readonly settings: Settings;
   readonly picture: StoredPicture;
   readonly silhouette: StoredPicture | null;
+  /** Made when the app asked for more: its blocks are not worked out quite the same way now. */
+  readonly older: boolean;
 }
 
 const NOT_A_KIT =
@@ -121,7 +123,7 @@ export function parseProject(text: string): OpenedProject {
   const other = pictures?.['silhouette'];
   const silhouette = other === undefined ? null : storedPicture(other, looks?.['silhouette']);
   if (other !== undefined && !silhouette) throw new PlainError(DAMAGED);
-  return { settings: readSettings(settings), picture, silhouette };
+  return { settings: readSettings(settings), picture, silhouette, older: fromBefore(settings) };
 }
 
 /** Open a kit's zip, or the `project.json` out of one. */
@@ -142,7 +144,10 @@ export async function readProjectFile(file: Blob): Promise<OpenedProject> {
   return parseProject(new TextDecoder().decode(entry));
 }
 
+/** By its name: a kit's zip, or the project.json in it. */
+export const isKitFile = ({ name }: File): boolean => /\.(?:zip|json)$/i.test(name);
+
 /** The kit in a drop, if there is one. */
 export function kitFrom(transfer: DataTransfer | null): File | null {
-  return Array.from(transfer?.files ?? []).find((f) => /\.(?:zip|json)$/i.test(f.name)) ?? null;
+  return Array.from(transfer?.files ?? []).find(isKitFile) ?? null;
 }

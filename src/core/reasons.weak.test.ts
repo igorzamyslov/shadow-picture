@@ -3,7 +3,6 @@ import { fixtureMask, silhouetteMask } from './fixtures';
 import { type Mask, createMask, gridAtResolution } from './raster';
 import { grid, reason, run, withLamp } from './reasons.testutil';
 import { defaultScene } from './scene';
-import { gapRange } from './sizes';
 import { type Assembly, type SolveReason } from './types';
 
 describe('verdicts: a weak result', () => {
@@ -21,13 +20,6 @@ describe('verdicts: a weak result', () => {
     expect(fixed.metrics.iouBeyondCluster).toBeGreaterThan(a.metrics.iouBeyondCluster + 0.05);
   }
   const head = fixtureMask('head', grid);
-
-  it('gaps too wide', () => {
-    blamed(run(head, { gapMm: 25 }), 'gap-too-wide', (r) => {
-      expect(r.maxGapMm).toBe(gapRange(400).max);
-      return run(head, { gapMm: r.maxGapMm });
-    });
-  });
 
   it('a lamp too low for any block under it', () => {
     const small = defaultScene(1, 150);

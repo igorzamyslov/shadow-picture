@@ -21,13 +21,10 @@ export interface Placed {
 
 /** What the steps need to know about the build. */
 export interface PlacedContext extends Placed {
-  readonly surface: boolean;
   /** The lines come from the sides of the centre ring, not from a cross through the lamp's middle. */
   readonly ring: boolean;
   /** Where the lines have to reach, from the middle of the lamp, mm. */
   readonly farthestMm: number;
-  /** The lines are drawn already, with the lamp hole. */
-  readonly linesDrawn: boolean;
 }
 
 const list = (n: readonly (number | string)[]): string => {
@@ -79,7 +76,7 @@ export function noPlacingWords(asked: 'base' | 'stencil', no: NoPlacing): string
         : '',
     'gap-too-narrow': (): string =>
       no.why === 'gap-too-narrow'
-        ? `Some blocks are only ${no.gapMm.toFixed(1)} mm apart, and the wall between two holes needs ${no.leastMm.toFixed(1)} mm. Choose a wider gap, or the base.`
+        ? `Some blocks are only ${no.gapMm.toFixed(1)} mm apart, and the wall between two holes needs ${no.leastMm.toFixed(1)} mm. Choose the base instead.`
         : '',
   }[no.why]();
   return `**This kit has no ${what === 'stencils' ? 'stencils' : 'printed base'}.** ${why} Place the blocks as "Mark where the blocks go" says.`;
@@ -110,7 +107,7 @@ export function printStep(w: Writer, ctx: PlacedContext): void {
 }
 
 /** The two lines that everything is set by. */
-function lineItems({ surface, ring, farthestMm, linesDrawn, drawing }: PlacedContext): string[] {
+function lineItems({ ring, farthestMm, drawing }: PlacedContext): string[] {
   const reach = `at least ${whole(farthestMm + 15)} mm from the middle of the lamp`;
   const marks = isBaseDrawing(drawing)
     ? 'arrows at the edge of the base'
@@ -119,12 +116,8 @@ function lineItems({ surface, ring, farthestMm, linesDrawn, drawing }: PlacedCon
     return [
       `Before the ring comes off, carry two of its sides on with tape. Lay a long ruler over the ring so that its edge runs along the **right side**, and stick a strip of tape along the ruler, above and below the ring, ${reach}. Do the same along the **side at the top**, to the left and to the right. The ${marks} go to these edges of tape. Then take the ring off, and the bulb out.`,
     ];
-  if (linesDrawn)
-    return [
-      `You have the two lines from cutting the hole: one straight up and down, one straight across. Check that they reach ${reach}, or to the edge of the board. The ${marks} go to them.`,
-    ];
   return [
-    `Draw two thin lines through the middle of the ${surface ? 'lamp' : 'hole'}: one straight up and down, one straight across, ${reach}. The ${marks} go to them.`,
+    `You need two thin lines through the middle of the lamp: one straight up and down, one straight across, ${reach} or to the edge of the board. On a board you drew them for the hole. On a wall or a ceiling draw them through the point where the lines from the gauge or the ruler meet, with a spirit level or a set square. The ${marks} go to them. Take the bulb out.`,
   ];
 }
 
@@ -149,7 +142,7 @@ function handItems(ctx: PlacedContext, what: string): string[] {
 
 /** Lay the base out and stick it down. */
 function baseSteps(w: Writer, step: (text: string) => void, ctx: PlacedContext): void {
-  const { surface, drawing } = ctx;
+  const { drawing } = ctx;
   const n = drawing.plan.sections.length;
   step(n === 1 ? 'Try the base where it goes' : 'Try the sections together');
   w.bullets(
@@ -165,47 +158,44 @@ function baseSteps(w: Writer, step: (text: string) => void, ctx: PlacedContext):
     ],
     true,
   );
-  step(surface ? 'Fix the base' : 'Glue the base');
+  step('Fix the base');
   const byTable = handItems(ctx, 'Section');
   w.bullets(
     [
-      `Take ${n === 1 ? 'the base' : 'section 1'}. Hold it in place dry: its round edge ${surface ? 'goes evenly round the lamp fitting' : 'lies along the edge of the lamp hole'}, and its arrows point exactly at the lines.`,
-      surface
-        ? `Fix it with what you chose below, on the underside of the blocks, not only of the thin base. ${n === 1 ? '' : 'Tape it to the surface until it holds. '}Look at the arrows once more before it sets.`
-        : 'Put glue on the underside of the blocks and a little along the edges, press it down, and look at the arrows once more before the glue sets.',
+      `Take ${n === 1 ? 'the base' : 'section 1'}. Hold it in place dry: its round edge goes evenly round the lamp fitting, and its arrows point exactly at the lines.`,
+      `Put glue, or what you chose for a wall or a ceiling, on the underside of the blocks, not only of the thin base. Press it down, tape it until it holds, and look at the arrows once more before it sets.`,
       ...(n === 1
         ? []
         : [
-            `Go on in the order of the numbers. Lower each section over the tongues that wait for it, and check that its arrows, if it has any, meet the lines. ${surface ? 'Tape' : 'Weigh'} it down until it holds.`,
+            `Go on in the order of the numbers. Lower each section over the tongues that wait for it, and check that its arrows, if it has any, meet the lines. Tape it down until it holds.`,
           ]),
       ...byTable,
-      `A thin strip leads to a block that stands apart. Once all is fixed you can cut the strip off flush with a sharp knife if it shows${surface ? '' : ', and rub out the lines'}.`,
+      `A thin strip leads to a block that stands apart. Once all is fixed you can cut the strip off flush with a sharp knife if it shows, and rub out the lines.`,
     ],
     true,
   );
 }
 
 function stencilSteps(w: Writer, step: (text: string) => void, ctx: PlacedContext): void {
-  const { surface, drawing } = ctx;
+  const { drawing } = ctx;
   const n = drawing.plan.sections.length;
-  const verb = surface ? 'Fix' : 'Glue';
   step(`Tape ${n === 1 ? 'the stencil' : 'stencil 1'} down`);
   w.bullets(
     [
       ...handMarks(ctx, byHand(ctx).length > 1 ? 'Stencils' : 'Stencil'),
       ...lineItems(ctx),
-      `Lay ${n === 1 ? 'the stencil' : 'stencil 1'} down with its numbers up${n === 1 ? '' : ' (its own number stands between two bars)'}. Shift it until its raised lines run on into those on the ${surface ? 'surface' : 'board'}, which you see through the holes and past its edge.`,
+      `Lay ${n === 1 ? 'the stencil' : 'stencil 1'} down with its numbers up${n === 1 ? '' : ' (its own number stands between two bars)'}. Shift it until its raised lines run on into those on the surface, which you see through the holes and past its edge.`,
       'Hold it with painter’s tape over its edge on all sides.',
     ],
     true,
   );
-  step(`${verb} the blocks through it`);
+  step('Fix the blocks through it');
   w.bullets(
     [
       `Take the blocks of \`plate-1\`. The number under a block is the number beside its hole. Where there was no room for one beside the hole, the drawing below shows it.`,
       'Drop each block in dry first. **It goes in one way round**: the hole has a small tooth for the groove.',
-      `Then take them out one at a time, put ${surface ? 'what holds them' : 'a dab of glue'} on the **middle** of the underside, not near the edge, and press them back in.`,
-      `${surface ? 'When all of them hold, take' : 'Before the glue is hard, take'} the tape off and lift the stencil straight up, with a finger on each block that wants to come along.`,
+      `Then take them out one at a time, put a dab of glue, or what you chose for a wall or a ceiling, on the **middle** of the underside, not near the edge, and press them back in.`,
+      `Once they hold, and with glue before it is hard, take the tape off and lift the stencil straight up, with a finger on each block that wants to come along.`,
       ...(n === 1
         ? []
         : [
@@ -296,7 +286,6 @@ function overview({ drawing }: Placed): Part {
     kind: 'figure',
     svg: `<svg viewBox="0 0 ${fmt(width)} ${fmt(height)}" role="img" aria-label="Every ${what} in its place, with the numbers of the blocks" font-family="Helvetica, Arial, sans-serif">${body}</svg>`,
     caption: `From above. White on black: the number of each ${what}. The others: the numbers of the blocks. Not to scale.`,
-    md: `\`guide.html\` has a drawing of every ${what} in its place.`,
   };
 }
 

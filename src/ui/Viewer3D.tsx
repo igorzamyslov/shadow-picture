@@ -9,13 +9,7 @@ import { type JSX, useEffect, useRef } from 'react';
 import { type RasterImage } from '../core/raster';
 import { type Assembly, type Scene, type Vec2 } from '../core/types';
 import { prefersReducedMotion, readToken, type Scheme } from './theme';
-import {
-  SCENE_TOKENS,
-  type SceneColors,
-  type ViewerEngine,
-  type ViewerOutlines,
-  createViewer,
-} from './viewerEngine';
+import { SCENE_TOKENS, type SceneColors, type ViewerEngine, createViewer } from './viewerEngine';
 
 export interface Viewer3DProps {
   /** The board to show before (or without) a solve. */
@@ -23,7 +17,6 @@ export interface Viewer3DProps {
   readonly assembly: Assembly | null;
   readonly litBoard: RasterImage | null;
   readonly lampOn: boolean;
-  readonly outlines: ViewerOutlines;
   /** Set when a click on the board should place the lamp. */
   readonly onBoardClick: ((p: Vec2) => void) | null;
   /** The page's scheme: the unlit room takes the page's colour. */
@@ -39,7 +32,6 @@ export function Viewer3D({
   assembly,
   litBoard,
   lampOn,
-  outlines,
   onBoardClick,
   scheme,
   resetCount,
@@ -90,10 +82,6 @@ export function Viewer3D({
   useEffect(() => {
     engineRef.current?.setLampOn(lampOn);
   }, [lampOn]);
-
-  useEffect(() => {
-    engineRef.current?.setOutlines(outlines);
-  }, [outlines]);
 
   useEffect(() => {
     engineRef.current?.setBoardClick(onBoardClick);

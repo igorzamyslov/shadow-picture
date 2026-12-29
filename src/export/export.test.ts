@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { meshBounds, meshOpenEdges, meshVolume, pieceMesh, triangleCount } from '../core/mesh';
-import { area, bounds, centroid, pointInRing } from '../core/polygon';
+import { area, bounds, centroid } from '../core/polygon';
 import { type Assembly, type Piece } from '../core/types';
 import { stringTolerance } from './guide';
-import { type BuildKitOptions, buildKit, planKit, summariseKit } from './index';
-import { toJson } from './manifest';
+import { type Shape } from './drawing';
+import { type BuildKitOptions, type KitPlan, buildKit, planKit, summariseKit } from './index';
 import {
   DEFAULT_NOTCH_DEPTH_MM,
   DEFAULT_NOTCH_WIDTH_MM,
@@ -14,8 +14,13 @@ import {
 } from './parts';
 import { type Placement, nestParts, plateMesh } from './plate';
 import { escapeXml } from './svg';
-import { templateSvg, templateTransform } from './template';
-import { enlarged, headAssembly, heartHeadMosaic, troubledAssembly } from './testAssembly';
+import {
+  enlarged,
+  guideWords,
+  headAssembly,
+  heartHeadMosaic,
+  troubledAssembly,
+} from './testAssembly';
 
 const rect = (
   id: number,
@@ -42,11 +47,12 @@ function boxesOverlap(a: Placement, b: Placement, gap: number): boolean {
   );
 }
 
-function fileText(a: Assembly, name: string, options: BuildKitOptions = {}): string {
-  const content = buildKit(a, { meshPitchMm: 4, ...options }).find((f) => f.name === name)?.content;
-  if (typeof content !== 'string') throw new Error(`no text file ${name}`);
-  return content;
-}
+const guideOf = (a: Assembly, options: BuildKitOptions = {}): string =>
+  guideWords(buildKit(a, { meshPitchMm: 4, ...options }));
+
+/** The shapes the template draws for a group. */
+const drawn = (plan: KitPlan, id: string): readonly Shape[] =>
+  plan.drawing.find((g) => g.id === id)?.shapes ?? [];
 
 describe('orientation groove', () => {
   const a = headAssembly();
@@ -84,8 +90,7 @@ describe('orientation groove', () => {
     it(`${name}: every groove faces the lamp and the template tick sits on it`, () => {
       const m = fixture();
       expect(m.pieces.length).toBeGreaterThan(5);
-      const svg = templateSvg(m.scene, planKit(m, { meshPitchMm: 4 }).drawing);
-      const toSvg = templateTransform(m.scene, 25);
+      const plan = planKit(m, { meshPitchMm: 4 });
       for (const piece of m.pieces) {
         const id = `piece ${String(piece.id)}`;
         const mark = orientationMark(m.scene, piece);
@@ -119,16 +124,11 @@ describe('orientation groove', () => {
         expect(cut, id).toBeGreaterThan(0);
         expect(cut, id).toBeLessThan(DEFAULT_NOTCH_WIDTH_MM * DEFAULT_NOTCH_DEPTH_MM * 2);
         // …and the template's tick starts at that mouth centre, pointing out.
-        const tick = new RegExp(
-          `id="piece-${String(piece.id)}"[^>]*><path [^>]*/><line x1="([\\d.]+)" y1="([\\d.]+)" x2="([\\d.]+)" y2="([\\d.]+)"[^>]*class="orientation"`,
-        ).exec(svg);
-        expect(tick, id).not.toBeNull();
-        const p0 = toSvg(mark.point);
-        const p1 = toSvg({ x: mark.point.x + mark.outward.x, y: mark.point.y + mark.outward.y });
-        const [x1, y1, x2, y2] = [1, 2, 3, 4].map((i) => Number(tick?.[i]));
-        expect(Math.hypot((x1 ?? NaN) - p0.x, (y1 ?? NaN) - p0.y), id).toBeLessThan(0.002);
+        const tick = drawn(plan, `piece-${String(piece.id)}`).find((q) => q.kind === 'line');
+        if (!tick) throw new Error(id);
+        expect(tick.a, id).toEqual(mark.point);
         expect(
-          ((x2 ?? NaN) - (x1 ?? NaN)) * (p1.x - p0.x) + ((y2 ?? NaN) - (y1 ?? NaN)) * (p1.y - p0.y),
+          (tick.b.x - tick.a.x) * mark.outward.x + (tick.b.y - tick.a.y) * mark.outward.y,
           id,
         ).toBeGreaterThan(0);
       }
@@ -144,16 +144,15 @@ describe('orientation groove', () => {
     const tiny: Piece = { ...first, id: 999, footprint: rect(999, c.x, c.y, 1, 1).footprint };
     const m: Assembly = { ...base, pieces: [...base.pieces, tiny] };
     expect(orientationMark(m.scene, tiny)).toBeNull();
-    const md = fileText(m, 'guide.md');
+    const md = guideOf(m);
     expect(md).toMatch(/^\| 999 \* \|/m);
     expect(md).toContain('Block 999 has no groove');
-    expect(planKit(m).manifest.pieces.find((p) => p.id === 999)).toMatchObject({
-      groove: false,
-      orientationMark: null,
-      placement: { point: 'nearest corner' },
-    });
-    const svg = templateSvg(m.scene, planKit(m, { meshPitchMm: 4 }).drawing);
-    expect(svg).toMatch(/id="piece-999"[^]*?class="no-groove"[^>]*>no groove/);
+    const plan = planKit(m, { meshPitchMm: 4 });
+    expect(plan.manifest.pieces.find((p) => p.id === 999)?.groove).toBe(false);
+    expect(plan.placement.find((p) => p.block === 999)?.point).toBe('nearest corner');
+    expect(drawn(plan, 'piece-999')).toContainEqual(
+      expect.objectContaining({ kind: 'text', text: 'no groove: match outline' }),
+    );
   });
 
   it('can be switched off', () => {
@@ -217,115 +216,39 @@ describe('nestParts', () => {
   });
 });
 
-describe('template.svg', () => {
+describe('the template', () => {
   const a = headAssembly();
-  const svg = templateSvg(a.scene, planKit(a, { holderDiameterMm: 32, meshPitchMm: 4 }).drawing);
+  const plan = planKit(a, { holderDiameterMm: 30, meshPitchMm: 4 });
 
-  it('is 1:1 in mm with a matching viewBox', () => {
-    const w = a.scene.board.width + 50;
-    expect(svg).toContain(`width="${String(w)}mm"`);
-    expect(svg).toContain(`viewBox="0 0 ${String(w)} ${String(a.scene.board.height + 50)}"`);
-    expect(svg).toMatch(/<g id="scale-bar"[^]*?x1="25" y1="[\d.]+" x2="125"/);
-    expect(svg).toContain('100 mm');
-  });
-
-  it('flips world +y (up) to SVG +y (down)', () => {
-    const t = templateTransform(a.scene, 25);
-    const top = t({ x: 0, y: a.scene.board.height / 2 });
-    const bottom = t({ x: 0, y: -a.scene.board.height / 2 });
-    expect(top.y).toBe(25);
-    expect(bottom.y).toBe(25 + a.scene.board.height);
-    // The highest piece's label lands nearest the top of the sheet.
-    const highest = [...a.pieces].sort(
-      (p, q) => centroid(q.footprint).y - centroid(p.footprint).y,
-    )[0];
-    if (!highest) throw new Error('fixture');
-    const label = new RegExp(
-      `<g id="piece-${String(highest.id)}"[^>]*>.*?<text x="[\\d.]+" y="([\\d.]+)"`,
-    ).exec(svg);
-    const ys = [...svg.matchAll(/<g id="piece-\d+"[^>]*>.*?<text x="[\d.]+" y="([\d.]+)"/g)].map(
-      (m) => Number(m[1]),
-    );
-    expect(Number(label?.[1])).toBe(Math.min(...ys));
-  });
-
-  it('draws every piece exactly once with its id, tick and outline', () => {
+  it('has every block once with its number, and no edges of a board', () => {
     for (const p of a.pieces) {
-      expect(svg.split(`id="piece-${String(p.id)}"`)).toHaveLength(2);
-      expect(svg).toMatch(
-        new RegExp(
-          `id="piece-${String(p.id)}"[^>]*><path d="M[^"]+Z"[^>]*/><line[^>]*class="orientation"[^>]*/><text[^>]*>${String(p.id)}</text>`,
-        ),
+      expect(plan.drawing.filter((g) => g.id === `piece-${String(p.id)}`)).toHaveLength(1);
+      expect(drawn(plan, `piece-${String(p.id)}`)).toContainEqual(
+        expect.objectContaining({ kind: 'text', text: String(p.id) }),
       );
     }
+    expect(plan.drawing).toHaveLength(a.pieces.length + 2);
   });
 
-  it('draws the lamp hole at the configured diameter, and a centre cross', () => {
-    expect(svg).toMatch(/<g id="lamp-hole"[^]*?<circle [^>]*r="16"/);
-    expect(svg).toContain('>Ø32<');
-    expect(svg).toContain('<g id="up"');
-    // There is nothing on the board to stand the gauge on: it reads from anywhere.
-    expect(svg).not.toContain('centre-ring');
+  it('has the fitting at its width, and the ring round a wide one', () => {
+    expect(drawn(plan, 'lamp-hole')).toContainEqual(
+      expect.objectContaining({ kind: 'circle', r: 15 }),
+    );
+    expect(drawn(plan, 'up').length).toBeGreaterThan(0);
+    expect(drawn(plan, 'centre-ring')).toEqual([]);
+    const wide = planKit(a, { holderDiameterMm: 32, meshPitchMm: 4 });
+    expect(drawn(wide, 'centre-ring')).toHaveLength(1);
   });
 
   it('escapes text', () => {
     expect(escapeXml(`<a & "b" 'c'>`)).toBe('&lt;a &amp; &quot;b&quot; &apos;c&apos;&gt;');
-    expect(svg).not.toMatch(/>[^<]*&(?!amp;|lt;|gt;|quot;|apos;)[^<]*</);
-  });
-});
-
-describe('manifest and instructions', () => {
-  it('assembly.json round-trips and lists every piece once with its plate', () => {
-    const a = headAssembly();
-    const plan = planKit(a);
-    const text = JSON.stringify(plan.manifest);
-    expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(toJson(plan.manifest))));
-    expect(JSON.parse(text)).toEqual(plan.manifest);
-    const ids = plan.manifest.pieces.map((p) => p.id).sort((x, y) => x - y);
-    expect(ids).toEqual(a.pieces.map((p) => p.id).sort((x, y) => x - y));
-    for (const p of plan.manifest.pieces) {
-      expect(p.plate).toBeGreaterThanOrEqual(1);
-      expect(p.maxHeightMm).toBeGreaterThan(0);
-      expect(p.rotationDeg).toBe(0);
-    }
-    expect(plan.manifest.gauge).toEqual({ way: 'low', windowHeightMm: 17.7 });
-    expect(plan.manifest.centreRing).toBeNull();
-  });
-
-  it('non-finite metrics become null rather than breaking JSON', () => {
-    const plan = planKit(troubledAssembly());
-    const parsed = JSON.parse(JSON.stringify(plan.manifest)) as {
-      metrics: { iouBeyondCluster: unknown };
-    };
-    expect(parsed.metrics.iouBeyondCluster).toBeNull();
-    expect(JSON.parse(JSON.stringify(plan.manifest))).toEqual(plan.manifest);
-  });
-
-  it('records the seed, the settings and what else the assembly says about its solve', () => {
-    const project = {
-      settings: { gapMm: 1, threshold: 'auto' },
-      seed: 42,
-      pictures: { target: 'data:,x' },
-    };
-    const reasons = [{ code: 'lamp-off-picture' }] as const;
-    const solved = { ...headAssembly(), reasons };
-    const { manifest } = planKit(solved, { project, meshPitchMm: 4 });
-    expect(manifest).toMatchObject({
-      seed: 42,
-      settings: project.settings,
-      clusterSize: solved.clusterSize,
-      solve: { reasons: [{ code: 'lamp-off-picture' }] },
-    });
-    // The raster behind the figures is not a solve option.
-    expect(JSON.stringify(manifest.solve)).not.toContain('shadow');
-    expect(planKit(solved, { meshPitchMm: 4 }).manifest.seed).toBeNull();
   });
 });
 
 describe('the guide', () => {
-  it('says every reported problem in plain words, and keeps the raw notes in assembly.json', () => {
+  it('says every reported problem in plain words, and none of the raw notes', () => {
     const a = troubledAssembly();
-    const md = fileText(a, 'guide.md');
+    const md = guideOf(a);
     expect(md).toContain('## Good to know');
     expect(md).toContain('A little of the outline has no block to draw it');
     expect(md).toContain('1 detail of the picture stays lit');
@@ -333,20 +256,19 @@ describe('the guide', () => {
     expect(md).toContain('4.2 % of the silhouette sticks out');
     expect(md).not.toContain('a <note>');
     expect(md).not.toContain('no chip fits');
-    expect(fileText(a, 'assembly.json')).toContain('no chip fits this feature');
-    expect(fileText(headAssembly(), 'guide.md')).not.toContain('Good to know');
+    expect(guideOf(headAssembly())).not.toContain('Good to know');
   });
 
   it('puts the lamp before the blocks, and sends the builder to the app, not to a formula', () => {
-    const md = fileText(headAssembly(), 'guide.md');
+    const md = guideOf(headAssembly());
     const order = [
       'Print the gauge',
-      'Cut the lamp hole',
+      'Choose which way is up',
       'Measure the light',
       'Check the height in the app',
       'Print the blocks',
       'Mark where the blocks go',
-      'Glue the blocks',
+      'Fix the blocks',
       'Check the shadow',
     ].map((s, i) => md.indexOf(`### Step ${String(i + 1)}. ${s}`));
     expect(Math.min(...order)).toBeGreaterThan(0);
@@ -362,17 +284,20 @@ describe('the guide', () => {
       ...base,
       scene: { ...base.scene, lamp: { ...base.scene.lamp, heightMm: 260 } },
     };
-    const md = fileText(tall, 'guide.md');
-    expect(md).toContain('### Step 1. Cut the lamp hole');
+    const md = guideOf(tall);
+    expect(md).toContain('### Step 1. Mark the middle of the lamp');
+    expect(md).toContain('in "Height of the light"');
     expect(md).not.toContain('Print the gauge');
     expect(md).toContain('260 mm, within 7 mm');
   });
 
-  it('for a wall or ceiling speaks of no board, no hole and no holder from behind', () => {
+  it('is one guide for a wall, a ceiling and a board, with the ring round a wide fitting', () => {
     const a = headAssembly();
-    const options = { mounting: 'surface', holderDiameterMm: 100 } as const;
-    const md = fileText(a, 'guide.md', options);
-    expect(md).not.toMatch(/\bboard\b|\bhole\b|from behind|\bglue\b/i);
+    const options = { holderDiameterMm: 100 };
+    const md = guideOf(a, options);
+    expect(md).toContain('### Building on a board? First cut its hole');
+    expect(md).toContain('Cut the hole 100 mm wide');
+    expect(md).toContain('what holds the blocks carries weight over people');
     const order = [
       'Print the gauge and the ring',
       'Put the ring round the lamp',
@@ -388,22 +313,16 @@ describe('the guide', () => {
     expect(md.indexOf(paper)).toBeGreaterThan(0);
     // This small picture stands almost wholly where the ring lies; a big one does not.
     expect(md.indexOf(paper)).toBeLessThan(md.indexOf(tape));
-    const big = fileText(enlarged(5), 'guide.md', { ...options, meshPitchMm: 50 });
+    const big = guideOf(enlarged(5), { ...options, meshPitchMm: 50 });
     expect(big.indexOf(tape)).toBeGreaterThan(0);
     expect(big.indexOf(tape)).toBeLessThan(big.indexOf(paper));
     expect(big).not.toMatch(/from the middle of the (?:lamp|fitting|socket)/);
     expect(big).toContain('`template.pdf` is optional');
     expect(md).not.toContain('is optional');
     expect(md).toContain('At most 100 mm wide');
-    const { manifest, drawing } = planKit(a, { ...options, meshPitchMm: 4 });
+    const { manifest } = planKit(a, { ...options, meshPitchMm: 4 });
     const heaviest = manifest.pieces.reduce((m, p) => (p.massGrams > m.massGrams ? p : m));
     expect(md).toContain(`The heaviest block is number ${String(heaviest.id)}`);
-    expect(manifest).toMatchObject({ mounting: 'surface', lampHole: { diameterMm: 100 } });
-    // The drawings: no edges of a board, and a fitting where the hole was.
-    expect(drawing.some((g) => g.id === 'board')).toBe(false);
-    const svg = fileText(a, 'template.svg', options);
-    expect(svg).toContain('>fitting<');
-    expect(svg.replace(/id="[^"]*"/g, '')).not.toMatch(/\bboard\b|\bhole\b/i);
   });
 
   it('shares the filament out over the blocks, so that their weights add up to the total', () => {
@@ -419,32 +338,36 @@ describe('the guide', () => {
     expect(stringTolerance(250, 250)).toBe(2);
     expect(stringTolerance(2300, 573)).toBe(5);
     expect(stringTolerance(4600, 573)).toBe(9);
-    const md = fileText(enlarged(20), 'guide.md', { meshPitchMm: 200 });
+    const md = guideOf(enlarged(20), { meshPitchMm: 200 });
     expect(md).not.toContain('0.5 mm on');
     expect(md).toMatch(/Blocks: within \d+ mm with the string, or \d+ mm with paper/);
     expect(md).toContain('the most care with the outermost blocks');
   });
 
   it('splits a job of many plates into batches, and asks for a brighter bulb over it', () => {
-    const big = fileText(enlarged(20), 'guide.md', { meshPitchMm: 200, mounting: 'surface' });
+    const big = guideOf(enlarged(20), { meshPitchMm: 200 });
     expect(big).toContain('### Work in batches');
     expect(big).toContain('an ordinary bulb looks dim');
-    const small = fileText(headAssembly(), 'guide.md');
+    // In the order of the plates, which are printed and fixed one after another.
+    const plates = [...big.matchAll(/^\| \d+ \| (\d+) \|/gm)].map((m) => Number(m[1]));
+    expect(plates.length).toBeGreaterThan(5);
+    expect(plates).toEqual([...plates].sort((p, q) => p - q));
+    const small = guideOf(headAssembly());
     expect(small).not.toMatch(/batches|looks dim/);
   });
 
-  it('lists every block, in both formats', () => {
+  it('lists every block, and draws every plate with its numbers', () => {
     const a = headAssembly();
-    const md = fileText(a, 'guide.md');
-    const html = fileText(a, 'guide.html');
-    for (const p of a.pieces) {
-      expect(md).toMatch(new RegExp(`^\\| ${String(p.id)} \\|`, 'm'));
-      expect(html).toContain(`<tr><td>${String(p.id)}</td>`);
-    }
+    const md = guideOf(a);
+    for (const p of a.pieces) expect(md).toMatch(new RegExp(`^\\| ${String(p.id)} \\|`, 'm'));
+    const { nesting } = planKit(a, { meshPitchMm: 4 });
+    for (let plate = 1; plate <= nesting.plateCount; plate++)
+      expect(md).toMatch(new RegExp(`Plate ${String(plate)}[.,]`));
   });
 
   it('guide.html stands alone: nothing to fetch, no markup left over', () => {
-    const html = fileText(headAssembly(), 'guide.html');
+    const files = buildKit(headAssembly(), { meshPitchMm: 4 });
+    const html = files.find((f) => f.name === 'guide.html')?.content as string;
     expect(html).toMatch(/^<!doctype html>/);
     expect(html).not.toMatch(/<link|<script|<img|url\(|https?:/);
     expect(html).toContain('@page');
@@ -460,7 +383,7 @@ describe('the guide', () => {
     for (const options of [{}, { project }]) {
       const files = buildKit(headAssembly(), { meshPitchMm: 4, ...options });
       const names = new Set(files.map((f) => f.name));
-      const md = files.find((f) => f.name === 'guide.md')?.content as string;
+      const md = guideWords(files);
       for (const [, name] of md.matchAll(/`([\w-]+\.\w+)`/g)) expect(names, name).toContain(name);
       expect(names.has('project.json')).toBe('project' in options);
     }
@@ -488,24 +411,16 @@ describe('kit problems', () => {
 describe('buildKit', () => {
   const a: Assembly = headAssembly();
   const files = buildKit(a, { bed: { widthMm: 120, depthMm: 120 } });
-  const byName = new Map(files.map((f) => [f.name, f]));
 
-  it('emits plates, plate maps, template and the manifest, and the gauge where it fits', () => {
+  it('has only what is printed, read or opened again', () => {
     const plates = files.filter((f) => /^plate-\d+\.stl$/.test(f.name));
     expect(plates.length).toBeGreaterThan(1);
-    expect(files.filter((f) => /^plate-\d+\.svg$/.test(f.name))).toHaveLength(plates.length);
-    for (const name of [
+    expect(files.filter((f) => !plates.includes(f)).map((f) => f.name)).toEqual([
       'guide.html',
-      'guide.md',
       'template.pdf',
-      'template.svg',
-      'placement.csv',
-      'assembly.json',
-    ])
-      expect(byName.has(name), name).toBe(true);
+    ]);
     // Too small a bed for the gauge: the guide says to measure by hand.
-    expect(byName.has('lamp-gauge.stl')).toBe(false);
-    expect(byName.get('guide.md')?.content).toContain('it would not fit your printer');
+    expect(guideWords(files)).toContain('it would not fit your printer');
     expect(buildKit(a, { meshPitchMm: 4 }).map((f) => f.name)).toContain('lamp-gauge.stl');
   });
 
@@ -531,22 +446,5 @@ describe('buildKit', () => {
     let parts = 0;
     for (const m of plan.meshes.values()) parts += triangleCount(m);
     expect(total).toBe(parts);
-  });
-
-  it('places every part on its plate where the manifest says', () => {
-    const manifest = JSON.parse(byName.get('assembly.json')?.content as string) as ReturnType<
-      typeof planKit
-    >['manifest'];
-    for (const p of manifest.pieces) {
-      const piece = a.pieces.find((q) => q.id === p.id);
-      if (!piece) throw new Error('lost');
-      const c = centroid(piece.footprint);
-      expect(c.x + p.plateOffset.x).toBeCloseTo(p.platePosition.x, 0);
-      const moved = piece.footprint.map((q) => ({
-        x: q.x + p.plateOffset.x,
-        y: q.y + p.plateOffset.y,
-      }));
-      expect(pointInRing(moved, { x: p.platePosition.x, y: p.platePosition.y })).toBe(true);
-    }
   });
 });
