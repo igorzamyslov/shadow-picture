@@ -9,7 +9,7 @@ New entries go under "Unreleased" until a version is cut.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-28
+## [0.2.0] - 2026-12-29
 
 ### Added
 
