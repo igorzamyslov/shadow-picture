@@ -34,6 +34,9 @@ export type PaperSetting = 'a4' | 'letter';
 /** A board the lamp pokes through, or a wall or ceiling with a lamp fitting on it. */
 export type MountingSetting = 'board' | 'surface';
 
+/** What puts the blocks in their places: a printed base, stencils, or the paper template. */
+export type PlacingSetting = 'base' | 'stencil' | 'paper';
+
 export interface Settings {
   readonly pieces: number;
   /** From the most compact (0) to the most spread (1) the picture's size allows. */
@@ -55,6 +58,8 @@ export interface Settings {
   /** The person has not said how far apart the blocks should be. */
   readonly autoGap: boolean;
   readonly tileStyle: TileStyleSetting;
+  /** Changes what the kit holds, and no block. */
+  readonly placing: PlacingSetting;
   readonly autoLamp: boolean;
   readonly lampX: number;
   readonly lampY: number;
@@ -81,6 +86,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gapMm: DEFAULT_GAP_MM,
   autoGap: true,
   tileStyle: 'shards',
+  placing: 'base',
   autoLamp: true,
   lampX: 0,
   lampY: 0,
@@ -220,6 +226,7 @@ export function silhouetteCluster(s: Omit<Settings, 'seed'>): number {
 export const MORE_OPTIONS: readonly (keyof Design)[] = [
   'autoGap',
   'tileStyle',
+  'placing',
   'autoHeight',
   'glassDiameterMm',
   'emitterLateralMm',

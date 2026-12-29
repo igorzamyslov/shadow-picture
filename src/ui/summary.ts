@@ -8,6 +8,7 @@
  */
 
 import { type KitSummary } from '../export/index';
+import { placingRows } from './placingWords';
 import { minLampHeight, socketRadius } from '../core/scene';
 import { clusterRange, pictureRadius } from '../core/sizes';
 import { type SolveInputError } from '../core/solve';
@@ -304,10 +305,11 @@ export function bigPrint(
 
 /** What the kit will hold, once it is counted, for the end of the details. */
 export function printRows(
-  kit: Pick<KitSummary, 'plates' | 'templatePages' | 'paper'>,
+  kit: Pick<KitSummary, 'plates' | 'placing' | 'templatePages' | 'paper'>,
 ): readonly DetailRow[] {
   return [
     { label: 'Print plates', value: String(kit.plates) },
+    ...placingRows(kit).map(([label, value]) => ({ label, value })),
     {
       label: 'Template',
       value: `${count(kit.templatePages, 'page')} of ${PAPER_NAMES[kit.paper]}`,

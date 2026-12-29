@@ -631,7 +631,7 @@ export function heightfieldPrism(
   if (pts.length < 3 || Math.abs(signedArea(pts)) < 1e-9) return new MeshBuilder().build();
   const cut =
     (options.radial ? planRays(pts, options.radial, pitch, heightAt) : undefined) ??
-    planSlabs(pts, pitch, heightAt);
+    planSlabs([pts], pitch, heightAt);
   const slabs = cutSlabs(cut.frame, cut.edges);
   const lattice = new PostLattice(cut.frame, slabs, pitch, heightAt);
   const top = topFacets(slabs.trapezoids, lattice);
@@ -642,18 +642,19 @@ export function heightfieldPrism(
 
 /** Horizontal lines at every vertex y, plus grid lines not hugging a vertex y (slivers). */
 function planSlabs(
-  pts: readonly Vec2[],
+  rings: readonly (readonly Vec2[])[],
   pitch: number,
   heightAt: (x: number, y: number) => number,
 ): { frame: Frame; edges: Edge[] } {
   const edges: Edge[] = [];
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % pts.length];
-    if (a && b) edges.push({ a, b, i: edges.length, sa: a.y, sb: b.y, ta: a.x, tb: b.x });
-  }
+  for (const pts of rings)
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      if (a && b) edges.push({ a, b, i: edges.length, sa: a.y, sb: b.y, ta: a.x, tb: b.x });
+    }
   const vertexYs = uniqueSorted(
-    pts.map((p) => p.y),
+    rings.flatMap((pts) => pts.map((p) => p.y)),
     0,
   );
   const minY = vertexYs[0] ?? 0;
@@ -942,6 +943,25 @@ function lowerUnderCeiling(
 export function prismMesh(ring: Ring, height: number, options: PrismOptions = {}): TriangleMesh {
   // A flat top needs no interior samples; a pitch beyond the ring skips them.
   return heightfieldPrism(ring, () => height, { pitchMm: options.pitchMm ?? 1e6 });
+}
+
+/**
+ * A flat plate from `z0` up to `z1` with any outline: the outer boundaries
+ * counter-clockwise, its holes clockwise, none touching another.
+ */
+export function regionMesh(rings: readonly Ring[], z0: number, z1: number): TriangleMesh {
+  const height = (): number => 1;
+  const snapped = rings.map((ring) => {
+    const pts = cleanRing(ring);
+    return signedArea(ring) < 0 ? pts.reverse() : pts;
+  });
+  const cut = planSlabs(snapped, 1e6, height);
+  const slabs = cutSlabs(cut.frame, cut.edges);
+  const lattice = new PostLattice(cut.frame, slabs, 1e6, height);
+  const flat = closeSolid(topFacets(slabs.trapezoids, lattice), wallQuads(cut.edges, lattice));
+  const positions = Float32Array.from(flat.positions);
+  for (let i = 2; i < positions.length; i += 3) positions[i] = positions[i] === 0 ? z0 : z1;
+  return { positions, normals: flat.normals };
 }
 
 /**

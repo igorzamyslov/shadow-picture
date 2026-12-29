@@ -32,6 +32,18 @@ describe('a project file', () => {
     expect(opened.silhouette).toBeNull();
   });
 
+  it('carries how the blocks are placed; a kit from before that choice opens with the usual one', () => {
+    for (const placing of ['base', 'stencil', 'paper'] as const) {
+      const made = makeProject(changeSettings(settings, { placing }), picture, null);
+      expect(parseProject(JSON.stringify(made)).settings.placing).toBe(placing);
+    }
+    const { placing: _placing, ...before } = settings;
+    const old = JSON.stringify({ ...project, settings: before });
+    expect(parseProject(old).settings).toEqual(settings);
+    const odd = JSON.stringify({ ...project, settings: { ...before, placing: 'magnets' } });
+    expect(parseProject(odd).settings.placing).toBe('base');
+  });
+
   it('is found in the kit, whatever the folder is called, and read on its own', async () => {
     const inZip = await readProjectFile(kit('cat-shadow-kit/project.json', written));
     expect(inZip).toEqual(parseProject(written));

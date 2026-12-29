@@ -24,7 +24,7 @@ const PAINT_MS = 30;
 /** What the kit is printed on, for the summary and the files alike. */
 function printOptions(
   assembly: Assembly,
-  s: Printer & Pick<Settings, 'mounting' | 'fittingMm'>,
+  s: Printer & Pick<Settings, 'mounting' | 'fittingMm' | 'placing'>,
 ): BuildKitOptions {
   return {
     // A large picture needs no finer mesh than its own detail, and its files would be huge.
@@ -32,6 +32,7 @@ function printOptions(
     bed: { widthMm: s.bedWidthMm, depthMm: s.bedDepthMm, heightMm: s.bedHeightMm },
     paper: s.paper,
     mounting: s.mounting,
+    placing: s.placing,
     ...(s.mounting === 'surface' ? { holderDiameterMm: s.fittingMm } : {}),
   };
 }
@@ -92,7 +93,7 @@ export interface KitBuild {
 /** `current` is the result of what the page holds now, or null while there is none. */
 export function useKitBuild(current: Assembly | null, work: Work, settings: Settings): KitBuild {
   const { picture } = work;
-  const { bedWidthMm, bedDepthMm, bedHeightMm, paper, mounting, fittingMm } = settings;
+  const { bedWidthMm, bedDepthMm, bedHeightMm, paper, mounting, fittingMm, placing } = settings;
   const [kitFor, setKitFor] = useState<KitBuild['kitFor']>(null);
   const [kitSummary, setKitSummary] = useState<KitBuild['kitSummary']>(null);
   const [counted, setCounted] = useState<KitBuild['counted']>(null);
@@ -120,6 +121,7 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
           paper,
           mounting,
           fittingMm,
+          placing,
         });
         setCounted({ for: countable, kit: kit.summariseKit(countable, print) });
       };
@@ -130,7 +132,7 @@ export function useKitBuild(current: Assembly | null, work: Work, settings: Sett
       wanted = false;
       clearTimeout(t);
     };
-  }, [countable, bedWidthMm, bedDepthMm, bedHeightMm, paper, mounting, fittingMm]);
+  }, [countable, bedWidthMm, bedDepthMm, bedHeightMm, paper, mounting, fittingMm, placing]);
 
   const openDownload = (): void => {
     if (!current) return;

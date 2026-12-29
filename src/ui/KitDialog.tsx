@@ -8,6 +8,7 @@ import { type BlockTooBig, type KitProblem, type KitSummary } from '../export/in
 import { Button, IconButton } from './kit/Button';
 import { Dialog } from './kit/Dialog';
 import { Notice } from './kit/Notice';
+import { noPlacingText, noPlacingTitle, placingRows } from './placingWords';
 import { type BigPrint } from './summary';
 import { type NoteAction } from './reasonNotes';
 import { PAPER_NAMES, count, weight } from './words';
@@ -56,13 +57,17 @@ export function KitDialog({
   useEffect(() => {
     titleRef.current?.focus();
   }, []);
+  const placing = summary?.placing;
   const rows: readonly (readonly [string, string])[] = summary
     ? [
         ['Blocks', String(summary.blocks)],
         ['Print plates', `${String(summary.plates)}, for a printer of ${size(summary.bedMm)}`],
+        ...placingRows(summary),
         ['Filament', `about ${weight(summary.filamentGrams)}`],
         [
-          'Template to place them by',
+          summary.placing.way === 'paper'
+            ? 'Template to place them by'
+            : 'Paper template, in case you need it',
           `${count(summary.templatePages, 'page')}, ${PAPER_NAMES[summary.paper]}`,
         ],
       ]
@@ -104,6 +109,11 @@ export function KitDialog({
             </div>
           ))}
         </dl>
+      )}
+      {placing?.no && placing.asked !== 'paper' && (
+        <Notice tone="info" title={noPlacingTitle(placing.asked)}>
+          {noPlacingText(placing.no)}
+        </Notice>
       )}
       {summary && big && (
         <Notice
