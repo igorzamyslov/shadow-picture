@@ -38,6 +38,8 @@ printer. Bulbs with long LED strips blur the picture.
   anywhere beside the lit lamp. Three numbers read off it tell how high the light is, two more how
   wide it glows. One gauge does for any light from 3 to 25 cm out, with no ruler and without
   knowing where the middle of the lamp is.
+- **Puts the blocks in their places.** They come standing on a thin base, in sections that lock
+  together where the bed is small. Or print stencils to glue them through, or use paper.
 - **Silhouettes.** Give a second picture and the blocks themselves form it with the lamp off, while
   their shadow still draws the first.
 - **Pictures are prepared for you.** The app finds what counts as dark, turns light-on-dark
@@ -61,6 +63,8 @@ printer. Bulbs with long LED strips blur the picture.
 | `lamp-gauge.stl`             | A small gauge that measures the lamp, for a light 3 to 25 cm out             |
 | `centre-ring-N.stl`          | Wall or ceiling: a ring round the fitting that finds the middle of the light |
 | `plate-N.stl`, `plate-N.svg` | The blocks laid out on print beds, no supports; which block is which on each |
+| `base-N.stl`                 | The blocks on a thin base, in sections that fit the bed (in place of plates) |
+| `stencil-N.stl`              | If you choose stencils: frames with a hole for every block, to lift off      |
 | `template.pdf`               | The places of the blocks at full size, on A4 or Letter pages                 |
 | `template.svg`               | The same on one sheet                                                        |
 | `placement.csv`              | Angle, distance, plate and weight of every block                             |
