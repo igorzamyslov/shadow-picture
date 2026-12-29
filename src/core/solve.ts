@@ -224,6 +224,8 @@ const NOTHING_CAST: Metrics = {
   runCoverage: [],
   outlineErrorMeanMm: 0,
   outlineErrorP95Mm: 0,
+  edgeSoftnessMm: 0,
+  edgeSoftnessP90Mm: 0,
   spill: 0,
   iouBeyondCluster: 0,
   coverageBeyondCluster: 0,

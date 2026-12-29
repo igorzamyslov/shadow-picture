@@ -94,6 +94,8 @@ const zeroMetrics: Metrics = {
   runCoverage: [{ run: 1, bins: 700, binsCovered: 690, targetMm2: 15000, darkFraction: 0.93 }],
   outlineErrorMeanMm: 1.1,
   outlineErrorP95Mm: 3.2,
+  edgeSoftnessMm: 8,
+  edgeSoftnessP90Mm: 13,
   spill: 0.02,
   iouBeyondCluster: Number.NaN,
   coverageBeyondCluster: 0.95,

@@ -156,6 +156,9 @@ export interface Metrics {
   /** |R_shadow(θ) − b(θ)| over first-run bins, mm. */
   readonly outlineErrorMeanMm: number;
   readonly outlineErrorP95Mm: number;
+  /** Width over which the shadow fades at the picture's outline (`softness.ts`), mm: mean, and what nine tenths of it stay under. */
+  readonly edgeSoftnessMm: number;
+  readonly edgeSoftnessP90Mm: number;
   /** Dark area outside the target, as a fraction of the target beyond the cluster. */
   readonly spill: number;
   readonly iouBeyondCluster: number;

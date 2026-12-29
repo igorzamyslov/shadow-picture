@@ -26,6 +26,8 @@ const METRICS: Metrics = {
   runCoverage: [],
   outlineErrorMeanMm: 0.57,
   outlineErrorP95Mm: 1.45,
+  edgeSoftnessMm: 9,
+  edgeSoftnessP90Mm: 14,
   spill: 0.02,
   iouBeyondCluster: 0.967,
   coverageBeyondCluster: 0.98,
@@ -363,5 +365,15 @@ describe('failureWords', () => {
       'remove-silhouette',
       'retry',
     ]);
+  });
+});
+
+describe('how soft the edge is', () => {
+  const line = (edgeSoftnessMm: number): string =>
+    summarise(assembly({ edgeSoftnessMm }), AUTO).line;
+
+  it('is said only where it takes away from the picture', () => {
+    expect(line(9)).not.toContain('soft');
+    expect(line(24)).toContain("The shadow's edge is soft, about 24 mm wide.");
   });
 });

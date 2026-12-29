@@ -11,6 +11,7 @@ import { type Heightfield } from './heightfield';
 import { perimeter } from './polygon';
 import { binOfDirection, percentile } from './profile';
 import { type Field, type Mask, createMask, distanceTransform, resampleMask } from './raster';
+import { edgeSoftness } from './softness';
 import { type Metrics, type Piece, type PolarProfile, type RunCoverage, type Scene } from './types';
 
 /** Rim chips sit at ρ·b·(1 ± 15 %); the cluster zone is its outer bound. */
@@ -133,7 +134,9 @@ export function computeMetrics(input: MetricsInput): ScoredMetrics {
     }
   }
 
-  const errs = outlineErrors(profile, hf, field, target);
+  const edge = target && signedEdgeDistance(target);
+  const errs = outlineErrors(profile, hf, field, edge);
+  const softness = target && edge ? edgeSoftness(grid, field, target, edge) : null;
   const runCoverage: RunCoverage[] = [];
   for (let k = 0; k < stride; k++) {
     let present = 0;
@@ -187,6 +190,8 @@ export function computeMetrics(input: MetricsInput): ScoredMetrics {
     runCoverage,
     outlineErrorMeanMm: errs.length > 0 ? errs.reduce((s, e) => s + e, 0) / errs.length : 0,
     outlineErrorP95Mm: errs.length > 0 ? percentile(errs, 95) : 0,
+    edgeSoftnessMm: softness?.meanMm ?? 0,
+    edgeSoftnessP90Mm: softness?.p90Mm ?? 0,
     spill: tOut > 0 ? spill / tOut : 0,
     iouBeyondCluster: unionOut > 0 ? dOut / unionOut : 1,
     coverageBeyondCluster: tOut > 0 ? dOut / tOut : 1,
@@ -213,7 +218,7 @@ function onGrid(mask: Mask, width: number, height: number): Mask {
  * negative inside. The edge lies half a pixel beyond the last pixel centre on
  * either side, so the field interpolates linearly across it.
  */
-function signedEdgeDistance(target: Mask): Float64Array {
+export function signedEdgeDistance(target: Mask): Float64Array {
   const outside = createMask(target.width, target.height);
   for (let i = 0; i < outside.data.length; i++) outside.data[i] = target.data[i] === 1 ? 0 : 1;
   const din = distanceTransform(target);
@@ -236,15 +241,15 @@ function signedEdgeDistance(target: Mask): Float64Array {
 /**
  * Per bin with a target run, where the simulated shadow (≥ 50 %) actually
  * ends along the ray, and how far that is from the outline: from the
- * nearest edge of `target` when given (the user's picture), else from `b₁`
- * of the profile. The march starts just past the outermost footprint so a
- * lit gap inside the cluster does not count as the outline.
+ * nearest edge of the user's picture when `sd`, its `signedEdgeDistance` on the
+ * same grid, is given, else from `b₁` of the profile. The march starts just past
+ * the outermost footprint so a lit gap inside the cluster does not count as the outline.
  */
 export function outlineErrors(
   profile: PolarProfile,
   hf: Heightfield,
   field: Field,
-  target?: Mask,
+  sd?: Float64Array,
 ): number[] {
   const { grid } = hf;
   const px = grid.board.width / grid.width;
@@ -259,7 +264,6 @@ export function outlineErrors(
     const i = iy * grid.width + ix;
     return { inb: true, dark: (field.data[i] ?? 0) >= 0.5, foot: (hf.ids[i] ?? -1) >= 0 };
   };
-  const sd = target ? signedEdgeDistance(onGrid(target, grid.width, grid.height)) : undefined;
   /** |signed distance| to the target edge at a world point, bilinear between pixel centres. */
   const edgeDistance = (x: number, y: number): number => {
     if (!sd) return 0;

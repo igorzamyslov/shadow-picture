@@ -257,6 +257,19 @@ export function bigPrint(
   };
 }
 
+/**
+ * From this share of the longer side on a soft edge is worth a word. The examples and silhouettes
+ * the app sizes itself have 2 to 5 %; a silhouette held small has 5 to 9 %.
+ */
+const SOFT_EDGE = 0.05;
+
+function edgeWords({ scene: { board }, metrics }: Assembly): string {
+  const soft = metrics.edgeSoftnessMm;
+  return soft < SOFT_EDGE * Math.max(board.width, board.height)
+    ? ''
+    : ` The shadow's edge is soft, about ${mm(soft)} wide.`;
+}
+
 export interface SummaryInputs {
   /** False when the person placed the lamp. */
   readonly autoLamp: boolean;
@@ -281,7 +294,7 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
   const cost = big ? { cost: big.cost } : {};
   const plates = inputs.plates === null ? '' : ` · ${count(inputs.plates, 'plate')}`;
   const takes = big ? '' : `${plates} · about ${weight(m.filamentGrams)} of filament`;
-  const built = `${count(m.pieces, 'block')}${takes}. Light between the blocks near the lamp is normal.`;
+  const built = `${count(m.pieces, 'block')}${takes}.${edgeWords(a)} Light between the blocks near the lamp is normal.`;
   if (m.pieces === 0) {
     return {
       tone: 'warn',
