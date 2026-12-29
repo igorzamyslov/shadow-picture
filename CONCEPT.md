@@ -310,18 +310,24 @@ its own outline.
 One part for every lamp: two plates, 169 × 89 and 169 × 50 mm, joined to an L. One lies on
 the surface with its scales up, the other stands toward the lamp with small windows in it.
 A window at height `h` under a light at `L` throws its spot sideways by `M = L/(L − h)`,
-whatever the distance and direction of the lamp. The outer windows of a line are 76 or
-82 mm apart, so the left and the right reading give `M`, and `M` gives `L`. Their
-difference is `2·(M − 1)·y` for a lamp `y` off the gauge's middle line: equal readings find
-the axis. The middle window is a pinhole camera: its spot is `M·window + (M − 1)·glow` wide.
+whatever the distance and direction of the lamp. The outer windows of a line are 75 or
+80 mm apart, so the spots' spread gives `M`, and `M` gives `L`. A lamp `y` off the gauge's
+middle line pushes all three by `(M − 1)·y`, which finds the axis. The middle window is a pinhole camera: its spot is `M·window + (M − 1)·glow` wide.
 
-**Lines.** A window reads only lights 1.6 to 4.2 times as high as itself: lower ones throw
+**Lines.** A window reads only lights 1.6 to 4.5 times as high as itself: lower ones throw
 the outer spots off the scale, higher ones hardly move them. So there are several lines,
-each a third higher than the one before: 13.2, 17.8, 23.9, 32 and 43 mm up in the low way
-(wide plate flat), 45, 58 and 75 mm in the tall way (narrow plate flat), whose numbers are
-all 100 more. The middle window of each line stands aside by its own amount (0, 8, −15, 15,
-−8; 15, −15, 8). The outer readings say where each line's middle spot would be, and the one
-that is there names the line. Nobody has to say which line or which way it was.
+each about a third higher than the one before: 12.9, 17.7, 23.5, 32 and 42.4 mm up in the
+low way (wide plate flat), 45.1, 58.9 and 75.3 mm in the tall way (narrow plate flat), whose
+numbers are all 100 more. Nobody has to say which line or which way it was: three spots give
+`M` and `y` and leave one number over, and each line has its windows in places of its own.
+
+The places, mm left, middle and right of the middle line: low 39.8, −10.4, 35.2; 35.2, 13.7,
+39.8; 39.8, 7.4, 35.2; 35.2, −2, 39.8; 39.8, −14, 35.2; tall 41.9, −19.8, 38.1; 38.1, 3.7,
+41.9; 41.9, −5.8, 38.1. Wide side and narrow side change over from line to line, so a spot
+taken from the next line fits neither. With symmetrical outer windows only
+the middle spot tells the lines apart, and far from the lamp, where the lines spread nearly
+alike, that is too little. The places come from a random search over the ray model's sums. A
+line's own mark could also be a second middle window; three numbers proved enough.
 
 Dead ends: a wider baseline on the same plate _narrows_ what a line reads, since its spots
 start nearer the edge; and low windows alone cannot do lights over 11 cm, where one mark is
@@ -329,41 +335,47 @@ start nearer the edge; and low windows alone cannot do lights over 11 cm, where 
 
 **The ring** lies round a fitting, in two halves or, where the bed is small, in four or
 eight parts, so that it goes on with the lamp in place. On a bed of 180 mm that serves
-every fitting up to 400 mm. Each side has a tab for the notch in the gauge. With left =
-right on two sides that meet, its middle is behind the light. A loop of string round its rim
+every fitting up to 400 mm. Each side has a tab for the notch in the gauge. Once the app
+puts the lamp on the gauge's middle on two sides that meet, the ring's middle is behind the light. A loop of string round its rim
 then pulls straight out from there, and a tape butted against it measures from it.
 
 Accuracy, by a ray model of the glow, checked in a test against the shadow simulation;
 lights of 28 to 205 mm, wall 25 to 150 mm from the axis, the eye losing the spot at 7 to
 25 % of its brightest, every reading rounded and then off by up to one mark, lamp up to
-3 mm off the middle line, 28 000 readings:
+3 mm off the middle line, 15 000 readings:
 
-| wall from the lamp | height, median / p95 |
-| ------------------ | -------------------- |
-| 25 to 80 mm        | 1.0 / 3.2 %          |
-| 100 to 150 mm      | 1.8 / 4.9 %          |
+| wall from the lamp | height, median / p95 | refused |
+| ------------------ | -------------------- | ------- |
+| 25 to 80 mm        | 1.0 / 3.2 %          | 0.6 %   |
+| 100 to 150 mm      | 1.4 / 4.8 %          | 2.7 %   |
+| all                | 1.1 / 3.9 %          | 1.3 %   |
 
 | glow (wide × tall) | height, median / p95 | glow width told | its error, median |
 | ------------------ | -------------------- | --------------- | ----------------- |
-| 5 × 3 mm           | 1.0 / 3.6 %          | 12 / 8 %        | 60 to 70 %        |
-| 8 × 4 mm           | 1.0 / 3.8 %          | 40 / 28 %       | 30 %              |
-| 12 × 5 mm          | 1.3 / 4.0 %          | 67 / 55 %       | 15 to 18 %        |
-| 16 × 8 mm          | 1.7 / 4.6 %          | 83 / 74 %       | 13 to 16 %        |
+| 5 × 3 mm           | 0.9 / 3.5 %          | 16 / 8 %        | 56 %              |
+| 8 × 4 mm           | 1.0 / 3.7 %          | 42 / 29 %       | 30 %              |
+| 12 × 5 mm          | 1.1 / 3.8 %          | 71 / 60 %       | 18 to 20 %        |
+| 16 × 8 mm          | 1.5 / 4.6 %          | 84 / 79 %       | 15 %              |
 
 "Told" is for lights under 60 mm / over. Nine gauges of different sizes, each for its own
-heights, gave 0.9 / 3.2 % on the same readings and told the glow of higher lights more often
-and an 8 mm glow twice as closely: the price of one gauge. Where the width is not told, the
-app says so and keeps the one it has.
+heights, gave 0.9 / 3.2 % and told the glow of higher lights more often and an 8 mm glow
+twice as closely: the price of one gauge. Where the width is not told, the app says so and
+keeps the one it has.
+
+**Spots of two lines.** One or two of the three taken from the next line, 69 000 mixes: a
+height more than 10 % off is taken from 0.25 % of them (it was 15 % with symmetrical outer
+windows). The worst mix, a left spot from the line farther back, is at 2 %, and rare. The
+app names the spot that would fit if it came from the next line. It is the right one in two
+cases of three, so all three are to be read again.
+
+The marks are 5 mm apart and the millimetres between them are judged by eye; the model's
+one mark off either way stands for that. Marks every 2 mm take 20 minutes more to print.
 
 Limits: under 3 cm nothing lands on the scales, and a light of 3 to 4 cm needs the gauge
-within 8 to 10 cm. Up to 250 mm it stays within 5 % from close by. The left and the right
-spot may differ by 5 mm; past that the app asks to turn the gauge.
-
-**Misreadings.** The right line was named in every one of those readings. A left or right
-spot from another line is refused in over nine cases of ten. A _middle_ spot from the next
-line nearer the wall is not: half pass without the glow, one in six with it, and the height
-is then a third off. So the app names the window it takes the spot to come from, to be
-covered with a pencil: the spot goes out, or the line was wrong.
+within 8 to 10 cm. Up to 250 mm p95 is 4.2 % from close by. The lamp may be 3 mm to the
+side; past that the app says how far and to which side, and gives no height: beyond it, mixes
+pass more often (1 % at 5 mm). From far off, where one mark is over 3 % of the height, the app
+asks to move the gauge closer.
 
 What an error does to the match, head picture, solved for the wrong lamp and lit by the
 right one (400 mm at 40 mm; 3 m at 110 mm is within a point of it):
