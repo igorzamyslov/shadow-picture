@@ -4,7 +4,7 @@ import { signedEdgeDistance } from './metrics';
 import { type GridSpec, createMask, gridAtResolution, pixelToWorld } from './raster';
 import { defaultScene } from './scene';
 import { renderShadow } from './simulate';
-import { edgeSoftness } from './softness';
+import { edgeSoftness, softestPart } from './softness';
 
 const SCENE = defaultScene(1, 400);
 const { heightMm: LAMP } = SCENE.lamp;
@@ -56,5 +56,28 @@ describe('how soft the edge of a shadow is', () => {
 
   it('is unknown where the shadow ends nowhere near the outline', () => {
     expect(measured(60, 2, 170)).toBeNull();
+  });
+});
+
+describe('the softest part of a picture', () => {
+  /** A long crisp edge of 900 places at the bottom, and a head of `n` at the top, `wide` soft. */
+  const picture = (n: number, wide: number) => {
+    const places = Array.from({ length: 900 + n }, (_, i) =>
+      i < 900 ? { x: i, y: 1000 } : { x: 450 + (i - 900) / 4, y: 0 },
+    );
+    return softestPart(
+      places,
+      places.map((_, i) => (i < 900 ? 10 : wide)),
+      1000,
+    );
+  };
+
+  it('is not hidden by a long edge that is crisp', () => {
+    expect(picture(150, 80)).toBeCloseTo(80, 0);
+    expect(picture(150, 10)).toBeCloseTo(10, 5);
+  });
+
+  it('is no single stray place', () => {
+    expect(picture(5, 80)).toBeLessThan(12);
   });
 });

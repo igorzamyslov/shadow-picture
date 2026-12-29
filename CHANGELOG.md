@@ -23,6 +23,10 @@ New entries go under "Unreleased" until a version is cut.
 
 ### Changed
 
+- **A better best spot.** The app now looks at the shadow more as a person does. It no longer leaves one
+  part of the picture, such as a head, washed out while another is crisp, and it prefers the middle of a
+  silhouette that is alike left and right. Between equals it takes the one with less filament. With a silhouette
+  this can take a few seconds longer.
 - **Place the lamp on the image itself.** With "Fixed place", "More options" shows the picture in black
   and white with the lamp marked on it: click it, drag the lamp, or type the place. The silhouette has
   the same. Where the bulb cannot hide, the lamp takes the nearest place where it can. A place is typed
@@ -30,7 +34,9 @@ New entries go under "Unreleased" until a version is cut.
   or the flat view no longer moves the lamp.
 - When a silhouette leaves parts of the outline out of reach and you fixed the lamp's place, the note
   offers the best spot.
-- Kits keep the two new settings. Kits and settings from before still open and give the same blocks.
+- Kits keep the two new settings. Kits and settings from before still open, with the same size, fitting
+  and fixed lamp. Where the app chooses a place, it may choose another than before, and so cut
+  other blocks: to print more of a kit you have started, use the files in it.
 
 ## [0.2.0] - 2026-12-29
 

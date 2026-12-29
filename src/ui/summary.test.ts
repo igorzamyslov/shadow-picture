@@ -29,6 +29,7 @@ const METRICS: Metrics = {
   outlineErrorP95Mm: 1.45,
   edgeSoftnessMm: 9,
   edgeSoftnessP90Mm: 14,
+  softestPartMm: 14,
   spill: 0.02,
   iouBeyondCluster: 0.967,
   coverageBeyondCluster: 0.98,

@@ -182,10 +182,12 @@ plainly, which overstates the blur a little, and only sets the filter. The
 examples have a mean of 2 to 3 % of the longer side, up to 5 % at small sizes. A
 silhouette held small has 5 to 9 %, and from 5 % on the page says it.
 
-It decides nothing. Taking the crisper of the lamp places tried within half a
-point of the best match changed 3 of 80 results, by 4 %; always trying three
-places took half as many solves again, for an edge at least 10 % crisper in 7 of 80. A term for it in the silhouette's fit cost 0.1 to 0.3 points on average for an
-edge at most 3 % crisper.
+The mean decides nothing, and as a tie-breaker it changed next to nothing. It hides what a person
+sees first: a washed head behind a hem that is long and crisp. The **softest part** (`softestPart`,
+`softestPartMm`) does not: each place on the outline gets the mean of what is round it, over about
+8 % of the longer side, and the answer is what only a twentieth of the outline goes over. This one
+chooses the lamp's place (§5). The match itself still means what it did. Softness against the width
+of the feature it blurs was tried too and preferred the crisp hem: scallops are narrow as well.
 
 ## 5. Sizes, from a card to a ceiling (`scale.ts`, `sizes.ts`)
 
@@ -232,21 +234,37 @@ stays the same, but for a 10 m mosaic, which can lose a point or two; hairlines 
 The widest gap offered is 5 mm at 400 mm and 9 mm at 10 m; at 400 mm a mosaic
 loses 3 points of overlap by 8 mm. The same number is the mosaic's crack.
 
-**The lamp's place** (`automatic.ts`, `lampSpots`). What the picture's geometry says of a place is
-only a guess at the match, so the likeliest places are solved and the best match is kept: a result
-that works before one that does not, then the overlap. The first is `chooseLamp`'s, or for a mosaic
-the one its fit prefers and then `chooseLamp`'s; the others stand a twelfth of the longer side
-apart. A first place that matches 97 % is taken at once, three are tried from 90 %, five below it,
-and another must be 0.3 points better than the first, as much as a change of seed alone does. The
-trials use the usual number of blocks and one seed, so neither moves the lamp, and the worker
-remembers the last place, so changing them takes one solve. Before, a mosaic's fit
-knew nothing of how far a tile reaches and nothing was solved to compare. On 16 pairs of picture and
-silhouette (the examples and others) at 300 mm, 400 mm, 1 m and 3 m, the best of a 5 × 5 grid of
-fixed places beat the app's by up to 9.3 points; now by 1.05 at most, and no pair lost anything. At
-three sizes the rules were not made on, 220 mm, 600 mm and 1.8 m, that was 18.1 points and is 1.2. Five of the
-six examples take as long as before at 400 mm and all six at 1 m; a pair with a poor match takes two to
-three times as long. Coarser trial solves were tried and dropped: they saved under half the time
-and picked the wrong place too often.
+**The lamp's place** (`automatic.ts`, `worthTrying`). What the picture's geometry says of a place is
+only a guess at the shadow, so the likeliest places are solved and the best result is kept: one that
+works before one that does not, then the one worth more (`worth`), in points of the match:
+
+    match − 0.3 · softest part (% of the longer side) − 0.3 · off the axis (0 to 1) − ln(filament)
+
+The softest part is that of §4. Off the axis counts only in a silhouette that is alike left and right (its
+mirror image covers 90 % of it): a lamp in one wing looks like a mistake. A tenth less filament is a
+tenth of a point, so it settles ties. Another place must be worth 0.3 more than the first.
+
+The first place is `chooseLamp`'s; the others stand a twelfth of the longer side apart. A
+silhouette is fitted in two ways, by the reach of its blocks alone and with the softest part and
+the axis weighed as well (`weighsEdge`), up to four places each, as either may come out better. A
+result that matches 97 % with a softest part under 4.5 % is taken at once, one with 96 % and 5.5 %
+after three tries. A lamp held by hand gets the better of the two fits, so holding it where the
+app put it moves no block. The trials use the usual number of blocks and one seed, so neither moves
+the lamp, and the worker remembers the choice, so changing them takes one solve.
+
+What this mends: on a figure with a small head and a wide cloak, 1.1 m, with an emblem as the
+silhouette, the lamp went in the emblem's wing. The far wing and tail then stood up to 406 mm from
+the lamp, next to the hem, 5 mm high there, and threw a shadow 1.08 times as far, all but a print
+of the silhouette, with a 1 mm fade. The head was drawn by blocks 64 to 120 mm out, enlarged up to 7
+times, and faded over 77 mm. The match, 95.3 %, saw no fault in it; each lamp place got only one fit
+of the silhouette, and after three tries over 90 % the search stopped. Now the lamp is in the emblem's
+middle: 96.1 %, the head fades over 51 mm and the hem over 40, with 43 blocks for 57 and 13 % less filament.
+
+On 16 pairs of picture and silhouette (the examples and others) at 400 mm and 1.1 m, the best of up
+to 25 × 25 pairs of places is worth 0.6 points more than the app's at most; before, 2.3. No match fell by
+more than 0.04 points. At 300 mm, 600 mm and 1.8 m, which the rules were not made on, it is under 1 but
+for a cat on a heart at 300 mm, 2.0, which matches 82 % and is as before. Up to 1.1 m a pair with a silhouette takes 1.4
+to 6 s where it took 0.6 to 2.7; plain blocks take as long as before.
 
 **Trying again** (`automatic.ts`, `solveWell`). Two more things a person could only put right by
 trying are tried for them, in a fixed order, so the same options still give the same blocks.

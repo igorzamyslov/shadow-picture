@@ -96,6 +96,7 @@ const zeroMetrics: Metrics = {
   outlineErrorP95Mm: 3.2,
   edgeSoftnessMm: 8,
   edgeSoftnessP90Mm: 13,
+  softestPartMm: 13,
   spill: 0.02,
   iouBeyondCluster: Number.NaN,
   coverageBeyondCluster: 0.95,

@@ -75,6 +75,24 @@ export const emblem = (): Mask =>
     1,
   );
 
+/** A moth: alike left and right, broad all along, with a tail. No place in it is out of the question. */
+export const moth = (): Mask =>
+  drawn(
+    mirrored(
+      [
+        [0, 0.1],
+        [0.25, 0.25],
+        [0.48, 0.2],
+        [0.45, -0.1],
+        [0.25, -0.15],
+        [0, -0.35],
+      ],
+      300,
+    ),
+    300,
+    1,
+  );
+
 /** What the app asks for on a 1 m board, at the tests' coarser pitch. */
 export function figureOptions(withEmblem: boolean): SolveOptions {
   const base = defaultScene(1, BOARD_MM);

@@ -11,6 +11,7 @@ const asked: string[] = [];
 const solver = (o: SolveOptions): Assembly => {
   asked.push(`${String(o.pieces)}/${String(o.seed)}`);
   return {
+    scene: defaultScene(1, 400),
     status: 'ok',
     reasons: [],
     metrics: { iouBeyondCluster: 0.9 },
@@ -80,6 +81,9 @@ describe('a lamp that looks for its place', () => {
   /** Places by their x, and what the stand-in solver matches there. */
   let matches: readonly number[] = [];
   let failed: readonly number[] = [];
+  /** How soft the softest part is there, in percent of the longer side, and how much filament it takes. */
+  let soft: readonly number[] = [];
+  let grams: readonly number[] = [];
   const tried: string[] = [];
   const target = createMask(4, 4);
   const options: SolveOptions = {
@@ -100,7 +104,11 @@ describe('a lamp that looks for its place', () => {
       scene: o.scene,
       status: failed.includes(x) ? 'unsuitable' : 'ok',
       reasons: [],
-      metrics: { iouBeyondCluster: matches[x] },
+      metrics: {
+        iouBeyondCluster: matches[x],
+        softestPartMm: 4 * (soft[x] ?? 4),
+        filamentGrams: grams[x] ?? 100,
+      },
     } as unknown as Assembly;
   };
   const place = (over: Partial<SolveOptions> = {}, memory: LampMemory = {}): number =>
@@ -109,6 +117,8 @@ describe('a lamp that looks for its place', () => {
   beforeEach(() => {
     tried.length = 0;
     failed = [];
+    soft = [];
+    grams = [];
   });
 
   it('tries no other where the first matches well, and solves no more than once', () => {
@@ -117,8 +127,29 @@ describe('a lamp that looks for its place', () => {
     expect(tried).toEqual(['0: 0.5/1']);
   });
 
+  it('looks on where a part of the picture is soft, however well it matches', () => {
+    matches = [0.98, 0.975, 0.98];
+    soft = [9, 4, 9];
+    expect(place()).toBe(1);
+    expect(tried).toHaveLength(2);
+  });
+
+  it('gives up a little of the match for a crisper softest part, and no more than a little', () => {
+    matches = [0.95, 0.945, 0.94];
+    soft = [9, 5, 9];
+    expect(place()).toBe(1);
+    matches = [0.95, 0.93, 0.94];
+    expect(place()).toBe(0);
+  });
+
+  it('takes the lighter of two alike', () => {
+    matches = [0.95, 0.95];
+    grams = [1000, 600];
+    expect(place()).toBe(1);
+  });
+
   it('takes the best of three where the match is fair, of five where it is poor, and no more', () => {
-    matches = [0.92, 0.95, 0.93, 0.96];
+    matches = [0.95, 0.965, 0.955, 0.99];
     expect(place()).toBe(1);
     expect(tried).toHaveLength(3);
     tried.length = 0;
@@ -141,7 +172,7 @@ describe('a lamp that looks for its place', () => {
   });
 
   it('does not move for the number of blocks or their cut, nor look again', () => {
-    matches = [0.92, 0.95, 0.93];
+    matches = [0.92, 0.965, 0.93];
     const memory: LampMemory = {};
     expect(place({ pieces: 0.8, seed: 4 }, memory)).toBe(1);
     expect(tried).toEqual(['0: 0.5/1', '1: 0.5/1', '2: 0.5/1', '1: 0.8/4']);
@@ -152,7 +183,7 @@ describe('a lamp that looks for its place', () => {
   });
 
   it('looks again for another picture, silhouette or lamp', () => {
-    matches = [0.92, 0.95, 0.93];
+    matches = [0.92, 0.965, 0.93];
     const other = createMask(4, 4);
     other.data[5] = 1;
     const scene = defaultScene(1, 500);

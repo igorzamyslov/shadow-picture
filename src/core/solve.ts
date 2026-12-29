@@ -97,6 +97,11 @@ export interface SolveOptions {
    */
   readonly silhouetteLamp?: Vec2;
   /**
+   * Mosaic only: whether the silhouette is fitted with an eye to how soft the shadow's edge will
+   * be. Either way may come out better, so `solveWell` compares the two.
+   */
+  readonly weighsEdge?: boolean;
+  /**
    * The largest block the printer can make (the usable bed, any margin already
    * taken off). When set, no block's extent along the board's x or y nor its
    * height exceeds it; the design uses more blocks instead, whatever the
@@ -239,6 +244,7 @@ const NOTHING_CAST: Metrics = {
   outlineErrorP95Mm: 0,
   edgeSoftnessMm: 0,
   edgeSoftnessP90Mm: 0,
+  softestPartMm: 0,
   spill: 0,
   iouBeyondCluster: 0,
   coverageBeyondCluster: 0,
@@ -281,15 +287,28 @@ export function solve(options: SolveOptions): Assembly {
 /** Places nearer to each other than this share of the longer side come out alike. */
 const SPOTS_APART = 1 / 12;
 
+/** A place for the lamp and, for a mosaic, a way to fit the silhouette round it. */
+export interface Try extends Vec2 {
+  readonly weighsEdge?: boolean;
+}
+
+export const placedAt = (options: SolveOptions, { x, y, weighsEdge }: Try): SolveOptions => ({
+  ...options,
+  autoLamp: false,
+  scene: { ...options.scene, lamp: { ...options.scene.lamp, x, y } },
+  ...(weighsEdge === undefined ? {} : { weighsEdge }),
+});
+
 /**
- * Up to `count` places worth trying for the lamp, the likeliest first: the one `solve` takes by
- * itself, then others well away from it and from each other. Judged by geometry alone, which is
- * quick but only a guess at the match. Empty when no place hides the glass.
+ * What is worth trying, the likeliest first: up to `count` places for the lamp, well away from each
+ * other, or the one it is held at; with a silhouette, up to `count` for each of the two ways to fit
+ * it. Judged by geometry alone, which is quick but only a guess at the shadow. Empty when no place
+ * hides the glass.
  */
-export function lampSpots(options: SolveOptions, count: number): Vec2[] {
+export function worthTrying(options: SolveOptions, count: number): Try[] {
   const job = readOptions(options);
-  const { scene, silhouette } = options;
-  const choice = chooseLamp(job.grid, job.raw, scene);
+  const { scene, silhouette, autoLamp } = options;
+  const choice = autoLamp ? chooseLamp(job.grid, job.raw, scene) : scene.lamp;
   if (!choice) return [];
   const apart = (places: readonly Vec2[]): Vec2[] => {
     const mm = SPOTS_APART * longSide(scene.board);
@@ -297,10 +316,29 @@ export function lampSpots(options: SolveOptions, count: number): Vec2[] {
     // Where the glass hides in a small part of the picture only, they stand closer.
     return wide.length < count ? spreadOut([...wide, ...places], count, mm / 2) : wide;
   };
-  if (!silhouette) return apart([choice, ...choice.ranked]);
-  const lit = { ...scene, lamp: { ...scene.lamp, x: choice.x, y: choice.y } };
-  const { fit } = fitB({ ...job, options: { ...options, autoLamp: true } }, lit, silhouette);
-  return apart([fit.placement.lamp, choice, ...fit.ranked]);
+  if (!silhouette) return apart('ranked' in choice ? [choice, ...choice.ranked] : [choice]);
+  const fitted = (o: SolveOptions, { x, y }: Vec2): SilhouetteFit =>
+    fitB({ ...job, options: o, notes: [] }, { ...scene, lamp: { ...scene.lamp, x, y } }, silhouette)
+      .fit;
+  const ways = [false, true].map((weighsEdge) => {
+    if (!autoLamp) return [{ x: choice.x, y: choice.y, weighsEdge }];
+    const { placement, ranked } = fitted({ ...options, weighsEdge }, choice);
+    return apart([placement.lamp, choice, ...ranked]).map(({ x, y }) => ({ x, y, weighsEdge }));
+  });
+  const tries: Try[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < count; i++) {
+    for (const way of ways) {
+      const next = way[i];
+      if (!next) continue;
+      // Often the two ways come to the same.
+      const { placement } = fitted(placedAt(options, next), next);
+      const key = JSON.stringify(placement);
+      if (!seen.has(key)) tries.push(next);
+      seen.add(key);
+    }
+  }
+  return tries;
 }
 
 /** Refuse what cannot be solved at all, and clamp the dials. */
@@ -509,6 +547,7 @@ function fitB(job: Job, lit: Scene, silhouette: Mask): FittedB {
   const fit = fitSilhouette(lit, grid, raw, silhouette, {
     clusterSize: rho,
     moveLamp: options.autoLamp,
+    weighsEdge: options.weighsEdge ?? false,
     ...(options.silhouetteMaxMm === undefined ? {} : { maxSizeMm: options.silhouetteMaxMm }),
     ...(options.silhouetteLamp ? { anchor: options.silhouetteLamp } : {}),
     ...(limit ? { maxPieceMm: limit } : {}),

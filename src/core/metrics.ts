@@ -192,6 +192,7 @@ export function computeMetrics(input: MetricsInput): ScoredMetrics {
     outlineErrorP95Mm: errs.length > 0 ? percentile(errs, 95) : 0,
     edgeSoftnessMm: softness?.meanMm ?? 0,
     edgeSoftnessP90Mm: softness?.p90Mm ?? 0,
+    softestPartMm: softness?.partMm ?? 0,
     spill: tOut > 0 ? spill / tOut : 0,
     iouBeyondCluster: unionOut > 0 ? dOut / unionOut : 1,
     coverageBeyondCluster: tOut > 0 ? dOut / tOut : 1,

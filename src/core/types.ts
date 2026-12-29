@@ -161,6 +161,8 @@ export interface Metrics {
   /** Width over which the shadow fades at the picture's outline (`softness.ts`), mm: mean, and what nine tenths of it stay under. */
   readonly edgeSoftnessMm: number;
   readonly edgeSoftnessP90Mm: number;
+  /** The same in the softest part of the picture (`softestPart`), mm. */
+  readonly softestPartMm: number;
   /** Dark area outside the target, as a fraction of the target beyond the cluster. */
   readonly spill: number;
   readonly iouBeyondCluster: number;

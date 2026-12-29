@@ -13,19 +13,78 @@
 
 import { percentile } from './profile';
 import { type Field, type GridSpec, type Mask, mmPerPixel } from './raster';
+import { type Scene, type Vec2 } from './types';
 
 /** The fade is measured between these shares of the glow hidden: its tails are too faint to see. */
 const LIGHT = 0.1;
 const DARK = 0.9;
+/**
+ * How wide the edge of a shadow is that ends at `b` from the lamp and is thrown by a block that
+ * ends at `r`, mm: what `edgeSoftness` measures, from the geometry alone.
+ */
+export function expectedSoftness(lamp: Scene['lamp'], r: number, b: number): number {
+  const times = Math.max(1, b / Math.max(r, 1e-9)) - 1;
+  const across = lamp.emitterLateralMm * times;
+  const up = (lamp.emitterAxialMm * b * times) / lamp.heightMm;
+  return 0.61 * Math.sqrt(across * across + up * up);
+}
+
 /** The shadow's edge is looked for this near the outline, as a share of the longer side; farther off it is a miss, which the match counts. */
 const NEAR = 0.02;
 /** And its fade is followed this far. */
 const FAR = 0.15;
 
+/** How much of a picture a person takes in as one part, such as a head: a share of its longer side. */
+const PART = 0.08;
+
+/** How much one place on the outline counts in the part round another, `d2` being the squared distance as a share of the longer side. */
+export const partWeight = (d2: number): number => Math.exp(-d2 / (2 * PART * PART));
+
+/**
+ * How soft the edge is in the softest part of the picture. A mean along the whole outline hides a
+ * washed head behind a hem that is long and crisp. So each place gets the mean of what is round it,
+ * and the answer is what only a twentieth of the outline goes over.
+ */
+export function softestPart(
+  places: readonly Vec2[],
+  widths: ArrayLike<number>,
+  long: number,
+): number {
+  // In cells a quarter of a part wide, so a long outline takes no longer.
+  const cells = new Map<string, { x: number; y: number; n: number; sum: number }>();
+  const side = (PART * long) / 4;
+  places.forEach(({ x, y }, i) => {
+    const key = `${String(Math.floor(x / side))},${String(Math.floor(y / side))}`;
+    let cell = cells.get(key);
+    if (!cell) cells.set(key, (cell = { x: 0, y: 0, n: 0, sum: 0 }));
+    cell.x += x;
+    cell.y += y;
+    cell.n++;
+    cell.sum += widths[i] ?? 0;
+  });
+  const all = [...cells.values()].map(({ x, y, n, sum }) => ({ x: x / n, y: y / n, n, sum }));
+  const round = all.map((c) => {
+    let n = 0;
+    let sum = 0;
+    for (const o of all) {
+      const w = partWeight(((c.x - o.x) ** 2 + (c.y - o.y) ** 2) / long ** 2);
+      n += w * o.n;
+      sum += w * o.sum;
+    }
+    return { mean: sum / n, n: c.n };
+  });
+  round.sort((a, b) => b.mean - a.mean);
+  let left = 0.05 * places.length;
+  for (const { mean, n } of round) if ((left -= n) < 0) return mean;
+  return 0;
+}
+
 export interface Softness {
   /** Mean width of the fade along the outline, mm, and the width nine tenths of it stay under. */
   readonly meanMm: number;
   readonly p90Mm: number;
+  /** The same over the softest part of the picture: what a person sees first (`softestPart`). */
+  readonly partMm: number;
 }
 
 /**
@@ -55,6 +114,7 @@ export function edgeSoftness(
     );
   };
   const widths: number[] = [];
+  const places: Vec2[] = [];
   const SPAN = 2;
   for (let y = SPAN; y < h - SPAN; y++) {
     for (let x = SPAN; x < w - SPAN; x++) {
@@ -85,7 +145,9 @@ export function edgeSoftness(
       const light = crossing(LIGHT, middle, step, far);
       const dark = crossing(DARK, middle, -step, far);
       // Beside a gap or in a thin part the shadow is never full: the outer half tells.
-      if (light !== null) widths.push(dark === null ? 2 * (light - middle) : light - dark);
+      if (light === null) continue;
+      widths.push(dark === null ? 2 * (light - middle) : light - dark);
+      places.push({ x, y });
     }
   }
   if (widths.length === 0) return null;
@@ -93,5 +155,6 @@ export function edgeSoftness(
   return {
     meanMm: (mm * widths.reduce((a, b) => a + b, 0)) / widths.length,
     p90Mm: mm * percentile(widths, 90),
+    partMm: mm * softestPart(places, widths, long),
   };
 }

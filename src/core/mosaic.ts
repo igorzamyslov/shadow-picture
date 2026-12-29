@@ -38,7 +38,7 @@ import {
 import { type Rng, uniform } from './random';
 import { analyticPointShadow } from './simulate';
 import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, footprintWidth } from './rules';
-import { REFERENCE_BOARD_MM, coarseScale, lampPitchFor } from './scale';
+import { REFERENCE_BOARD_MM, coarseScale, lampPitchFor, longSide } from './scale';
 import {
   DEFAULT_LAMP_HEIGHT_MM,
   MIN_PIECE_HEIGHT_MM,
@@ -47,6 +47,7 @@ import {
   socketRadius,
 } from './scene';
 import { DEFAULT_MOSAIC_CLUSTER_SIZE, maxPieceHeight } from './sizes';
+import { expectedSoftness, partWeight } from './softness';
 import { tileSilhouette } from './tiling';
 import {
   type DroppedFeature,
@@ -411,6 +412,147 @@ function select(a: Float64Array, n: number, k: number): number {
  */
 const UNDRAWN_COST = 10;
 
+/**
+ * And for how soft the shadow's edge will be in the picture's softest part, as a share of the
+ * longer side: a head that is washed out while the hem is crisp.
+ */
+const SOFT_COST = 4.5;
+/**
+ * What it loses with the lamp at the edge of a silhouette that is alike left and right, where it
+ * looks like a mistake. Weighed with the softness it is ten times as much: that fit is only ever
+ * one of two that are solved and compared, and its part is to bring up places near the middle.
+ */
+const OFF_AXIS_COST = { plain: 0.03, weighed: 0.3 };
+/** A silhouette is alike left and right when this much of it falls on its own mirror image. */
+const ALIKE = 0.9;
+
+/** The middle of a silhouette that is alike left and right, in its pixels; null for any other. */
+function axisOf(mask: Mask): { readonly x: number; readonly half: number } | null {
+  let [x0, x1] = [mask.width, -1];
+  for (let i = 0; i < mask.data.length; i++) {
+    if (mask.data[i] !== 1) continue;
+    x0 = Math.min(x0, i % mask.width);
+    x1 = Math.max(x1, i % mask.width);
+  }
+  let both = 0;
+  let either = 0;
+  for (let y = 0; y < mask.height; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const a = mask.data[y * mask.width + x] === 1;
+      const b = mask.data[y * mask.width + x0 + x1 - x] === 1;
+      if (a && b) both++;
+      if (a || b) either++;
+    }
+  }
+  return both >= ALIKE * either && either > 0
+    ? { x: (x0 + x1 + 1) / 2, half: (x1 - x0 + 1) / 2 }
+    : null;
+}
+
+/** A silhouette as the fit looks at it: at search resolution, with the points the lamp may stand at. */
+interface ReadSilhouette {
+  readonly small: Mask;
+  /** Its pixels in one of `small`'s. */
+  readonly toOrig: number;
+  readonly depths: Float32Array;
+  readonly anchorAt: (p: Vec2) => Anchor;
+  readonly lattice: readonly Anchor[];
+  readonly axis: ReturnType<typeof axisOf>;
+}
+
+/** The same silhouette is fitted some twenty times while the best place is looked for. */
+const READ = new WeakMap<Mask, ReadSilhouette>();
+
+function readSilhouette(silhouette: Mask): ReadSilhouette {
+  const known = READ.get(silhouette);
+  if (known) return known;
+  const f = Math.min(1, FIT_PX / Math.max(silhouette.width, silhouette.height));
+  const fw = Math.max(4, Math.round(silhouette.width * f));
+  const fh = Math.max(4, Math.round(silhouette.height * f));
+  const small = f < 1 ? resampleMask(silhouette, fw, fh) : silhouette;
+  const depths = depthInside(small);
+  const depthAt = (x: number, y: number): number =>
+    depths[Math.floor(y) * small.width + Math.floor(x)] ?? 0;
+  const maxDepth = depths.reduce((a, b) => Math.max(a, b), 0);
+  if (maxDepth <= 0) throw new Error('silhouette is empty: the mosaic needs a dark shape to tile');
+  const anchorAt = ({ x, y }: Vec2): Anchor => ({
+    x,
+    y,
+    depth: depthAt(x, y),
+    rho: outerRadii(small, x, y),
+  });
+  const lattice: Anchor[] = [];
+  // About 24 steps along each side, per axis, so a thin strip
+  // (300 × 3 px) still gets a row of anchors instead of none.
+  const stepX = Math.max(1, Math.round(small.width / 24));
+  const stepY = Math.max(1, Math.round(small.height / 24));
+  for (let y = Math.min(stepY >> 1, small.height - 1); y < small.height; y += stepY) {
+    for (let x = Math.min(stepX >> 1, small.width - 1); x < small.width; x += stepX) {
+      if (depthAt(x, y) >= 0.2 * maxDepth) lattice.push(anchorAt({ x: x + 0.5, y: y + 0.5 }));
+    }
+  }
+  const read = {
+    small,
+    toOrig: silhouette.width / small.width,
+    depths,
+    anchorAt,
+    lattice,
+    axis: axisOf(small),
+  };
+  READ.set(silhouette, read);
+  return read;
+}
+
+/** How far from the middle the lamp stands in a silhouette that is alike left and right, 0 to 1; 0 in any other. */
+export function offAxis(silhouette: Mask, at: Vec2): number {
+  const axis = axisOf(silhouette);
+  return axis ? Math.min(1, Math.abs(at.x - axis.x) / axis.half) : 0;
+}
+
+/**
+ * How soft the softest part of the picture will be with B round this lamp at a scale, as a share of
+ * the board's longer side. What a part is, is the same as where the shadow is measured
+ * (`softestPart`), but the outline is taken only where the rays from the lamp first leave the
+ * picture. `every` takes one ray in so many, for a first look.
+ */
+function softPart(
+  scene: Scene,
+  lamp: LampCandidate,
+  every = 1,
+): (rho: Float64Array, s: number) => number {
+  const long = longSide(scene.board);
+  const ends = Array.from(lamp.b, (b, k) => ({
+    k,
+    b,
+    x: b * Math.cos(binAngle(FIT_BINS, k)),
+    y: b * Math.sin(binAngle(FIT_BINS, k)),
+  })).filter(({ k, b }) => b > 0 && k % every === 0);
+  // A part is many rays wide: its middle may be on every fourth.
+  const middles = ends.filter(({ k }) => k % 4 === 0);
+  const parts = middles.map((p) =>
+    ends
+      .map((q) => ({ k: q.k, w: partWeight(((p.x - q.x) ** 2 + (p.y - q.y) ** 2) / long ** 2) }))
+      .filter(({ w }) => w > 0.01),
+  );
+  const soft = new Float64Array(FIT_BINS);
+  return (rho, s) => {
+    for (const { k, b } of ends) soft[k] = expectedSoftness(scene.lamp, (rho[k] ?? 0) * s, b);
+    let most = 0;
+    for (const part of parts) {
+      let n = 0;
+      let sum = 0;
+      for (const { k, w } of part) {
+        // Where B is absent or ends at the lamp nothing is drawn, which is counted already.
+        if (!((rho[k] ?? 0) > 0)) continue;
+        n += w;
+        sum += w * (soft[k] ?? 0);
+      }
+      if (n > 0) most = Math.max(most, sum / n);
+    }
+    return Math.min(1, most / long);
+  };
+}
+
 const fitScratchQ = new Float64Array(FIT_BINS);
 const fitScratchR = new Float64Array(FIT_BINS);
 
@@ -502,6 +644,8 @@ export function fitSilhouette(
   options: {
     readonly clusterSize?: number;
     readonly moveLamp: boolean;
+    /** Whether how soft the edge will be counts (`SOFT_COST`). */
+    readonly weighsEdge?: boolean;
     /** The largest tile the printer takes: how tall one may be bounds how far it reaches. */
     readonly maxPieceMm?: PieceLimit;
     /** The most B's dark part may be across, along its longer side. */
@@ -511,6 +655,8 @@ export function fitSilhouette(
   },
 ): SilhouetteFit {
   const rho = options.clusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE;
+  const softCost = options.weighsEdge ? SOFT_COST : 0;
+  const sideCost = options.weighsEdge ? OFF_AXIS_COST.weighed : OFF_AXIS_COST.plain;
   const keepOut = keepOutRadius(scene);
   const lz = scene.lamp.heightMm;
   const tallest = maxPieceHeight(scene, options.maxPieceMm);
@@ -521,43 +667,16 @@ export function fitSilhouette(
   /** What a lamp loses per mm from the one the caller chose, so ties stay put. */
   const pullPerMm = 0.002 / unit;
 
-  // Silhouette at search resolution, aspect kept.
-  const long = Math.max(silhouette.width, silhouette.height);
-  const f = Math.min(1, FIT_PX / long);
-  const fw = Math.max(4, Math.round(silhouette.width * f));
-  const fh = Math.max(4, Math.round(silhouette.height * f));
-  const small = f < 1 ? resampleMask(silhouette, fw, fh) : silhouette;
-  const toOrig = silhouette.width / small.width;
-  const depths = depthInside(small);
-  const depthAt = (x: number, y: number): number =>
-    depths[Math.floor(y) * small.width + Math.floor(x)] ?? 0;
-  const maxDepth = depths.reduce((a, b) => Math.max(a, b), 0);
-  if (maxDepth <= 0) throw new Error('silhouette is empty: the mosaic needs a dark shape to tile');
-  const anchorAt = ({ x, y }: Vec2): Anchor => ({
-    x,
-    y,
-    depth: depthAt(x, y),
-    rho: outerRadii(small, x, y),
-  });
+  const { small, toOrig, depths, anchorAt, lattice, axis } = readSilhouette(silhouette);
   const extent = silhouetteExtent(silhouette);
   /** How far B is across at a scale, mm. */
   const across = (s: number): number => (s / toOrig) * Math.max(extent.width, extent.height);
   const { maxSizeMm } = options;
-  const anchors: Anchor[] = [];
+  let anchors = lattice;
   if (options.anchor) {
     const { width, height } = grid.board;
     const at = lampInSilhouette(silhouette, options.anchor, scene, Math.max(width, height));
-    anchors.push(anchorAt({ x: at.x / toOrig, y: at.y / toOrig }));
-  } else {
-    // A lattice of about 24 steps along each side — per axis, so a thin strip
-    // (300 × 3 px) still gets a row of anchors instead of none.
-    const stepX = Math.max(1, Math.round(small.width / 24));
-    const stepY = Math.max(1, Math.round(small.height / 24));
-    for (let y = Math.min(stepY >> 1, small.height - 1); y < small.height; y += stepY) {
-      for (let x = Math.min(stepX >> 1, small.width - 1); x < small.width; x += stepX) {
-        if (depthAt(x, y) >= 0.2 * maxDepth) anchors.push(anchorAt({ x: x + 0.5, y: y + 0.5 }));
-      }
-    }
+    anchors = [anchorAt({ x: at.x / toOrig, y: at.y / toOrig })];
   }
   // Lamp candidates on a coarse copy of the picture.
   const coarse = gridAtResolution(grid.board, lampPitchFor(grid.board));
@@ -594,6 +713,8 @@ export function fitSilhouette(
     readonly ranked: readonly LampCandidate[];
     readonly roomMm: number;
   }
+  const sideOf = ({ x }: Vec2): number =>
+    axis ? Math.min(1, Math.abs(x - axis.x) / axis.half) : 0;
   const pullOf = (lamp: LampCandidate): number =>
     pullPerMm * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y);
   /** The best of these lamps and anchors with B at a scale of `most` at the largest. */
@@ -613,8 +734,15 @@ export function fitSilhouette(
       ranked = ls
         .map((lamp) => {
           let top = Number.NEGATIVE_INFINITY;
-          for (const anchor of some) top = Math.max(top, score(lamp, anchor)?.score ?? top);
-          return { lamp, top: top - pullOf(lamp) };
+          let soft = 0;
+          for (const anchor of some) {
+            const fit = score(lamp, anchor);
+            const side = fit ? fit.score - sideCost * sideOf(anchor) : top;
+            if (!fit || side <= top) continue;
+            top = side;
+            if (softCost > 0) soft = softPart(scene, lamp, 4)(anchor.rho, fit.s);
+          }
+          return { lamp, top: top - pullOf(lamp) - softCost * soft };
         })
         .sort((a, b) => b.top - a.top)
         .map((x) => x.lamp);
@@ -623,13 +751,16 @@ export function fitSilhouette(
     let roomMm = 0;
     for (const lamp of ranked.slice(0, FIT_SHORTLIST)) {
       const pull = pullOf(lamp);
+      const soft = softPart(scene, lamp);
       // No anchor can make up for what this lamp does not see.
       if (best && UNDRAWN_COST * (lamp.visible - 1) - pull <= best.score) continue;
       for (const anchor of as) {
         const fit = score(lamp, anchor);
         if (!fit) continue;
         roomMm = Math.max(roomMm, fit.roomMm);
-        const total = fit.score - pull;
+        let total = fit.score - pull - sideCost * sideOf(anchor);
+        if (best && total <= best.score) continue;
+        if (softCost > 0) total -= softCost * soft(anchor.rho, fit.s);
         if (!best || total > best.score) best = { lamp, anchor, fit, score: total };
       }
     }
@@ -643,7 +774,7 @@ export function fitSilhouette(
     const asked = maxSizeMm / across(1);
     // Only the anchors where a B that small still hides the bulb, or its deepest point.
     const hidesAt = ({ depth }: Anchor): number => keepOut / Math.max(depth, 1e-9);
-    let within = anchors.filter((a) => hidesAt(a) <= asked);
+    let within: readonly Anchor[] = anchors.filter((a) => hidesAt(a) <= asked);
     if (within.length === 0)
       within = options.anchor
         ? anchors
