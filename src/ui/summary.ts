@@ -279,8 +279,9 @@ export function bigPrint(
   /** Null until they are counted. */
   plates: number | null,
   limit: PieceLimit | undefined,
+  /** What it takes in all, where the kit has more than the blocks in it. */
+  grams = a.metrics.filamentGrams,
 ): BigPrint | null {
-  const grams = a.metrics.filamentGrams;
   if (grams < BIG_PRINT_GRAMS && (plates ?? 0) < BIG_PRINT_PLATES) return null;
   const least = clusterRange(a.scene, pictureRadius(a.profile), limit).min;
   const wide = least < WORTH_SHRINKING * a.clusterSize;

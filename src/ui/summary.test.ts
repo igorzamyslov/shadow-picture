@@ -149,6 +149,7 @@ describe('a big print', () => {
     const usual = bigPrint(wall(0.43, 'scatter'), 40, undefined);
     expect(usual?.fix).toBeUndefined();
     expect(usual?.text).toContain('Print one plate first');
+    expect(bigPrint(wall(0.43, 'scatter', 90), 8, undefined, 149)?.cost).toContain('149 g');
     const mosaic = bigPrint(wall(0.7, 'mosaic'), 40, undefined);
     expect(mosaic?.fix?.kind).toBe('remove-silhouette');
     expect(mosaic?.text).toContain('Without the silhouette');

@@ -427,7 +427,7 @@ hand. Warping is not modelled. On a 180 mm bed, worst block in mm (paper and str
 | Horse    | 232 × 275 mm        | 4, 1.2                | 4, 1.1                  |
 
 At 1 m the base takes 5 to 12 sections, and those far out often go by the hand marks. Blocks span
-about 0.4 to 0.6 of the picture, so on a 256 mm bed 400 mm takes 1 to 3 sections and 1 m 3 to 6.
+about 0.4 to 0.6 of the picture, so on a 256 mm bed 400 mm takes 1 to 3 sections and 1 m 3 to 7.
 
 **Refused**, with the reason, and the kit is then the paper one: a block larger than the bed, more
 than 12 sections (`MOST_SECTIONS`; from about 1 to 1.5 m on a 180 mm bed), or for stencils a gap

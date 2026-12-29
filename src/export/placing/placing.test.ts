@@ -383,6 +383,32 @@ describe('what cannot be made', () => {
   });
 });
 
+describe('a picture of a metre or more', () => {
+  // Blocks far from each other: long strips, and sections that go by marks made by hand.
+  it.each(['base', 'stencil'] as const)(
+    'has marks by hand for what the joints of a %s do not hold, made before the ring is off',
+    (placing) => {
+      const kit = makeKit(enlarged(2.6), {
+        ...kitOptions(placing, 180),
+        meshPitchMm: 30,
+        mounting: 'surface',
+        holderDiameterMm: 60,
+      });
+      const { sections } = drawn(enlarged(2.6), placing, 180, {
+        mounting: 'surface',
+        holderDiameterMm: 60,
+      });
+      const { setBy } = accuracyOf(sections);
+      const md = kit.files.find((f) => f.name === 'guide.md')?.content as string;
+      const byHand = setBy.filter((s) => s === 'table').length;
+      expect(byHand).toBeGreaterThan(0);
+      expect(md.match(/goes on marks:/g) ?? []).toHaveLength(byHand);
+      expect(md.indexOf('by hand first')).toBeLessThan(md.indexOf('Then take the ring off'));
+    },
+    60_000,
+  );
+});
+
 describe('the kit', () => {
   const guideOf = (options: BuildKitOptions): { md: string; names: string[] } => {
     const { files } = makeKit(headAssembly(), { ...options, meshPitchMm: 4 });

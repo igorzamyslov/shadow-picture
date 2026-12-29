@@ -771,7 +771,15 @@ export function App(): JSX.Element {
       {kit.kitFor !== null && kit.kitFor === current && (
         <KitDialog
           summary={kit.kitSummary}
-          big={kit.kitSummary && bigPrint(kit.kitFor, kit.kitSummary.plates, usableBed(settings))}
+          big={
+            kit.kitSummary &&
+            bigPrint(
+              kit.kitFor,
+              kit.kitSummary.plates,
+              usableBed(settings),
+              kit.kitSummary.filamentGrams,
+            )
+          }
           onSmaller={(fix): void => {
             kit.closeDownload();
             runNote(fix);

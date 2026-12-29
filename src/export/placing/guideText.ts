@@ -130,10 +130,20 @@ function lineItems({ surface, ring, farthestMm, linesDrawn, drawing }: PlacedCon
 
 const isBaseDrawing = (d: Drawing): boolean => d instanceof BaseDrawing;
 
+/** The marks for sections that joints alone would not hold exactly: made while the ring is there. */
+function handMarks(ctx: PlacedContext, what: string): string[] {
+  const numbers = byHand(ctx);
+  const ids = numbers.flatMap((n) => twoBlocks(ctx, n));
+  if (ids.length === 0) return [];
+  return [
+    `**Mark the corners of ${ids.length > 1 ? 'blocks' : 'block'} ${list(ids)} by hand first**, as "Place blocks by hand" says${ctx.ring ? ', while the ring is still there' : ''}. ${what} ${list(numbers)} ${numbers.length > 1 ? 'are' : 'is'} set down on these marks, because the others alone would not hold ${numbers.length > 1 ? 'them' : 'it'} exactly enough.`,
+  ];
+}
+
 function handItems(ctx: PlacedContext, what: string): string[] {
   return byHand(ctx).map((n) => {
     const two = twoBlocks(ctx, n);
-    return `**${what} ${String(n)} stands too far from the others for them to hold it.** Mark the corners of ${two.length > 1 ? 'blocks' : 'block'} ${list(two)} by hand first, as "Place blocks by hand" says${ctx.ring ? ', while the ring is still there' : ''}, and set it down so that ${two.length > 1 ? 'they stand' : 'it stands'} on the marks.`;
+    return `**${what} ${String(n)} goes on marks:** set it down so that ${two.length > 1 ? 'blocks' : 'block'} ${list(two)} ${two.length > 1 ? 'stand' : 'stands'} on ${two.length > 1 ? 'their' : 'its'} marks.`;
   });
 }
 
@@ -144,6 +154,7 @@ function baseSteps(w: Writer, step: (text: string) => void, ctx: PlacedContext):
   step(n === 1 ? 'Try the base where it goes' : 'Try the sections together');
   w.bullets(
     [
+      ...handMarks(ctx, byHand(ctx).length > 1 ? 'Sections' : 'Section'),
       ...lineItems(ctx),
       ...(n === 1
         ? []
@@ -181,6 +192,7 @@ function stencilSteps(w: Writer, step: (text: string) => void, ctx: PlacedContex
   step(`Tape ${n === 1 ? 'the stencil' : 'stencil 1'} down`);
   w.bullets(
     [
+      ...handMarks(ctx, byHand(ctx).length > 1 ? 'Stencils' : 'Stencil'),
       ...lineItems(ctx),
       `Lay ${n === 1 ? 'the stencil' : 'stencil 1'} down with its numbers up${n === 1 ? '' : ' (its own number stands between two bars)'}. Shift it until its raised lines run on into those on the ${surface ? 'surface' : 'board'}, which you see through the holes and past its edge.`,
       'Hold it with painter’s tape over its edge on all sides.',
@@ -190,7 +202,7 @@ function stencilSteps(w: Writer, step: (text: string) => void, ctx: PlacedContex
   step(`${verb} the blocks through it`);
   w.bullets(
     [
-      `Take the blocks of ${n === 1 ? '`plate-1`' : '`plate-1`'}. The number under a block is the number beside its hole. Where there was no room for one beside the hole, the drawing below shows it.`,
+      `Take the blocks of \`plate-1\`. The number under a block is the number beside its hole. Where there was no room for one beside the hole, the drawing below shows it.`,
       'Drop each block in dry first. **It goes in one way round**: the hole has a small tooth for the groove.',
       `Then take them out one at a time, put ${surface ? 'what holds them' : 'a dab of glue'} on the **middle** of the underside, not near the edge, and press them back in.`,
       `${surface ? 'When all of them hold, take' : 'Before the glue is hard, take'} the tape off and lift the stencil straight up, with a finger on each block that wants to come along.`,
@@ -244,7 +256,8 @@ function overview({ drawing }: Placed): Part {
     { x: lamp.x - openingMm, y: lamp.y - openingMm },
     { x: lamp.x + openingMm, y: lamp.y + openingMm },
   ]);
-  const pad = 4;
+  // Room for the badges, which stand outside.
+  const pad = 0.07 * Math.max(all.maxX - all.minX, all.maxY - all.minY);
   // On a page 180 mm wide; a number is never under 2.5 mm high there.
   const k = 180 / Math.max(all.maxX - all.minX + 2 * pad, (all.maxY - all.minY) * 0.9);
   const at = (p: Vec2): Vec2 => ({
@@ -264,12 +277,17 @@ function overview({ drawing }: Placed): Part {
       return `<path d="${path([ring])}" fill="${base ? '#fff' : 'none'}" stroke="#666" stroke-width="0.2"/>${svgText({ x: c.x, y: c.y + 1.2 }, 3.4, String(id), ' text-anchor="middle"')}`;
     }),
     ...plan.sections.map(({ number, blocks: ids }) => {
-      const c = at(
-        sectionLabelAt(
-          ids.flatMap((i) => blocks[i]?.ring ?? []),
-          lamp,
-        ),
+      const corner = sectionLabelAt(
+        ids.flatMap((i) => blocks[i]?.ring ?? []),
+        lamp,
       );
+      // Just beyond the corner: the badge is 4 mm in radius on the page.
+      const far = Math.hypot(corner.x - lamp.x, corner.y - lamp.y);
+      const out = far > 0 ? 1 + 5 / (k * far) : 1;
+      const c = at({
+        x: lamp.x + (corner.x - lamp.x) * out,
+        y: lamp.y + (corner.y - lamp.y) * out,
+      });
       return `<circle cx="${fmt(c.x)}" cy="${fmt(c.y)}" r="4" fill="#000"/>${svgText({ x: c.x, y: c.y + 1.7 }, 5, String(number), ' text-anchor="middle" fill="#fff" font-weight="bold"')}`;
     }),
   ].join('');
