@@ -21,7 +21,7 @@ solver runs in a Web Worker. There is no server.
 | ------------- | --------------------------------------------------------------------------------- |
 | `src/core/`   | The solver: scene, picture, blocks, simulated shadow, metrics. No DOM, no React   |
 | `src/worker/` | Runs `solve` off the main thread and bakes the lit board for the view             |
-| `src/export/` | The build kit: STL plates, template, guide, placement table, manifest             |
+| `src/export/` | The build kit: STL parts, paper template, guide                                   |
 | `src/io/`     | Reading pictures; writing STL and zip                                             |
 | `src/ui/`     | The interface; `ui/kit/` holds its primitives, `summary.ts` the result's wording  |
 | `src/styles/` | The CSS; colours and sizes come from `tokens.css`                                 |

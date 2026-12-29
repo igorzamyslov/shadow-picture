@@ -124,12 +124,11 @@ Active when a silhouette B is given. The cluster _is_ B, tiled.
    0.65, B stays 5 mm inside the picture, `b_1/ρ_B ≤ 3`, and the lamp is deep
    enough inside B. B is never rotated. Overhang beyond the picture is
    reported.
-2. **Tile B** on the raster: `shards` (recursive straight cuts) or `masonry`
-   (coursed rectangles). Each tile sits ≥ g/2 inside its cell, so the gap is
+2. **Tile B** on the raster by recursive straight cuts. Each tile sits ≥ g/2 inside its cell, so the gap is
    guaranteed. A cut meeting B's outline within 22° of a ray from the lamp is
    rejected, because a gap along a ray lets a light spoke through the picture.
    Tile side is sized from the dial (22.5 → 13 mm at a 400 mm board,
-   geometric), count capped at 55–130. Masonry is level courses cut by B.
+   geometric), count capped at 55–130.
 3. **Heights**: the outermost tile on each ray is cone-topped (capped flat if a
    build rule would be broken, never below the cone where it is outermost).
    Others are flat at 6–16 mm, one in four tilted 10–25°, with a 3–5 mm disc
@@ -191,11 +190,14 @@ the first of these gives out: blur relative to the picture as at 0.45 on
 height under the lamp or in the printer. A size outside the range is brought
 to its nearer end.
 
-**Cluster position** (`clusterAt`). The interface asks for a place on the dial
-from compact (0) to spread (1), not for a `ρ`: position 0 is the least of the
+**Cluster position** (`clusterAt`). `ρ` is given as a place on a dial from
+compact (0) to spread (1): position 0 is the least of the
 range, 1 its most. Even steps at 400 mm; on a larger picture the dial is bent,
 so that its default, 0.4, is `ρ = 0.55` at 400 mm and a fifth above the least at
-every size, and the costly end is left to whoever turns it up. A silhouette's median `ρ` follows
+every size. The app sets it by the size alone (`clusterPositionFor`): the default up to
+400 mm, then evenly down to 0 at 800 mm. On six pictures from 0.8 to 3 m the
+closest blocks matched within 0.4 points of the default ones and took 6 to 28 % less
+filament. A silhouette's median `ρ` follows
 the same way (`mosaicClusterFor`): 0.65 at 400 mm, less on a larger picture,
 never under 0.35, where its few tiles would leave light through the outline.
 
@@ -204,6 +206,14 @@ never under 0.35, where its few tiles would leave light through the outline.
 stays the same, but for a 10 m mosaic, which can lose a point or two; hairlines between half-metre blocks are only harder to glue.
 The widest gap offered is 5 mm at 400 mm and 9 mm at 10 m; at 400 mm a mosaic
 loses 3 points of overlap by 8 mm. The same number is the mosaic's crack.
+
+**Trying again** (`automatic.ts`, `solveWell`). Two things a person could only put right by
+trying are tried for them, in a fixed order, so the same options still give the same blocks.
+Where parts of the picture got no blocks and the usual number was asked for, the solve is run with
+more. Where a block came out that cannot be made, up to three other seeds are tried: of 96 usual
+layouts two dropped a block, and their next seeds did not. The first result with nothing left to
+put right is taken, or the best of them. On the examples nothing changed at 400 mm; at 200 mm the
+Portrait went from 91.9 to 94.8 %.
 
 **Lamp height** (`suggestLampHeight`): `40·√(long side / 400)` mm, less if the
 printer is low (the app also keeps it under twice the usable bed's shorter side,
@@ -219,7 +229,8 @@ repair pass may simulate three boards' worth of pixels
 (`report.repairBoards`), a limit that, unlike one in seconds, gives the same
 blocks on every machine.
 
-What the app makes by default (head, seed 1, bed 210 × 210 × 250 mm):
+The core's defaults (head, seed 1, bed 210 × 210 × 250 mm). The app sets the blocks closer from 400 mm up
+(position 0 from 800 mm), and its default printer is 180 mm wide, deep and high:
 
 | long side | lamp height | gap    | cluster range | `ρ`  | blocks | largest | IoU   | filament | time   |
 | --------- | ----------- | ------ | ------------- | ---- | ------ | ------- | ----- | -------- | ------ |
@@ -229,7 +240,7 @@ What the app makes by default (head, seed 1, bed 210 × 210 × 250 mm):
 | 6 m       | 155 mm      | 3 mm   | 0.14–0.70     | 0.17 | 34     | 205 mm  | 0.988 | 8.4 kg   | 0.34 s |
 | 10 m      | 200 mm      | 3.6 mm | 0.11–0.70     | 0.13 | 53     | 208 mm  | 0.989 | 18 kg    | 0.34 s |
 
-The same with a heart in shards:
+The same with a heart as the silhouette:
 
 | long side | `ρ`  | blocks | largest | IoU   | filament | time   |
 | --------- | ---- | ------ | ------- | ----- | -------- | ------ |
@@ -245,7 +256,7 @@ At 150 mm a mosaic no longer fits round the bulb.
 with over half the picture lit, a result is `unsuitable`. Under 0.85, or with
 over 10 % lit, it stays `ok` but carries `poor-match`, after the cause: lamp too
 high or too low, printer too low, picture too small or only a line (narrower
-than 8 % of its reach), gaps too wide, a silhouette that light gets past, more
+than 8 % of its reach), a silhouette that light gets past, more
 separate parts than blocks. Each limit was set by solving again with the change
 the reason names.
 
@@ -262,31 +273,33 @@ never where the cone is below `h_min` (except reported mosaic overhang).
 dependency-free store-only writer, since browsers drop files downloaded one
 after another):
 
-| file                     | what it is                                                                                                                                                                                          |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `guide.html`, `guide.md` | The build in order: print the gauge, set up the lamp and check its height, print, place, fix, light. With maps, the accuracy each step needs, how much there is to print, and what to do in batches |
-| `lamp-gauge.stl`         | The gauge that measures the lamp (§6.1), the same in every kit, where the light is in its reach and it fits the bed                                                                                 |
-| `centre-ring-N.stl`      | On a surface: the parts of the ring, two or more, that finds the middle of the light (§6.1)                                                                                                         |
-| `plate-N.stl`            | Blocks nested on the printer's bed, base down, never rotated (bed +y is picture +y)                                                                                                                 |
-| `plate-N.svg`            | Map of which block sits where on that plate                                                                                                                                                         |
-| `template.pdf`           | The picture at full size on A4 or Letter pages that overlap, with marks to join them by and a page that shows how they go together                                                                  |
-| `template.svg`           | The same on one sheet: footprints with their numbers and groove marks, the lamp hole or the fitting, the ring's square to cut out, a 100 mm line                                                    |
-| `placement.csv`          | For every block: angle (clockwise from up) and distance from the lamp of two of its points, its plate and its weight                                                                                |
-| `assembly.json`          | Manifest: every figure behind the kit, the solver's diagnostics too, for programs                                                                                                                   |
-| `project.json`           | Settings, seed and the pictures (as data URLs), to open the kit in the app again                                                                                                                    |
+| file                | what it is                                                                                                                                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `guide.html`        | The build in order: print the gauge, find the middle of the lamp and check its height, print, place, fix, light. One guide for a board, a wall and a ceiling, with the accuracy each step needs, a table of every block's angle and distance and, without a base, a map of each plate |
+| `lamp-gauge.stl`    | The gauge that measures the lamp (§6.1), the same in every kit, where the light is in its reach and it fits the bed                                                                                                                                                                   |
+| `centre-ring-N.stl` | For a fitting over 30 mm: the parts of the ring, two or more, that finds the middle of the light (§6.1)                                                                                                                                                                               |
+| `plate-N.stl`       | Blocks nested on the printer's bed, base down, never rotated (bed +y is picture +y). Not with a base                                                                                                                                                                                  |
+| `base-N.stl`        | The blocks on their base, in sections (§6.2). Or `stencil-N.stl`, beside the plates                                                                                                                                                                                                   |
+| `template.pdf`      | The blocks' places at full size on A4 or Letter pages that overlap, with marks to join them by and a page that shows how they go together. Only the part of the picture that has blocks                                                                                               |
+| `project.json`      | Settings, seed and the pictures (as data URLs), to open the kit in the app again                                                                                                                                                                                                      |
+
+Gone, because nobody could name who reads them: `guide.md`, `plate-N.svg` (its maps are in the
+guide), `template.svg`, `placement.csv` and `assembly.json`. Only `project.json` is read when a kit
+is opened, so older kits still open. Fields that went (`mounting`, `clusterPosition`, `tileStyle`,
+`gapMm`, the glow, `paper`) are passed over, and the app says that the blocks were worked out again.
 
 The app counts the plates, pages and filament before the download, and names any
 block that does not fit the bed.
 
-**Mounting** (`mounting`). On a `board` the lamp pokes through a hole (30 mm, an
-E14 holder) and the blocks are placed by the paper template. On a `surface`, a
-wall or a ceiling, there is a lamp fitting: its radius is the scene's
-`socketRadiusMm`, so no block stands in it. The middle of the lamp is under the
-fitting, so a printed ring round it stands in for it (§6.1): the guide draws a
-circle round the ring with a loop of string and places each block by its angle and
-its distance from the ring, in place of taping up some hundred pages. Where most
-blocks lie under the ring (a small picture round a big fitting) the paper comes
-first. The guide gives each block's weight, for choosing what holds it.
+**The fitting** (`socketRadiusMm`). Nothing asks whether the picture goes on a board, a wall or a
+ceiling: what matters is how wide the fitting is, 30 mm for a plain E14 holder until it is said
+otherwise. No block stands in it, and on a board it is the hole. Over 30 mm the middle of the lamp
+cannot be reached under it, so a printed ring round it stands in for it (§6.1), on a board too: the
+guide draws a circle round the ring with a loop of string and places each block by its angle and its
+distance from the ring. Where most blocks lie under the ring (a small picture round a big fitting) the
+paper comes first. The step that cuts a board's hole says to skip it on a wall or a ceiling. The
+guide gives each block's weight, for choosing what holds it, and warns everyone about blocks
+overhead.
 
 **Tolerances** (`guide.ts`). The light's height matters most: within 2.5 % of it,
 never asked closer than 1 mm. The middle of the lamp within 1 mm. Blocks within
@@ -404,7 +417,7 @@ strips smear the spots.
 ### 6.2 Setting the blocks down (`src/export/placing/`)
 
 `placing` says what puts the blocks in their places: `base` (the app's default), `stencil`, or
-`paper`, the ways of §6. The template and the table are in every kit, as a fallback.
+`paper`, the ways of §6. The template and the guide's table are in every kit, as a fallback.
 
 **The base.** The lowest 0.8 mm of the blocks are one plate: tops stay where they were, so the light
 height does too. The plate is the blocks with a 0.4 mm lip, webs between near neighbours, a hub round
@@ -420,9 +433,11 @@ groove and the number beside the hole where there is room (under the block alway
 after another: each goes round two blocks that stand already.
 
 **Which way round.** Of blocks alone, 33 of 61 (Portrait), 49 of 80 (Tree) and 4 of 23 (Hare) in
-masonry would also go into their holes turned round, and 2 to 4 in the scatters of the Cat and the
-Horse. With the groove none does: the closest call is stopped by 0.27 mm, against a clearance of
-0.2 mm. That is not much, and the guide says to look for the groove.
+the coursed cut there was then would also have gone into their holes turned round, and 2 to 4 in the
+scatters of the Cat and the Horse. With the groove none does. The usual groove, 1.6 mm wide and
+0.8 mm deep, stopped the closest call by only 0.25 mm (Cat), against a clearance of 0.2 mm, so with
+stencils it is 2.4 mm wide and 1.2 mm deep: 0.39 mm. A block too small for that keeps the usual one,
+and the guide says to look for the groove.
 
 **Error.** Sections refer to the lamp where they can: arrows (base) or raised lines (stencils) meet the
 two set-out lines through its middle. What is counted, for the worst block (`accuracy.ts`): marks met
@@ -457,15 +472,38 @@ of it right beside the plate. The plate itself is lit between the blocks near th
 
 The UI uses the design system of the sibling boardgame-insert-generator:
 tokens, self-hosted Bricolage Grotesque and Figtree, a header with one
-Download, a settings rail beside the 3D stage, System/Light/Dark themes.
+Download, a settings rail beside the 3D stage. Light or dark follows the
+system; there is no switch for it, which is a deliberate departure.
 `src/styles/style.test.ts` holds the CSS to it (tokens, contrast,
 breakpoints, 44 px targets); `src/ui/copy.test.ts` the wording ("blocks", no
-solver vocabulary). Pictures are dropped or pasted, shown as given and as a
-shadow, prepared by the app (threshold, inversion, margins) and adjustable; rare
-settings sit under More options. Pictures and design share one undo history. The
-light's height and the gap follow the size until the person sets them
-(`followSize`). Settings
-persist in the browser; pictures, shuffle and a hand-placed lamp do not.
+solver vocabulary).
+
+**What is asked.** The rail shows five things: the picture, its longer side, the
+width of the lamp's fitting, the printer, and a silhouette to add. A control is
+there only if the app cannot work the answer out, and under More options only if a
+named case needs it:
+
+| under More options      | who needs it                                                           |
+| ----------------------- | ---------------------------------------------------------------------- |
+| What counts as dark     | a photo with close tones                                               |
+| Invert                  | a light-on-dark picture the app misjudged                              |
+| How many blocks         | fewer to place                                                         |
+| How to place the blocks | the base's colour near the lamp is unwanted, or no base can be printed |
+| Glass diameter          | a bulb over 57 mm, which the blocks could touch                        |
+| Where the lamp goes     | a hole that is already cut, a fitting near a corner                    |
+
+The height of the light is under "Measure your lamp", with the gauge.
+
+**The lamp keeps its place** (`heldAt`). The best spot for the lamp moves with the light's
+height: from 40 to 44 mm it moved the hole by 32 mm on one example. So using a measured
+height, or typing one, fixes the lamp where the blocks shown have it; its place then grows
+with the picture. "Best spot" under More options lets it move again, and so does a new
+picture. Opening a kit does not fix it, because the same settings give the same place.
+
+Pictures are dropped or pasted, shown as given and as a shadow, and prepared by the app
+(threshold, inversion, margins). Pictures and design share one undo history. The light's
+height follows the size until the person sets it (`followSize`). Settings persist in the
+browser; pictures, the cut and the lamp's place do not.
 
 ## 8. Measured results
 
@@ -474,15 +512,14 @@ use a 1.1 mm gap; the app's default is 1.0 mm). "Beyond" means outside the
 cluster zone. bird-thin is the bird with a thinner wing. Times are from a
 laptop that was busy with other work.
 
-| case                          | pieces | IoU beyond    | lit beyond    | outline mean / p95 | tallest | filament | time   |
-| ----------------------------- | ------ | ------------- | ------------- | ------------------ | ------- | -------- | ------ |
-| blob (scatter)                | 40 ± 3 | 0.991 ± 0.001 | 0.19 ± 0.03 % | 0.4 / 0.9 mm       | 28.5 mm | 110 g    | 226 ms |
-| head (scatter)                | 42 ± 2 | 0.982 ± 0.001 | 0.27 ± 0.04 % | 0.5 / 1.0 mm       | 30.2 mm | 125 g    | 242 ms |
-| bird (scatter)                | 44 ± 2 | 0.951 ± 0.002 | 1.39 ± 0.18 % | 0.5 / 1.3 mm       | 31.4 mm | 104 g    | 358 ms |
-| bird-thin (scatter)           | 39 ± 3 | 0.891 ± 0.005 | 6.20 ± 0.52 % | 0.5 / 1.1 mm       | 31.0 mm | 57 g     | 385 ms |
-| star (scatter)                | 49 ± 2 | 0.927 ± 0.003 | 1.15 ± 0.08 % | 0.8 / 2.4 mm       | 31.8 mm | 137 g    | 440 ms |
-| head + heart (mosaic, shards) | 61 ± 0 | 0.970 ± 0.002 | 1.33 ± 0.21 % | 0.6 / 1.5 mm       | 30.6 mm | 129 g    | 636 ms |
-| head + disc (mosaic, masonry) | 59 ± 4 | 0.978 ± 0.001 | 0.81 ± 0.02 % | 0.5 / 1.2 mm       | 28.0 mm | 116 g    | 425 ms |
+| case                  | pieces | IoU beyond    | lit beyond    | outline mean / p95 | tallest | filament | time   |
+| --------------------- | ------ | ------------- | ------------- | ------------------ | ------- | -------- | ------ |
+| blob (scatter)        | 40 ± 3 | 0.991 ± 0.001 | 0.19 ± 0.03 % | 0.4 / 0.9 mm       | 28.5 mm | 110 g    | 226 ms |
+| head (scatter)        | 42 ± 2 | 0.982 ± 0.001 | 0.27 ± 0.04 % | 0.5 / 1.0 mm       | 30.2 mm | 125 g    | 242 ms |
+| bird (scatter)        | 44 ± 2 | 0.951 ± 0.002 | 1.39 ± 0.18 % | 0.5 / 1.3 mm       | 31.4 mm | 104 g    | 358 ms |
+| bird-thin (scatter)   | 39 ± 3 | 0.891 ± 0.005 | 6.20 ± 0.52 % | 0.5 / 1.1 mm       | 31.0 mm | 57 g     | 385 ms |
+| star (scatter)        | 49 ± 2 | 0.927 ± 0.003 | 1.15 ± 0.08 % | 0.8 / 2.4 mm       | 31.8 mm | 137 g    | 440 ms |
+| head + heart (mosaic) | 61 ± 0 | 0.970 ± 0.002 | 1.33 ± 0.21 % | 0.6 / 1.5 mm       | 30.6 mm | 129 g    | 636 ms |
 
 The wing (run 2) is 88 ± 2 % dark on the bird and 75 ± 2 % on bird-thin, where
 38 ± 8 bins stay infeasible. Inner leak is 0.29–0.37 in scatter (bird-thin
@@ -504,8 +541,6 @@ would leave), `profile.ts` (time by stage), `bench-sim.ts`, `render.ts`.
 - **Large pictures** are bright only near the lamp: one bulb close to the board
   lights a point metres away weakly and at a grazing angle. The simulation
   scores shape, not brightness, so it does not show this.
-- **Large masonry** on a small bed leaves thin light lines along its courses:
-  1.7 % lit at 10 m.
 - **Lamp height** is the number the picture is most sensitive to (§1). Without
   calibration a few mm of error visibly scales and shifts the outline.
 - **Rim chips** are spaced fairly evenly, which reads less like a heap of

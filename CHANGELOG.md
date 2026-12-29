@@ -14,32 +14,55 @@ New entries go under "Unreleased" until a version is cut.
 ### Added
 
 - **Measure your lamp.** Download a small gauge by itself, print it and stand it anywhere beside the
-  lit lamp. Read three numbers off it, type them in, and the app sets how high the light is. One gauge fits every light from 3 to 25 cm and prints on a bed of 180 mm.
-  You need no ruler and need not know where the middle of the lamp is. Numbers that do not go
+  lit lamp. Read three numbers off it, type them in, and the app sets how high the light is. One gauge fits every light from 3 to 25 cm
+  and prints on a bed of 180 mm. You need no ruler and need not know where the middle of the lamp is. Numbers that do not go
   together, such as a spot read from the wrong line, are refused, with what to read again.
-- **A ring for walls and ceilings.** The kit has a flat ring that goes round the lamp fitting with
+- **A ring for wide fittings.** For a fitting over 30 mm the kit has a flat ring that goes round it with
   the lamp in place, in two halves, or in more parts where the bed is small. With the gauge it finds
   the middle of the light, and every block is then measured from the ring, not from a point under
   the fitting.
 - **A check of the finished shadow.** The guide says how wide and high the shadow should be, and what
   to change first when it is not.
-
 - **Blocks that are in their places already.** The kit prints the blocks standing on a thin base. On
   a small printer the base comes in sections with tongues and pockets, and arrows that go to the two
   lines through the lamp.
 - **Stencils**, if you want no base: numbered frames with a hole for every block. Glue the blocks
   through them and lift them off.
-- **How to place the blocks** under "Blocks" chooses between a base, stencils and paper. The paper
-  template and the table stay in every kit. Where a base or stencils cannot be printed or
+- **How to place the blocks** under "More options" chooses between a base, stencils and paper. The
+  paper template and the table stay in every kit. Where a base or stencils cannot be printed or
   would come in too many sections, the app says why and the kit is the paper one.
+- **Which bulb to use**, beside the lamp's fitting, with what to do for one wider than 57 mm.
+- **Your printer in plain view.** Choose it from a list by name, or type the size of another bed. The
+  download shows it once more, and says to print the gauge first while the light is not measured.
 
 ### Changed
 
-- The guide for a small picture round a big fitting starts with the paper template, and the table in
-  `placement.csv` also has the distances from the ring.
+- **Far fewer questions.** The page asks for the picture, its longer side, the width of the lamp's
+  fitting and your printer, and offers to add a silhouette. "More options" keeps what some pictures
+  and lamps need. The height of the light is under "Measure your lamp".
+- **No more choosing between a board, a wall and a ceiling.** One guide covers all three. The width of
+  the fitting counts on a board too, where the hole was always 30 mm.
+- **The lamp stays where it is** once you have measured or typed the height of the light, so a hole you
+  have cut stays right. "Best spot" under "More options" lets it move again.
+- **How close the blocks stand** follows from the size. Big pictures take less filament for it.
+- **Another try by itself** when a block comes out that cannot be printed, or when a part of the
+  picture gets none, in place of "Shuffle the blocks".
+- **The printer starts at 180 × 180 × 180 mm**, not 220 × 220 × 250 mm. One you chose before is kept,
+  but for that old default.
+- **A smaller kit.** The template covers the part of the picture that has blocks. Its paper, A4 or
+  Letter, goes by your browser's region.
+- The guide for a small picture round a big fitting starts with the paper template, and its table
+  also has the distances from the ring.
+- Kits and settings from before still open. Where the blocks may differ from the ones in the kit, the
+  app says so.
 
 ### Removed
 
+- The controls for the gap, the shape of the blocks, how far they spread, the bulb's glow and the
+  picture's margins; the size buttons, the small examples beside your picture, "Details",
+  "Reset all" and the choice of light or dark, which follows your system.
+- From the kit: the plain-text guide, the template on one sheet, the separate plate maps, the table as a
+  spreadsheet and the file of figures for programs. The guide has the maps and the table.
 - The old gauge, a single post that needed a measured distance from the lamp. Kits made with it
   still open.
 

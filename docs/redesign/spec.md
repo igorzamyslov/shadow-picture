@@ -98,8 +98,8 @@ Target 35–55 pieces.
    target, pick the best fit and report the overhang.
 2. **Tile B**: `shards` — recursive random line splits, each cut offset g/2 both
    sides (guaranteed gap), reject cuts leaving inradius < 4 mm or running
-   radially from the keep-out to B's edge. `masonry` — coursed rectangles with
-   ± 5° wobble. 60–130 tiles, 15–50 mm, gap 1–2 mm.
+   radially from the keep-out to B's edge. (`masonry`, coursed
+   rectangles, was built and later removed.) 60–130 tiles, 15–50 mm, gap 1–2 mm.
 3. **Heights**: the outermost tile on each ray is a rim tile (cone). All others:
    base relief 8–15 mm ± 4 mm, 20 % tilted 8–20°, always ≤ cone. Flat low disc
    of tiles (3–5 mm) round the lamp.
@@ -144,7 +144,7 @@ no footprint where cone < h_min unless mosaic overhang (reported).
 
 Default controls: picture, silhouette (optional), pieces (few↔many), cluster
 size (scatter only), shuffle. Advanced: board size, emitter size, lamp height +
-gnomon calibration, glass diameter, gap, threshold, tile style.
+gnomon calibration, glass diameter, threshold (`CONCEPT.md` §7 has what became of it).
 
 View: one 3D scene framed like the photos (frontal, ~10° off axis, orbit
 allowed) with a **Lamp on / off** toggle — off: soft room light and small contact

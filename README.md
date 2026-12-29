@@ -17,39 +17,40 @@ Status: **preview (0.x)**: kits may not open in a later version. What changed:
 
 1. **Choose a picture**: a dark shape on a light ground works best. Drop it anywhere, paste it, or
    start from an example.
-2. **Set the size and where it goes**: a board with a hole for the lamp, or a wall or ceiling that
-   has a lamp fitting.
-3. **Look at the shadow**, change the number of blocks or their spread, and read what the notes
-   under the view suggest.
-4. **Download the kit** and start with `guide.html`. Set up the lamp first: the blocks are cut for
-   one exact height of the light.
+2. **Set its longer side, the width of the lamp's fitting and your printer.** The app works the
+   rest out.
+3. **Look at the shadow** and read what the notes under the view suggest.
+4. **Download the kit** and start with `guide.html`. Print the gauge first: the blocks are cut for
+   one exact height of the light, and the gauge tells you yours.
 
 You need a **clear bulb with a small glowing part** and a mirrored top, opaque filament and a 3D
-printer. Bulbs with long LED strips blur the picture.
+printer. Frosted bulbs and ones with long LED strips blur the picture. For a bulb wider than 57 mm
+set its glass under "More options".
 
 ## What the app does
 
-- **Any size up to 10 m.** Type it in mm, cm, m, feet or inches. The height of the light and the
-  gap between the blocks follow the size until you set your own.
-- **Board, wall or ceiling.** For a wall or a ceiling the blocks keep clear of the fitting, and the
-  guide places them with a printed ring round it and a tape measure, gives the weight of each and
-  says how to work in batches.
+- **Any size up to 10 m.** Type it in mm, cm, m, feet or inches. The height of the light, how close
+  the blocks stand and the gap between them follow from it.
+- **Board, wall or ceiling**, with one guide for all three. The blocks keep clear of the lamp's
+  fitting. Round a wide one they are placed with a printed ring and a tape measure. The guide gives
+  the weight of each and says how to work in batches.
+- **Few questions.** What only some pictures or lamps need is under "More options": what counts as
+  dark, inverting, how many blocks, how to place them, the bulb's glass and where the lamp goes.
 - **Measures your lamp.** Download a small gauge under "Measure your lamp", print it and stand it
   anywhere beside the lit lamp. Three numbers read off it tell how high the light is. One gauge does
   for any light from 3 to 25 cm out, with no ruler and without knowing where the middle of the
-  lamp is.
+  lamp is. From then on the lamp keeps its place in the picture. A height you know already can be
+  typed there.
 - **Puts the blocks in their places.** They come standing on a thin base, in sections that lock
   together where the bed is small. Or print stencils to glue them through, or use paper.
 - **Silhouettes.** Give a second picture and the blocks themselves form it with the lamp off, while
   their shadow still draws the first.
 - **Pictures are prepared for you.** The app finds what counts as dark, turns light-on-dark
-  pictures round, fills in see-through ones and cuts wide margins off. Each can be changed. It says
-  so when a picture is one plain colour or comes out as specks.
+  pictures round, fills in see-through ones and cuts wide margins off. It says so when a picture is one plain colour or comes out as specks.
 - **A true preview.** The bulb's glow is simulated, so the 3D view shows the real soft edge, and the
   status says how much of the picture the shadow matches. There is also a flat view of the shadow
   straight on, which needs no 3D graphics.
-- **Honest about the job.** Filament and plates are counted before you download, and a big print
-  comes with a smaller way to cast the same picture where there is one.
+- **Honest about the job.** Filament and plates are counted before you download.
 - **Undo and redo** cover the pictures and every setting.
 - **Open a kit again.** Drop the zip, or its `project.json`, to go on where you left off. Your own
   printer's size stays as you set it.
@@ -57,19 +58,16 @@ printer. Bulbs with long LED strips blur the picture.
 
 ## What is in the kit
 
-| File                         | What it is                                                                   |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| `guide.html`, `guide.md`     | The build, step by step, with maps and a table of where every block goes     |
-| `lamp-gauge.stl`             | A small gauge that measures the lamp, for a light 3 to 25 cm out             |
-| `centre-ring-N.stl`          | Wall or ceiling: a ring round the fitting that finds the middle of the light |
-| `plate-N.stl`, `plate-N.svg` | The blocks laid out on print beds, no supports; which block is which on each |
-| `base-N.stl`                 | The blocks on a thin base, in sections that fit the bed (in place of plates) |
-| `stencil-N.stl`              | If you choose stencils: frames with a hole for every block, to lift off      |
-| `template.pdf`               | The places of the blocks at full size, on A4 or Letter pages                 |
-| `template.svg`               | The same on one sheet                                                        |
-| `placement.csv`              | Angle, distance, plate and weight of every block                             |
-| `project.json`               | The pictures and settings, to open the kit in the app again                  |
-| `assembly.json`              | Every figure behind the kit, for programs                                    |
+| File                | What it is                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| `guide.html`        | The build, step by step, with a table of where every block goes                     |
+| `lamp-gauge.stl`    | A small gauge that measures the lamp, for a light 3 to 25 cm out                    |
+| `centre-ring-N.stl` | For a fitting over 30 mm wide: a ring round it that finds the middle of the light   |
+| `base-N.stl`        | The blocks on a thin base, in sections that fit the bed                             |
+| `plate-N.stl`       | If you choose stencils or paper: the blocks laid out on print beds, no supports     |
+| `stencil-N.stl`     | If you choose stencils: frames with a hole for every block, to lift off             |
+| `template.pdf`      | The places of the blocks at full size, on A4 or Letter pages, should you need paper |
+| `project.json`      | The pictures and settings, to open the kit in the app again                         |
 
 Each block has a small groove on the side that faces the lamp, so that it cannot go in the wrong
 way round.
