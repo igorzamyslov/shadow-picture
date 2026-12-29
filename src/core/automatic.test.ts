@@ -1,26 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { solveWell } from './automatic';
 import { type SolveOptions } from './solve';
 import { type Assembly, type SolveReason } from './types';
 
 /** What the stand-in solver answers for a number of blocks and a cut, and what it was asked. */
 let answer: (o: { pieces: number; seed: number }) => Partial<Assembly> = () => ({});
 const asked: string[] = [];
-vi.mock('./solve', () => ({
-  DEFAULT_PIECES: 0.5,
-  solve: (o: SolveOptions): Assembly => {
-    asked.push(`${String(o.pieces)}/${String(o.seed)}`);
-    return {
-      status: 'ok',
-      reasons: [],
-      metrics: { iouBeyondCluster: 0.9 },
-      ...answer(o),
-    } as unknown as Assembly;
-  },
-}));
-const { solveWell } = await import('./automatic');
+const solver = (o: SolveOptions): Assembly => {
+  asked.push(`${String(o.pieces)}/${String(o.seed)}`);
+  return {
+    status: 'ok',
+    reasons: [],
+    metrics: { iouBeyondCluster: 0.9 },
+    ...answer(o),
+  } as unknown as Assembly;
+};
 
 const ask = (over: Partial<SolveOptions> = {}): Assembly =>
-  solveWell({ pieces: 0.5, seed: 1, ...over } as SolveOptions);
+  solveWell({ pieces: 0.5, seed: 1, ...over } as SolveOptions, solver);
 const broke = (pieces: number): SolveReason => ({ code: 'pieces-broke-rules', pieces });
 const missing = (droppedPieces: number): SolveReason => ({
   code: 'parts-over-budget',

@@ -44,9 +44,10 @@ function leastOf(
   return best;
 }
 
-export function solveWell(options: SolveOptions): Assembly {
+/** `run` is the solver: a stand-in in the tests. */
+export function solveWell(options: SolveOptions, run = solve): Assembly {
   let used = options;
-  let best = solve(options);
+  let best = run(options);
   // Fewer blocks than usual were asked for: then it is the person's choice what is left out.
   if (options.pieces === DEFAULT_PIECES) {
     const made = new Map<Assembly, SolveOptions>();
@@ -55,7 +56,7 @@ export function solveWell(options: SolveOptions): Assembly {
       without,
       MORE_BLOCKS.map((pieces) => (): Assembly => {
         const with_ = { ...options, pieces };
-        const a = solve(with_);
+        const a = run(with_);
         made.set(a, with_);
         return a;
       }),
@@ -66,7 +67,7 @@ export function solveWell(options: SolveOptions): Assembly {
     best,
     broken,
     Array.from({ length: OTHER_CUTS }, (_, i) => (): Assembly => {
-      return solve({ ...used, seed: options.seed + i + 1 });
+      return run({ ...used, seed: options.seed + i + 1 });
     }),
   );
 }
