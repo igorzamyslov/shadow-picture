@@ -94,6 +94,6 @@ const within = (v: number, steps: number): number =>
 
 /** The settings that put the lamp at a place in the silhouette, near enough that no block changes. */
 export const silhouetteLampAt = ({ x, y }: Vec2): Partial<Design> => ({
-  silhouetteLampX: within(x, 100),
-  silhouetteLampY: within(y, 100),
+  silhouetteLampX: within(x, 1000),
+  silhouetteLampY: within(y, 1000),
 });

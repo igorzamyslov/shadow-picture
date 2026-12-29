@@ -196,14 +196,14 @@ describe('More options’ changes', () => {
 });
 
 describe('a lamp that has its place', () => {
-  it('keeps it, to the tenth of a millimetre, whatever the light and the bulb', () => {
+  it('keeps it, finer than the blocks can tell, whatever the light and the bulb', () => {
     const held = changeSettings(DEFAULT_SETTINGS, {
-      ...heldAt({ ...sceneOf(DEFAULT_SETTINGS).lamp, x: 12.345, y: -40.06 }),
+      ...heldAt({ ...sceneOf(DEFAULT_SETTINGS).lamp, x: 12.3454, y: -40.0626 }),
     });
-    expect(held).toMatchObject({ autoLamp: false, lampX: 12.3, lampY: -40.1 });
+    expect(held).toMatchObject({ autoLamp: false, lampX: 12.345, lampY: -40.063 });
     expect(
       changeSettings(held, { lampHeightMm: 44, glassDiameterMm: 60, pieces: 1 }),
-    ).toMatchObject({ lampX: 12.3, lampY: -40.1 });
+    ).toMatchObject({ lampX: 12.345, lampY: -40.063 });
   });
 
   it('grows with the picture, so that it stays in the same part of it', () => {

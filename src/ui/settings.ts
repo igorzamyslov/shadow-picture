@@ -179,10 +179,13 @@ export function changeSettings(s: Settings, patch: Partial<Settings>): Settings 
   );
 }
 
-/** The settings that put the lamp at a place in the picture, mm from its centre. */
+/**
+ * The settings that put the lamp at a place in the picture, mm from its centre. Finer than anyone
+ * can mark: a tenth of a millimetre already cuts the blocks another way.
+ */
 export const lampAt = ({ x, y }: Vec2): Partial<Design> => ({
-  lampX: tenth(x),
-  lampY: tenth(y),
+  lampX: Math.round(1000 * x) / 1000,
+  lampY: Math.round(1000 * y) / 1000,
 });
 
 /** What fixes the lamp where it is now: nothing about it moves the hole in a board any more. */
