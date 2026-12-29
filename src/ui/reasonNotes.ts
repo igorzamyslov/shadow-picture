@@ -78,6 +78,11 @@ const boardAction = (boardLongMm: number): NoteAction => ({
   patch: { boardLongMm },
 });
 
+const BEST_SPOT: NoteAction = {
+  kind: 'settings',
+  label: 'Use the best spot',
+  patch: { autoLamp: true },
+};
 const REMOVE_SILHOUETTE: NoteAction = {
   kind: 'remove-silhouette',
   label: 'Remove the silhouette',
@@ -145,7 +150,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
         : {
             title: 'The lamp is not on the picture.',
             text: 'No dark part of the picture is round the place you put it. Click a dark part of the picture, or let the app find the best spot.',
-            action: { kind: 'settings', label: 'Use the best spot', patch: { autoLamp: true } },
+            action: BEST_SPOT,
           };
     case 'picture-too-small':
       return {
@@ -181,7 +186,10 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
       return {
         title: 'The silhouette is open on some sides.',
         text: `In ${percent(reason.openShare)} of the directions round the lamp it ends too close to the bulb, and light gets past it there. One solid shape, without holes or separate parts, works better.`,
-        action: REMOVE_SILHOUETTE,
+        // The app has looked for a better place itself, but not where the lamp is held.
+        ...(context.autoLamp
+          ? { action: REMOVE_SILHOUETTE }
+          : { action: BEST_SPOT, other: REMOVE_SILHOUETTE }),
       };
     case 'printer-too-low': {
       const lower = Math.floor(reason.maxLampHeightMm);

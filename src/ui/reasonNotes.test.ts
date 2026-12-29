@@ -67,6 +67,10 @@ describe('reasonNote', () => {
     expect(note('picture-too-thin').action?.kind).toBe('choose-picture');
     expect(note('poor-match').action?.kind).toBe('choose-picture');
     expect(note('silhouette-open').action?.kind).toBe('remove-silhouette');
+    expect(note('silhouette-open', { autoLamp: false })).toMatchObject({
+      action: { patch: { autoLamp: true } },
+      other: { kind: 'remove-silhouette' },
+    });
     expect(note('silhouette-overhang').action?.kind).toBe('remove-silhouette');
     expect(note('picture-all-dark', { ownThreshold: true }).action?.kind).toBe('auto-threshold');
     expect(note('lamp-off-picture', { autoLamp: false }).action).toMatchObject({
