@@ -19,7 +19,7 @@ import { type CentreRing, type MeasuringParts } from '../core/centreRing';
 import { MIDDLE_ZERO_MM } from '../core/gauge';
 import { binAngle } from '../core/profile';
 import { type Part, renderHtml, renderMarkdown, writer } from './document';
-import { gaugeFigure, readTheGlow, readTheSpots, readingSteps, whichWay } from './gaugeSheet';
+import { gaugeFigure, readTheSpots, readingSteps, whichWay } from './gaugeSheet';
 import { type KitManifest } from './manifest';
 import { GAUGE_FILE, ringFiles } from './measuring';
 import {
@@ -364,7 +364,7 @@ function buildGuide(input: GuideInput): Part[] {
         `Print ${files.length > 1 ? `${files.slice(0, -1).join(', ')} and ${files.at(-1) ?? ''}` : (files[0] ?? '')}, and nothing else yet: flat side down, no supports, 0.2 mm layers.`,
         ...(plan
           ? [
-              'The gauge shows how high your light really is and how wide it glows. The numbers are easiest to read in a light filament that lets no light through.',
+              'The gauge shows how high your light really is. The numbers are easiest to read in a light filament that lets no light through.',
             ]
           : []),
         ...(ring
@@ -424,7 +424,6 @@ function buildGuide(input: GuideInput): Part[] {
           readTheSpots(),
           `${sentence(openKit)}, open "Measure your lamp" and type the three numbers. Below them it says how far the lamp is to the left or to the right of the gauge's middle, as you look at the lamp. Push the ring, gauge and all, that far to that side, and read again, until it is within 1 mm.`,
           'Do the same on a side of the ring next to that one, then check the first side once more. Now the middle of the ring is right behind the light. **Tape the ring down firmly. It stays there until every block is marked.**',
-          readTheGlow(),
         ],
         true,
       );
@@ -445,7 +444,7 @@ function buildGuide(input: GuideInput): Part[] {
     parts.push(gaugeFigure(plan, lz));
     step('Check the height in the app');
     paragraph(
-      `${sentence(openKit)}, open "Measure your lamp" and type the numbers. It says how high the light is and how wide it glows, and asks again when a spot is from another line. **If the height is ${mm(lz)} mm, within ${String(lzTolerance)} mm, go on to the next step.** If not, move the lamp by the difference and read the gauge again, or keep the lamp where it is and press "Use these". Then download the kit again and use the new one from here on.${ring ? ` The ring can stay if the new guide also has one ${mm(2 * ring.halfMm)} mm wide.` : ''}`,
+      `${sentence(openKit)}, open "Measure your lamp" and type the numbers. It says how high the light is, and asks again when a spot is from another line. **If the height is ${mm(lz)} mm, within ${String(lzTolerance)} mm, go on to the next step.** If not, move the lamp by the difference and read the gauge again, or keep the lamp where it is and press "Use these". Then download the kit again and use the new one from here on.${ring ? ` The ring can stay if the new guide also has one ${mm(2 * ring.halfMm)} mm wide.` : ''}`,
     );
   } else {
     step('Measure the light');

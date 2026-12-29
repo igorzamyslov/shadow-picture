@@ -14,8 +14,7 @@ New entries go under "Unreleased" until a version is cut.
 ### Added
 
 - **Measure your lamp.** Download a small gauge by itself, print it and stand it anywhere beside the
-  lit lamp. Read three numbers off it, type them in, and the app sets how high the light is; two more
-  tell how wide it glows. One gauge fits every light from 3 to 25 cm and prints on a bed of 180 mm.
+  lit lamp. Read three numbers off it, type them in, and the app sets how high the light is. One gauge fits every light from 3 to 25 cm and prints on a bed of 180 mm.
   You need no ruler and need not know where the middle of the lamp is. Numbers that do not go
   together, such as a spot read from the wrong line, are refused, with what to read again.
 - **A ring for walls and ceilings.** The kit has a flat ring that goes round the lamp fitting with

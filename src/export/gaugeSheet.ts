@@ -66,7 +66,7 @@ export function gaugeSvg({ way, line, distanceMm }: GaugePlan, heightMm: number)
   const top = 18;
   const X = (x: number): string => fmt(W + 4 + x);
   const Y = (y: number): string => fmt(top + y);
-  const h = top + depth + 26;
+  const h = top + depth + 16;
   const on = ({ x, y, rx, ry }: DrawnSpot): boolean =>
     Math.abs(x) + rx <= W && y + ry <= way.scaleTo && y > 3;
   const lines = way.lines
@@ -74,31 +74,12 @@ export function gaugeSvg({ way, line, distanceMm }: GaugePlan, heightMm: number)
     .map((l) => ({ l, spots: lineSpots(l, light, distanceMm) }));
   const spot = ({ x, y, rx, ry }: DrawnSpot, faint: boolean): string =>
     `<ellipse cx="${X(x)}" cy="${Y(y)}" rx="${fmt(rx)}" ry="${fmt(ry)}" ${LIGHT} stroke-width="0.4"${faint ? ' opacity="0.45"' : ''}/>`;
-  const read = lineSpots(line, light, distanceMm);
-  const [left, middle, right] = read;
-  // The farthest on the middle scale, whatever line it is in.
-  const glow = lines
-    .map(({ l, spots }) => ({ l, at: spots[1] }))
-    .filter(({ at }) => at && on(at) && Math.abs(at.x) + at.rx < 40)
-    .at(-1)?.at;
-  if (!left || !middle || !right || !glow) return '';
+  const [left, middle, right] = lineSpots(line, light, distanceMm);
+  if (!left || !middle || !right) return '';
   const row = depth + 12;
-  const below = depth + 22;
-  const [glowFrom, glowTo] = [glow.x - glow.rx, glow.x + glow.rx];
-  // No line to a name may cross another name: the glow's go below the spots' and beside them,
-  // or, where the middle spot lies between its ends, the middle spot's name goes below theirs.
-  const same = middle.x > glowFrom && middle.x < glowTo;
-  const lead = (x: number, y: number, to: number): string =>
-    `<path d="M${X(x)} ${Y(y)} V${Y(to - 4.6)}" stroke="#2f5bb8" stroke-width="0.5"/>`;
-  const says = (
-    x: number,
-    y: number,
-    t: string,
-    anchor: 'start' | 'middle' | 'end' = 'middle',
-  ): string => {
-    const over = { start: -3, middle: 0, end: 3 }[anchor];
-    return `<text x="${X(x + over)}" y="${Y(y)}" text-anchor="${anchor}" fill="#1b3d7a">${t}</text>`;
-  };
+  const named = ({ x, y }: DrawnSpot, name: string): string =>
+    `<path d="M${X(x)} ${Y(y)} V${Y(row - 4.6)}" stroke="#2f5bb8" stroke-width="0.5"/>` +
+    `<text x="${X(x)}" y="${Y(row)}" text-anchor="middle" fill="#1b3d7a">${name}</text>`;
   const holes = openings(way === LOW ? TALL : LOW).map(({ near: { from, to } }) => ({
     x: -to.x,
     y: from.y,
@@ -128,18 +109,9 @@ export function gaugeSvg({ way, line, distanceMm }: GaugePlan, heightMm: number)
     ),
     `<rect x="${X(-W)}" y="${Y(-1.6)}" width="${fmt(2 * W)}" height="2.4" fill="#5f625c"/>`,
     `<path d="M${X(left.x)} ${Y(left.y)} H${X(right.x)}" stroke="#2f5bb8" stroke-width="0.4" stroke-dasharray="2 1.5"/>`,
-    lead(left.x, left.y, row),
-    lead(middle.x, middle.y, same ? below : row),
-    lead(right.x, right.y, row),
-    lead(glowFrom, glow.y, same ? row : below),
-    lead(glowTo, glow.y, same ? row : below),
-    says(left.x, row, 'Left spot'),
-    same
-      ? says(middle.x, below, 'Middle spot')
-      : says(middle.x, row, 'Middle spot', glow.x < middle.x ? 'start' : 'end'),
-    says(right.x, row, 'Right spot'),
-    says(glowFrom, same ? row : below, 'Glow from', 'end'),
-    says(glowTo, same ? row : below, 'Glow to', 'start'),
+    named(left, 'Left spot'),
+    named(middle, 'Middle spot'),
+    named(right, 'Right spot'),
     '</svg>',
   ].join('');
 }
@@ -174,9 +146,6 @@ export function waysSvg(): string {
 export const readTheSpots = (): string =>
   'Find the line across that is **farthest from the wall with all three spots wholly on the scales**, and read the middle of each: **"Left spot", "Middle spot" and "Right spot"**. All three have to be from the same line. The raised lines are 5 mm apart and the taller ones are the tens: judge the millimetres between them by eye. One more or less does no harm.';
 
-export const readTheGlow = (): string =>
-  'For the width of the glow, take the farthest spot on the middle scale that lies wholly on it, often one line farther back, and read where it starts and where it ends, out to where the light fades into the dark: **"Glow from" and "Glow to"**. You can leave these two out: the height matters far more.';
-
 /** Which plate to lay flat, when the light's height is not known, and when it is. */
 export const whichWay = (way: GaugeWay | null): string =>
   way === null
@@ -196,12 +165,11 @@ export function readingSteps(mounting: Mounting, way: GaugeWay | null): string[]
     'Switch the lamp on and make the room dim, not dark: you have to see the numbers. Do not touch the bulb, it is hot. **Lines of three light spots** fall on the flat plate, one spot through each window.',
     'Point the middle of the gauge, where the notch is, at the lamp as straight as you can by eye. You need no distance: the app tells you if it is too far off, and to which side. If no full line of spots lies on the scales, move the gauge a little closer or farther away.',
     readTheSpots(),
-    readTheGlow(),
   ];
 }
 
 const FIGURE_CAPTION =
-  'The gauge from above. Dashed: the line across to read, the farthest with all three spots on the scales. The glow is read from the farthest spot on the middle scale.';
+  'The gauge from above. Dashed: the line across to read, the farthest with all three spots on the scales.';
 
 export const gaugeFigure = (plan: GaugePlan, heightMm: number) =>
   ({
@@ -222,7 +190,7 @@ export function gaugeSheetHtml(mounting: Mounting): string {
   bullets(readingSteps(mounting, null), true);
   parts.push(gaugeFigure(samplePlan(), SAMPLE.heightMm));
   paragraph(
-    'In the app, open "Measure your lamp", type the numbers and press "Use these". The app finds out which line you read, how high the light is and how wide it glows. It nearly always notices a spot from another line, and asks again.',
+    'In the app, open "Measure your lamp", type the numbers and press "Use these". The app finds out which line you read and how high the light is. It nearly always notices a spot from another line, and asks again.',
   );
   note(
     'info',

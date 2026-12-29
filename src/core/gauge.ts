@@ -22,9 +22,6 @@
  * lines fit none, and are refused. The places were searched for with the ray model, for the
  * fewest such mixes taken at no loss in the height. The two ways share no number.
  *
- * A middle window is also a pinhole camera: its spot is the glow, drawn `M − 1` times as
- * wide, plus M times the window. Any line will do once L is known; the farthest is best.
- *
  * Frame: `u` runs away from the lamp from the wall's lamp side, `v` across to the right of
  * somebody who looks at the lamp, z up. Heights in the sums here are above the face of the
  * scale. The solid is made in `src/export/gaugePart.ts`; everything both go by is here.
@@ -217,8 +214,6 @@ export interface GaugeReadings {
   readonly left: number;
   readonly middle: number;
   readonly right: number;
-  /** Where the farthest spot on the middle scale starts and ends; only for the glow. */
-  readonly glow: { readonly from: number; readonly to: number } | null;
 }
 
 export interface LampMeasure {
@@ -228,12 +223,8 @@ export interface LampMeasure {
   readonly heightMm: number;
   /** What misreading each outer spot by a mark does to it, mm. */
   readonly heightOffMm: number;
-  /** How wide the glow is, mm, or null when it was not read or is too small to tell. */
-  readonly glowMm: number | null;
   /** How far to the right of the gauge's middle line the lamp is, mm. */
   readonly lampAsideMm: number;
-  /** The smallest glow whose width these readings tell, mm; null when it was not read. */
-  readonly leastGlowMm: number | null;
 }
 
 export type SpotName = 'left' | 'middle' | 'right';
@@ -246,13 +237,7 @@ export type GaugeProblem =
   /** The outer spots are hardly farther apart than the windows. */
   | 'too-close'
   /** No line throws these three spots. */
-  | 'not-one-line'
-  /** The glow's spot is none that this light throws. */
-  | 'glow-place'
-  /** It ends before it starts, or is narrower than the window throws it. */
-  | 'narrow'
-  /** It covers the scale: a frosted bulb, or a long glow. */
-  | 'wide';
+  | 'not-one-line';
 
 export type GaugeResult =
   | { readonly ok: true; readonly measure: LampMeasure }
@@ -265,12 +250,6 @@ export type GaugeResult =
       readonly lampAsideMm?: number;
     };
 
-/** The eye takes a spot to end where it falls to about this share of its brightest. */
-const SEEN_EDGE = 0.15;
-/** A reading is good to one mark, 1 mm; two of them to this. */
-const TWO_READINGS_MM = Math.SQRT2;
-/** Beyond this share of it, a glow width is not told. */
-const GLOW_TOLERANCE = 0.2;
 /** Of the usual bulb: the glow's height moves the spots outward a little. */
 const USUAL_GLOW_HEIGHT_MM = 4;
 /** How far off its middle line the gauge takes a lamp, mm, and what the readings blur of that. */
@@ -281,9 +260,6 @@ export const MOST_ASIDE_MM = 3;
  * takes spots of two lines for one.
  */
 const MISFIT_MM2 = 4.6;
-const GLOW_PLACE_MM = 4;
-/** Two lines whose middle spots would lie this alike are not told apart by the glow's. */
-const ALIKE_MM = 1.5;
 
 /** Where `passed` turns true between `lo` and `hi`. */
 function bisect(passed: (v: number) => boolean, lo: number, hi: number): number {
@@ -294,22 +270,6 @@ function bisect(passed: (v: number) => boolean, lo: number, hi: number): number 
     else a = m;
   }
   return (a + b) / 2;
-}
-
-/**
- * Half the width the middle spot is seen to have: the window's image (half width
- * `a`) blurred by the glow's (half width `b`), whose brightness across is that
- * of an ellipsoid, a parabola.
- */
-function seenHalfWidth(a: number, b: number): number {
-  if (b < 1e-6) return a;
-  const share = (t: number): number => {
-    const c = Math.max(-1, Math.min(1, t));
-    return (3 * c - c ** 3 + 2) / 4;
-  };
-  const light = (u: number): number => share((u + a) / b) - share((u - a) / b);
-  const edge = SEEN_EDGE * light(0);
-  return bisect((u) => light(u) < edge, 0, a + b);
 }
 
 /** How many times as far out as its window the middle of a spot is seen. */
@@ -406,49 +366,9 @@ export function wayOf(numbers: readonly number[]): GaugeWay | null {
   return tall === numbers.length ? TALL : null;
 }
 
-/** The glow behind the farthest middle spot, once the light's height is known. */
-function glowOf(
-  way: GaugeWay,
-  light: number,
-  /** The lamp's place to the right of the middle line, mm. */
-  lampAside: number,
-  from: number,
-  to: number,
-): { glowMm: number | null; leastGlowMm: number } | GaugeProblem {
-  if (to <= from) return 'narrow';
-  if (to - from >= MIDDLE_SCALE.max / 2 + 2) return 'wide';
-  const middle = (from + to) / 2;
-  const [first, second] = way.lines
-    .filter((l) => light > 1.15 * l.highMm)
-    .map((l) => {
-      const at =
-        l.asideMm * spotFactor(l, light) - lampAside * (magnification(light, l.highMm) - 1);
-      return { line: l, off: Math.abs(middle - at) };
-    })
-    .sort((a, b) => a.off - b.off);
-  if (!first || first.off > GLOW_PLACE_MM) return 'glow-place';
-  const { highMm: h, windowMm, asideMm } = first.line;
-  const m = magnification(light, h);
-  const a = (m * MIDDLE_WINDOW_MM) / 2;
-  const half = (to - from) / 2;
-  if (half < a - 2) return 'narrow';
-  // The glow's and the window's heights widen a spot too, the more the farther aside it is thrown.
-  const aside = Math.abs(asideMm - lampAside);
-  const smear =
-    (0.4 * aside * Math.hypot(light * windowMm, h * USUAL_GLOW_HEIGHT_MM)) / (light - h) ** 2;
-  const seen = Math.sqrt(Math.max(0, half * half - smear * smear));
-  const b = seen <= a ? 0 : bisect((v) => seenHalfWidth(a, v) > seen, 0, 60);
-  const glowMm = (2 * b) / (m - 1);
-  const leastGlowMm = Math.hypot(TWO_READINGS_MM, 0.6 * smear) / (m - 1) / GLOW_TOLERANCE;
-  const sure = glowMm >= leastGlowMm && (!second || second.off - first.off > ALIKE_MM);
-  return { glowMm: sure ? glowMm : null, leastGlowMm };
-}
-
 /** The lamp behind a set of readings, or which of them cannot be right. */
 export function measureLamp(readings: GaugeReadings): GaugeResult {
-  const { glow } = readings;
-  const all = [readings.left, readings.middle, readings.right];
-  const way = wayOf(glow ? [...all, glow.from, glow.to] : all);
+  const way = wayOf([readings.left, readings.middle, readings.right]);
   if (!way) return { ok: false, problem: 'two-scales' };
   const spots = [
     way.plus - readings.left,
@@ -465,16 +385,6 @@ export function measureLamp(readings: GaugeReadings): GaugeResult {
       : { ok: false, problem: 'not-one-line' };
   }
   const { line: l, light, aside } = best;
-  let told: { glowMm: number | null; leastGlowMm: number | null } = {
-    glowMm: null,
-    leastGlowMm: null,
-  };
-  if (glow) {
-    const zero = way.plus + MIDDLE_ZERO_MM;
-    const seen = glowOf(way, light, aside, glow.from - zero, glow.to - zero);
-    if (typeof seen === 'string') return { ok: false, problem: seen };
-    told = seen;
-  }
   return {
     ok: true,
     measure: {
@@ -483,7 +393,6 @@ export function measureLamp(readings: GaugeReadings): GaugeResult {
       heightMm: light + way.liftMm,
       heightOffMm: heightOff(l, light),
       lampAsideMm: aside,
-      ...told,
     },
   };
 }

@@ -118,11 +118,7 @@ export interface Seen {
 }
 
 /** What one line shows: its three spots as numbers. */
-export function lineReadings(
-  s: GaugeSetup,
-  line: GaugeLine,
-  edge = 0.15,
-): Omit<GaugeReadings, 'glow'> & { readonly from: number; readonly to: number } {
+export function lineReadings(s: GaugeSetup, line: GaugeLine, edge = 0.15): GaugeReadings {
   const { plus } = s.way;
   const mid = (w: 'left' | 'middle' | 'right'): Spot => seenSpot(s, line, w, edge);
   const [l, m, r] = [mid('left'), mid('middle'), mid('right')];
@@ -130,22 +126,18 @@ export function lineReadings(
     left: plus - (l.from + l.to) / 2,
     middle: plus + MIDDLE_ZERO_MM + (m.from + m.to) / 2,
     right: plus + (r.from + r.to) / 2,
-    from: plus + MIDDLE_ZERO_MM + m.from,
-    to: plus + MIDDLE_ZERO_MM + m.to,
   };
 }
 
 /**
  * What somebody reads who follows the sheet: the farthest line whose three spots lie wholly
- * on the scales and apart from the line before, and the farthest such spot of the middle
- * scale. Null when no line does.
+ * on the scales and apart from the line before. Null when no line does.
  */
 export function look(s: GaugeSetup, edge = 0.15): Seen | null {
   const { way } = s;
   const light = s.heightMm - way.liftMm;
   let seen: GaugeLine | null = null;
-  let glowLine: GaugeLine | null = null;
-  let before = { line: -Infinity, middle: -Infinity };
+  let before = -Infinity;
   for (const line of way.lines) {
     if (light - s.glowHeight / 2 <= 1.15 * line.highMm) break;
     const [l, m, r] = (['left', 'middle', 'right'] as const).map((w) => seenSpot(s, line, w, edge));
@@ -156,27 +148,22 @@ export function look(s: GaugeSetup, edge = 0.15): Seen | null {
       p.to <= to &&
       p.near >= way.scaleFrom &&
       p.far <= way.scaleTo;
-    const middleOn = inside(m, -MIDDLE_ZERO_MM, MIDDLE_SCALE.max - MIDDLE_ZERO_MM);
-    if (middleOn && m.near > before.middle + PITCH_MM) glowLine = line;
     const near = Math.min(l.near, m.near, r.near);
     if (
-      middleOn &&
+      inside(m, -MIDDLE_ZERO_MM, MIDDLE_SCALE.max - MIDDLE_ZERO_MM) &&
       inside(l, -OUTER_SCALE.max, -OUTER_SCALE.min + 3) &&
       inside(r, OUTER_SCALE.min - 3, OUTER_SCALE.max) &&
-      near > before.line + PITCH_MM
+      near > before + PITCH_MM
     )
       seen = line;
-    before = { line: Math.max(l.far, m.far, r.far), middle: m.far };
+    before = Math.max(l.far, m.far, r.far);
   }
-  if (!seen || !glowLine) return null;
-  const { left, middle, right } = lineReadings(s, seen, edge);
-  const { from, to } = lineReadings(s, glowLine, edge);
-  return { line: seen, readings: { left, middle, right, glow: { from, to } } };
+  return seen && { line: seen, readings: lineReadings(s, seen, edge) };
 }
 
 /**
  * What somebody reads who takes one or two of the spots from the line next to the right one:
- * every mix of the two lines whose spots can be seen on the plate, without the glow.
+ * every mix of the two lines whose spots can be seen on the plate.
  */
 export function mixedUp(s: GaugeSetup, { line }: Seen, edge = 0.15): GaugeReadings[] {
   const { way } = s;
@@ -202,7 +189,6 @@ export function mixedUp(s: GaugeSetup, { line }: Seen, edge = 0.15): GaugeReadin
           left: (l ? wrong : right).left,
           middle: (m ? wrong : right).middle,
           right: (r ? wrong : right).right,
-          glow: null,
         },
       ];
     });
@@ -216,6 +202,5 @@ export function onMarks(r: GaugeReadings, off: readonly number[] = []): GaugeRea
     left: at(r.left, 0),
     middle: at(r.middle, 1),
     right: at(r.right, 2),
-    glow: r.glow && { from: at(r.glow.from, 3), to: at(r.glow.to, 4) },
   };
 }

@@ -35,9 +35,9 @@ printer. Bulbs with long LED strips blur the picture.
   guide places them with a printed ring round it and a tape measure, gives the weight of each and
   says how to work in batches.
 - **Measures your lamp.** Download a small gauge under "Measure your lamp", print it and stand it
-  anywhere beside the lit lamp. Three numbers read off it tell how high the light is, two more how
-  wide it glows. One gauge does for any light from 3 to 25 cm out, with no ruler and without
-  knowing where the middle of the lamp is.
+  anywhere beside the lit lamp. Three numbers read off it tell how high the light is. One gauge does
+  for any light from 3 to 25 cm out, with no ruler and without knowing where the middle of the
+  lamp is.
 - **Puts the blocks in their places.** They come standing on a thin base, in sections that lock
   together where the bed is small. Or print stencils to glue them through, or use paper.
 - **Silhouettes.** Give a second picture and the blocks themselves form it with the lamp off, while

@@ -312,7 +312,7 @@ the surface with its scales up, the other stands toward the lamp with small wind
 A window at height `h` under a light at `L` throws its spot sideways by `M = L/(L − h)`,
 whatever the distance and direction of the lamp. The outer windows of a line are 75 or
 80 mm apart, so the spots' spread gives `M`, and `M` gives `L`. A lamp `y` off the gauge's
-middle line pushes all three by `(M − 1)·y`, which finds the axis. The middle window is a pinhole camera: its spot is `M·window + (M − 1)·glow` wide.
+middle line pushes all three by `(M − 1)·y`, which finds the axis.
 
 **Lines.** A window reads only lights 1.6 to 4.5 times as high as itself: lower ones throw
 the outer spots off the scale, higher ones hardly move them. So there are several lines,
@@ -350,17 +350,21 @@ lights of 28 to 205 mm, wall 25 to 150 mm from the axis, the eye losing the spot
 | 100 to 150 mm      | 1.4 / 4.8 %          | 2.7 %   |
 | all                | 1.1 / 3.9 %          | 1.3 %   |
 
-| glow (wide × tall) | height, median / p95 | glow width told | its error, median |
-| ------------------ | -------------------- | --------------- | ----------------- |
-| 5 × 3 mm           | 0.9 / 3.5 %          | 16 / 8 %        | 56 %              |
-| 8 × 4 mm           | 1.0 / 3.7 %          | 42 / 29 %       | 30 %              |
-| 12 × 5 mm          | 1.1 / 3.8 %          | 71 / 60 %       | 18 to 20 %        |
-| 16 × 8 mm          | 1.5 / 4.6 %          | 84 / 79 %       | 15 %              |
+| glow (wide × tall) | height, median / p95 |
+| ------------------ | -------------------- |
+| 5 × 3 mm           | 0.9 / 3.5 %          |
+| 8 × 4 mm           | 1.0 / 3.7 %          |
+| 12 × 5 mm          | 1.1 / 3.8 %          |
+| 16 × 8 mm          | 1.5 / 4.6 %          |
 
-"Told" is for lights under 60 mm / over. Nine gauges of different sizes, each for its own
-heights, gave 0.9 / 3.2 % and told the glow of higher lights more often and an 8 mm glow
-twice as closely: the price of one gauge. Where the width is not told, the app says so and
-keeps the one it has.
+Nine gauges of different sizes, each for its own heights, gave 0.9 / 3.2 %: the price of one gauge.
+
+**The glow is not measured.** The middle window is a pinhole camera, and the width of its spot once
+gave the width of the glow, from two more readings. A design solved for the glow it is lit by,
+against the usual design lit by the same: at most 0.6 points better, and up to 19 worse (the
+Songbird under a glow of 8 × 30 mm: 73.2 against 91.8 %). So the solver always takes a glow of
+8 × 4 mm (`DEFAULT_EMITTER_LATERAL_MM`, `DEFAULT_EMITTER_AXIAL_MM`), a clear bulb
+with a small filament, and the app says which bulb to buy.
 
 **Spots of two lines.** One or two of the three taken from the next line, 69 000 mixes: a
 height more than 10 % off is taken from 0.25 % of them (it was 15 % with symmetrical outer
@@ -393,10 +397,9 @@ shadow's size, which corrects what is left.
 
 Left out: **the glass**, since the bulb's name gives it (G45 is 45 mm); **the fitting's
 width**, which only has to be wide enough, and the ring has 4 mm to spare; **reading a
-photo**, since three to five numbers are quicker than a photo at an angle, though the gauge's
-corners and windows are at known places should it come. **The glow's height** is not
-measured. Not for frosted bulbs or closed shades, which throw one wide patch; long LED
-strips smear the spots, which the "Glow from" and "Glow to" show.
+photo**, since three numbers are quicker than a photo at an angle, though the gauge's
+corners and windows are at known places should it come; **the glow**, as above. Not for frosted bulbs or closed shades, which throw one wide patch; long LED
+strips smear the spots.
 
 ### 6.2 Setting the blocks down (`src/export/placing/`)
 

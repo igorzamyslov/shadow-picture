@@ -10,6 +10,7 @@ import { Button } from './kit/Button';
 import {
   NOTHING_READ,
   READING_NAMES,
+  READING_ORDER,
   type TypedReadings,
   checkReadings,
   lampPlace,
@@ -59,9 +60,6 @@ function ReadingField(props: {
   );
 }
 
-const FOR_THE_HEIGHT = ['left', 'middle', 'right'] as const;
-const FOR_THE_GLOW = ['glowFrom', 'glowTo'] as const;
-
 export function MeasureLamp(props: MeasureLampProps): JSX.Element {
   const { settings } = props;
   const [typed, setTyped] = useState<TypedReadings>(NOTHING_READ);
@@ -103,18 +101,14 @@ export function MeasureLamp(props: MeasureLampProps): JSX.Element {
           {props.error}
         </p>
       )}
-      <div className="opt-grid opt-grid--three">{FOR_THE_HEIGHT.map(field)}</div>
-      <p className="opt-hint">
-        Two more tell how wide it glows. Leave them empty if you like: the height matters more.
-      </p>
-      <div className="opt-grid">{FOR_THE_GLOW.map(field)}</div>
+      <div className="opt-grid opt-grid--three">{READING_ORDER.map(field)}</div>
       <p
         id={saysId}
         className={checked.kind === 'wrong' ? 'k-field__error' : 'opt-says'}
         role="status"
       >
         {checked.kind === 'wrong' && checked.text}
-        {checked.kind === 'read' && measureWords(checked.measure, settings.emitterLateralMm)}
+        {checked.kind === 'read' && measureWords(checked.measure)}
       </p>
       {checked.kind === 'read' && <p className="opt-hint">{lampPlace(checked.measure)}</p>}
       <Button

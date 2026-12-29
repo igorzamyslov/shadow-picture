@@ -46,19 +46,16 @@ describe('measuring the lamp', () => {
     }
   });
 
-  it('sets the height and the glow in one step, and one Undo takes both back', async () => {
+  it('sets the height in one step, and one Undo takes it back', async () => {
     await open();
     expect(button('Use these').getAttribute('aria-disabled')).toBe('true');
     expect(why('Use these')).toBe('Type "Left spot" first.');
-    await readOff('62', '64', '69', '49', '66');
-    expect(host.textContent).toMatch(
-      /Light 42\.5 mm above the surface, give or take 1 mm; glow about 13 mm wide\./,
-    );
+    await readOff('62', '64', '69');
+    expect(host.textContent).toContain('Light 42.5 mm above the surface, give or take 1 mm.');
     await press('Use these');
     await settledRequest();
     const { lamp } = lastOptions().scene;
     expect(lamp.heightMm).toBe(42.5);
-    expect(lamp.emitterLateralMm).toBeGreaterThan(8);
     expect(why('Use these')).toBe('These are in use. Undo takes them back.');
     // They are the person's own now, and still open to change by hand.
     await press(/^More options/);
@@ -66,7 +63,7 @@ describe('measuring the lamp', () => {
 
     await press('Undo');
     await settledRequest();
-    expect(lastOptions().scene.lamp).toMatchObject({ heightMm: 40, emitterLateralMm: 8 });
+    expect(lastOptions().scene.lamp).toMatchObject({ heightMm: 40 });
   });
 
   it('blocks readings that cannot be right, and says which one to look at', async () => {
@@ -74,15 +71,6 @@ describe('measuring the lamp', () => {
     await readOff('62', '58', '69');
     expect(button('Use these').getAttribute('aria-disabled')).toBe('true');
     expect(why('Use these')).toContain('The middle spot looks like it came from the next line');
-  });
-
-  it('does without the glow, and leaves it as it is', async () => {
-    await open();
-    await readOff('62', '64', '69');
-    expect(host.textContent).toContain('You did not read the glow, so its width stays at 8 mm.');
-    await press('Use these');
-    await settledRequest();
-    expect(lastOptions().scene.lamp).toMatchObject({ heightMm: 42.5, emitterLateralMm: 8 });
   });
 
   it('offers the gauge whatever height is set, on a printer of 180 mm as well', async () => {

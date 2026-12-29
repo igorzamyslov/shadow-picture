@@ -10,23 +10,21 @@ import {
 } from './measureRules';
 
 /** What is typed off the gauge under this light, 45 mm from it. */
-function typedAt(heightMm: number, glowWidth = 12): TypedReadings {
+function typedAt(heightMm: number): TypedReadings {
   const seen = look({
     way: heightMm < TALL_FROM_MM ? LOW : TALL,
     heightMm,
     distance: 45,
     aside: 0,
-    glowWidth,
+    glowWidth: 8,
     glowHeight: 4,
   });
-  if (!seen?.readings.glow) throw new Error('nothing to read');
+  if (!seen) throw new Error('nothing to read');
   const r = onMarks(seen.readings);
   return {
     left: String(r.left),
     middle: String(r.middle),
     right: String(r.right),
-    glowFrom: String(r.glow?.from),
-    glowTo: String(r.glow?.to),
   };
 }
 const good = typedAt(40);
@@ -41,10 +39,7 @@ describe('readings typed off the gauge', () => {
       kind: 'incomplete',
       text: 'Type "Left spot" first.',
     });
-    expect(checkReadings({ ...good, glowTo: ' ' })).toEqual({
-      kind: 'incomplete',
-      text: 'Type "Glow to" too, or leave both glow fields empty.',
-    });
+    expect(says({ right: ' ' })).toBe('Type "Right spot" first.');
   });
 
   it('refuses a number that is on neither scale, with the scales', () => {
@@ -60,22 +55,19 @@ describe('readings typed off the gauge', () => {
     expect(says({ left: '62', middle: '3', right: '69' })).toContain('do not go together');
     expect(says({ left: '47', right: '47' })).toContain('too close together');
     expect(says({ middle: String(Number(good.middle) + 5) })).toContain('from one line across');
-    expect(says({ glowFrom: good.glowTo, glowTo: good.glowFrom })).toContain('comes too soon');
-    expect(says({ glowFrom: '0', glowTo: '70' })).toContain('clear bulb');
   });
 
-  it('turns good ones into the light, the glow and a change of both', () => {
+  it('turns good ones into the height of the light and a change of it', () => {
     const c = checkReadings(good);
     if (c.kind !== 'read') throw new Error(c.text);
-    expect(measureWords(c.measure, 8)).toMatch(
-      /^Light [\d.]+ mm above the surface, give or take \d+ mm; glow about \d+ mm wide\./,
+    expect(measureWords(c.measure)).toMatch(
+      /^Light [\d.]+ mm above the surface, give or take \d+ mm\./,
     );
     expect(lampPlace(c.measure)).toContain('within 1 mm of the gauge’s middle');
     expect(lampPlace({ ...c.measure, lampAsideMm: -2.2 })).toContain('about 2 mm to the left');
     const design = measuredDesign(c.measure);
     expect(design).toMatchObject({ autoHeight: false });
     expect(Math.abs((design.lampHeightMm ?? 0) - 40)).toBeLessThan(1.5);
-    expect(design.emitterLateralMm).toBeGreaterThan(8);
   });
 
   it('knows from the numbers alone which way the gauge stood', () => {
@@ -85,22 +77,10 @@ describe('readings typed off the gauge', () => {
     expect(Math.abs(c.measure.heightMm - 180)).toBeLessThan(6);
   });
 
-  it('keeps the glow it has when the gauge cannot tell or was not read, and says so', () => {
-    const small = checkReadings(typedAt(40, 2));
-    if (small.kind !== 'read') throw new Error(small.text);
-    expect(measureWords(small.measure, 8)).toContain('too small to measure here');
-    expect(measureWords(small.measure, 8)).toContain('so its width stays at 8 mm.');
-    expect(measuredDesign(small.measure)).not.toHaveProperty('emitterLateralMm');
-    const without = checkReadings({ ...good, glowFrom: '', glowTo: '' });
-    if (without.kind !== 'read') throw new Error(without.text);
-    expect(measureWords(without.measure, 8)).toContain('You did not read the glow');
-    expect(measuredDesign(without.measure)).not.toHaveProperty('emitterLateralMm');
-  });
-
   it('says how to do better when a mark more or less matters', () => {
     const c = checkReadings(good);
     if (c.kind !== 'read') throw new Error(c.text);
-    const words = (heightOffMm: number): string => measureWords({ ...c.measure, heightOffMm }, 8);
+    const words = (heightOffMm: number): string => measureWords({ ...c.measure, heightOffMm });
     expect(words(0.02 * c.measure.heightMm)).not.toContain('better');
     expect(words(0.06 * c.measure.heightMm)).toContain('Move the gauge closer to the lamp');
   });

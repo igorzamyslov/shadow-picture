@@ -52,10 +52,10 @@ const quantile = (v: readonly number[], p: number): number =>
 const HEIGHTS = [31, 34, 38, 43, 49, 56, 64, 73, 84, 96, 110, 126, 144, 165, 188, 205];
 /** Every reading a mark off, one way or the other. */
 const MISREAD = [
-  [0, 0, 0, 0, 0],
-  [1, 0, 0, 0, 1],
-  [0, -1, 1, -1, 0],
-  [-1, 1, -1, 1, 0],
+  [0, 0, 0],
+  [1, 0, 0],
+  [0, -1, 1],
+  [-1, 1, -1],
 ] as const;
 
 describe('the ray model of the gauge', () => {
@@ -116,7 +116,6 @@ describe('the ray model of the gauge', () => {
 describe('a lamp read off the gauge', () => {
   it('comes back within about 3 % in height, from the right line, up to 80 mm from the lamp', () => {
     const height: number[] = [];
-    const glow: number[] = [];
     let [read, unread, wrongLine, refused] = [0, 0, 0, 0];
     for (const heightMm of HEIGHTS)
       for (const distance of [30, 40, 50, 65, 80])
@@ -143,8 +142,6 @@ describe('a lamp read off the gauge', () => {
               const { measure } = result;
               if (measure.line !== spots.line) wrongLine++;
               height.push(Math.abs(measure.heightMm / heightMm - 1));
-              if (measure.glowMm !== null && glowWidth === 12)
-                glow.push(Math.abs(measure.glowMm / glowWidth - 1));
             }
           }
     expect(unread).toBeLessThan(7);
@@ -152,7 +149,6 @@ describe('a lamp read off the gauge', () => {
     expect(refused / read).toBeLessThan(0.04);
     expect(quantile(height, 0.5)).toBeLessThan(0.015);
     expect(quantile(height, 0.95)).toBeLessThan(0.035);
-    expect(quantile(glow, 0.5)).toBeLessThan(0.2);
   });
 
   it('reads on past its best, less exactly: from 15 cm off, and up to 250 mm high', () => {
@@ -210,21 +206,10 @@ describe('a lamp read off the gauge', () => {
     expect(result.lampAsideMm).toBeGreaterThan(MOST_ASIDE_MM);
   });
 
-  it('says a glow is too small to measure instead of guessing, and does without one', () => {
-    const spots = seen(lit(40, { distance: 30, glowWidth: 2, glowHeight: 2 }));
-    if (!spots) throw new Error('nothing to read');
-    const small = measured(onMarks(spots.readings));
-    expect(small.glowMm).toBeNull();
-    expect(small.leastGlowMm).toBeGreaterThan(2);
-    const without = measured({ ...onMarks(spots.readings), glow: null });
-    expect(without).toMatchObject({ glowMm: null, leastGlowMm: null, heightMm: small.heightMm });
-  });
-
   it('refuses readings that contradict each other, and names what is wrong', () => {
     const spots = seen(lit(62, { distance: 42 }));
     if (!spots) throw new Error('nothing to read');
     const good = onMarks(spots.readings);
-    const glow = good.glow ?? { from: 0, to: 0 };
     expect(measureLamp(good).ok).toBe(true);
     const problem = (r: Partial<GaugeReadings>): GaugeProblem | 'none' => {
       const result = measureLamp({ ...good, ...r });
@@ -233,9 +218,6 @@ describe('a lamp read off the gauge', () => {
     expect(problem({ left: good.left + 100 })).toBe('two-scales');
     expect(problem({ left: 47, right: 47 })).toBe('too-close');
     expect(problem({ middle: good.middle + 6 })).toBe('not-one-line');
-    expect(problem({ glow: { from: glow.to, to: glow.from } })).toBe('narrow');
-    expect(problem({ glow: { from: 0, to: 60 } })).toBe('wide');
-    expect(problem({ glow: { from: 0, to: 10 } })).toBe('glow-place');
   });
 
   it('hardly ever takes spots of two lines for one, or refuses good ones', () => {
@@ -245,7 +227,7 @@ describe('a lamp read off the gauge', () => {
     /** A mark off either way or not at all, in every combination in turn. */
     const next = (): number[] => {
       pick = (pick + 7) % 27;
-      return [(pick % 3) - 1, (Math.floor(pick / 3) % 3) - 1, Math.floor(pick / 9) - 1, 0, 0];
+      return [(pick % 3) - 1, (Math.floor(pick / 3) % 3) - 1, Math.floor(pick / 9) - 1];
     };
     for (const heightMm of [31, 38, 49, 64, 84, 110, 144, 188])
       for (const distance of [30, 60, 100, 150])
@@ -259,7 +241,7 @@ describe('a lamp read off the gauge', () => {
             if (!spots) continue;
             for (let k = 0; k < 14; k++) {
               good++;
-              if (!measureLamp(onMarks({ ...spots.readings, glow: null }, next())).ok) refused++;
+              if (!measureLamp(onMarks(spots.readings, next())).ok) refused++;
             }
             for (const mix of mixedUp(setup, spots))
               for (let k = 0; k < 9; k++) {
@@ -285,7 +267,7 @@ describe('a lamp read off the gauge', () => {
     if (!near) throw new Error('no line');
     const middle = seenSpot(setup, near, 'middle', 0.15);
     const r = measureLamp(
-      onMarks({ ...spots.readings, middle: 40 + (middle.from + middle.to) / 2, glow: null }),
+      onMarks({ ...spots.readings, middle: 40 + (middle.from + middle.to) / 2 }),
     );
     expect(r).toMatchObject({
       ok: false,

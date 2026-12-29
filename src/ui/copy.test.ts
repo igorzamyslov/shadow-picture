@@ -154,8 +154,6 @@ describe('the words the kit’s guide quotes', () => {
     'Left spot',
     'Middle spot',
     'Right spot',
-    'Glow from',
-    'Glow to',
     'Use these',
     'Height of the light',
     'Where the lamp goes',
