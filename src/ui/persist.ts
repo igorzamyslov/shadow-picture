@@ -1,7 +1,7 @@
 /**
  * What this browser remembers: the settings. Never the pictures (they can be
- * large and private), and never what only makes sense for one picture: how it is read, its cut and a lamp the
- * person placed by hand (`SESSION_ONLY`); a new visit starts those from their defaults. Storage that
+ * large and private), and never what only makes sense for one picture: how it is read, its cut, a lamp the
+ * person placed by hand and the silhouette's size (`SESSION_ONLY`); a new visit starts those from their defaults. Storage that
  * is blocked, full or damaged gives the defaults, and a stored value of the wrong type or outside
  * its field's range is ignored field by field, so a setting added later never breaks a load. A lamp
  * no solve can run with is neither stored nor taken back: it would fail on every later visit.
@@ -22,7 +22,16 @@ import {
 export const SETTINGS_KEY = 'shadow-picture:settings';
 
 /** Settings that belong to the picture in front of the person, not to this browser. */
-export const SESSION_ONLY: readonly (keyof Settings)[] = ['seed', 'autoLamp', 'lampX', 'lampY'];
+export const SESSION_ONLY: readonly (keyof Settings)[] = [
+  'seed',
+  'autoLamp',
+  'lampX',
+  'lampY',
+  'silhouetteMaxMm',
+  'autoSilhouetteLamp',
+  'silhouetteLampX',
+  'silhouetteLampY',
+];
 
 function storage(): Storage | null {
   try {

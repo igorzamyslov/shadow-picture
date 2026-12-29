@@ -10,7 +10,7 @@ import { type Example, outlineImage } from './examples';
 import { type HistoryState } from './history';
 import { type Picture, examplePicture, makePicture } from './picture';
 import { type StoredPicture, readProjectFile } from './project';
-import { type Design, type Printer, designOf, printerOf } from './settings';
+import { type Design, OWN_SILHOUETTE, type Printer, designOf, printerOf } from './settings';
 import { type FileKind } from './useFilePickers';
 import { preloadViewer } from './viewerChunk';
 import { type Work } from './work';
@@ -32,6 +32,10 @@ async function storedPicture({ name, source, look }: StoredPicture): Promise<Pic
 /** A place for the lamp was found or chosen in the picture before: the next has its own best one. */
 const anyLampPlace = (design: Design): Design =>
   design.autoLamp ? design : { ...design, autoLamp: true };
+
+/** The same for another silhouette. How large it may be is said of the space for it, and stays. */
+const anyPlaceInSilhouette = (design: Design): Design =>
+  design.autoSilhouetteLamp ? design : { ...design, autoSilhouetteLamp: true };
 
 export interface KitOrigin {
   readonly printer: Printer;
@@ -101,7 +105,12 @@ export function usePictureFiles(
     setFileError('silhouette', null);
     readPicture(file).then(
       (p) => {
-        if (choice === silhouetteChoice.current) change((w) => ({ ...w, silhouette: p }));
+        if (choice === silhouetteChoice.current)
+          change((w) => ({
+            ...w,
+            silhouette: p,
+            design: anyPlaceInSilhouette(w.design),
+          }));
       },
       (e: unknown) => {
         const text = plainWords(e, UNREADABLE);
@@ -113,7 +122,9 @@ export function usePictureFiles(
   const removeSilhouette = (): void => {
     silhouetteChoice.current++;
     setFileError('silhouette', null);
-    change((w) => (w.silhouette ? { ...w, silhouette: null } : w));
+    change((w) =>
+      w.silhouette ? { ...w, silhouette: null, design: { ...w.design, ...OWN_SILHOUETTE } } : w,
+    );
   };
 
   const loadExample = ({ picture, silhouette }: Example): void => {
@@ -129,7 +140,7 @@ export function usePictureFiles(
           ? null
           : examplePicture(silhouette.name, outlineImage(silhouette.outline)),
     };
-    change((w) => ({ ...opened, design: anyLampPlace(w.design) }));
+    change((w) => ({ ...opened, design: { ...anyLampPlace(w.design), ...OWN_SILHOUETTE } }));
   };
 
   /**

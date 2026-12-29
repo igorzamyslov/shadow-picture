@@ -38,6 +38,15 @@ export interface Settings {
   /** The lamp's place in the picture while `autoLamp` is off, mm from its centre. */
   readonly lampX: number;
   readonly lampY: number;
+  /** The most the silhouette may be across, along its longer side; 0 lets the app choose. */
+  readonly silhouetteMaxMm: number;
+  readonly autoSilhouetteLamp: boolean;
+  /**
+   * Where in the silhouette's picture the lamp stands while `autoSilhouetteLamp` is off, from its
+   * middle, in percent of its width and height; y is up.
+   */
+  readonly silhouetteLampX: number;
+  readonly silhouetteLampY: number;
   /** The printer: what it can make, as its maker states it. */
   readonly bedWidthMm: number;
   readonly bedDepthMm: number;
@@ -56,6 +65,10 @@ export const DEFAULT_SETTINGS: Settings = {
   autoLamp: true,
   lampX: 0,
   lampY: 0,
+  silhouetteMaxMm: 0,
+  autoSilhouetteLamp: true,
+  silhouetteLampX: 0,
+  silhouetteLampY: 0,
   // The smallest common bed: what it prints, a bigger one prints too.
   bedWidthMm: 180,
   bedDepthMm: 180,
@@ -173,6 +186,12 @@ export const heldAt = ({ x, y }: Scene['lamp']): Partial<Design> => ({
   lampY: tenth(y),
 });
 
+/** What lets the app size the silhouette and choose the lamp's place in it. */
+export const OWN_SILHOUETTE = {
+  silhouetteMaxMm: DEFAULT_SETTINGS.silhouetteMaxMm,
+  autoSilhouetteLamp: true,
+} as const satisfies Partial<Design>;
+
 /** How far a person's own height may be from the suggestion, as a ratio, before the app speaks up. */
 const FAR_OFF = 1.6;
 
@@ -199,6 +218,9 @@ const MORE_OPTIONS: readonly (keyof Design)[] = [
   'placing',
   'glassDiameterMm',
   'autoLamp',
+  // Both go back to their defaults with the silhouette.
+  'silhouetteMaxMm',
+  'autoSilhouetteLamp',
 ];
 
 /** How many of them differ from their defaults. */

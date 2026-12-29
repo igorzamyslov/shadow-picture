@@ -124,6 +124,8 @@ export interface NumberFieldProps {
   readonly id?: string;
   /** The default: while the value differs, the field has a dot and "Back to <default>". */
   readonly fallback?: number;
+  /** The box may be empty, which is 0: what the app does then, in a word ("Automatic"). */
+  readonly none?: string;
   /** For a default that moves: whether the value is the person's own, and the way back to following it. */
   readonly own?: { readonly changed: boolean; readonly onBack: () => void };
   readonly onCommit: (value: number) => void;
@@ -146,6 +148,7 @@ export function NumberField({
   long = false,
   id: givenId,
   fallback,
+  none,
   own,
   onCommit,
 }: NumberFieldProps): JSX.Element {
@@ -154,8 +157,13 @@ export function NumberField({
   const id = givenId ?? madeId;
   const isLength = long || unit === 'mm';
   const check = (text: string): NumberCheck =>
-    isLength ? checkLength(text, min, max) : checkNumber(text, min, max, unit);
-  const words = (v: number): string => (long ? lengthWords(v) : formatNumber(v));
+    none !== undefined && text.trim() === ''
+      ? { ok: true, value: 0 }
+      : isLength
+        ? checkLength(text, min, max)
+        : checkNumber(text, min, max, unit);
+  const words = (v: number): string =>
+    none !== undefined && v === 0 ? '' : long ? lengthWords(v) : formatNumber(v);
   const draft = stored?.base === value ? stored : null;
   const error = draft?.error ?? null;
   const commit = (): void => {
@@ -185,6 +193,7 @@ export function NumberField({
           inputMode="decimal"
           enterKeyHint="done"
           autoComplete="off"
+          placeholder={none}
           value={draft?.text ?? words(value)}
           // Nothing typed here is waiting: Undo is the page's (historyKeys.ts).
           data-committed={draft === null ? '' : undefined}
@@ -219,7 +228,11 @@ export function NumberField({
       {fallback !== undefined && changed && error === null && (
         <BackTo
           words={
-            isLength ? lengthWords(fallback) : `${formatNumber(fallback)}${unit ? ` ${unit}` : ''}`
+            none !== undefined && fallback === 0
+              ? none.toLowerCase()
+              : isLength
+                ? lengthWords(fallback)
+                : `${formatNumber(fallback)}${unit ? ` ${unit}` : ''}`
           }
           name={label}
           onBack={(): void => {

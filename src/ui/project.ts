@@ -10,12 +10,14 @@ import { fromBefore, readSettings } from './persist';
 import { THRESHOLD } from './fieldRules';
 import { type Picture } from './picture';
 import { type Look } from './prepare';
-import { type Settings } from './settings';
+import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { isZip, readZipEntry } from './unzip';
 
 export const PROJECT_FILE = 'project.json';
 export const PROJECT_APP = 'shadow-picture';
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
+/** What an app that knows only version 1 opens rightly: it knows no size or lamp's place for a silhouette. */
+const PLAIN_VERSION = 1;
 
 interface PictureEntry extends Look {
   readonly name: string;
@@ -62,7 +64,10 @@ export function makeProject(
   const entry = ({ name, look }: Picture): PictureEntry => ({ name, ...look });
   return {
     app: PROJECT_APP,
-    version: PROJECT_VERSION,
+    version:
+      settings.silhouetteMaxMm === DEFAULT_SETTINGS.silhouetteMaxMm && settings.autoSilhouetteLamp
+        ? PLAIN_VERSION
+        : PROJECT_VERSION,
     settings,
     seed: settings.seed,
     pictures: {

@@ -37,6 +37,10 @@ export const RANGES = {
   bedHeightMm: { min: 50, max: 2000 },
   // Never narrower than the room the solver keeps for a bare lamp holder.
   fittingMm: { min: 2 * SOCKET_KEEP_OUT_MM, max: 400 },
+  // Smaller than the room for that lamp holder none can be. 0, which stands for none, is allowed too.
+  silhouetteMaxMm: { min: 2 * SOCKET_KEEP_OUT_MM, max: BOARD_MAX_MM },
+  silhouetteLampX: { min: -50, max: 50 },
+  silhouetteLampY: { min: -50, max: 50 },
 } as const satisfies Partial<Record<keyof Settings, Range>>;
 
 /**

@@ -6,7 +6,13 @@
  * penumbra at the outline's typical radius), and only then can pieces be cut.
  */
 
-import { type SilhouetteFit, fitSilhouette, solveMosaic, tilesNeeded } from './mosaic';
+import {
+  type SilhouetteFit,
+  fitSilhouette,
+  silhouetteExtent,
+  solveMosaic,
+  tilesNeeded,
+} from './mosaic';
 import { computeMetrics } from './metrics';
 import { rasterizeAssembly } from './heightfield';
 import { buildProfile, chooseLamp, lampGate, prefilterTarget, spreadOut } from './profile';
@@ -83,6 +89,13 @@ export interface SolveOptions {
    * dial (spec §10); a mosaic sits larger in its picture, as in photos 3–6.
    */
   readonly mosaicClusterSize?: number;
+  /** Mosaic only: the most the silhouette's dark part may be across, mm. As large as suits the picture when absent. */
+  readonly silhouetteMaxMm?: number;
+  /**
+   * Mosaic only: the point of the silhouette's image, in its pixels, that the lamp stands at. The
+   * best one when absent; the nearest that hides the bulb when this one cannot.
+   */
+  readonly silhouetteLamp?: Vec2;
   /**
    * The largest block the printer can make (the usable bed, any margin already
    * taken off). When set, no block's extent along the board's x or y nor its
@@ -496,6 +509,8 @@ function fitB(job: Job, lit: Scene, silhouette: Mask): FittedB {
   const fit = fitSilhouette(lit, grid, raw, silhouette, {
     clusterSize: rho,
     moveLamp: options.autoLamp,
+    ...(options.silhouetteMaxMm === undefined ? {} : { maxSizeMm: options.silhouetteMaxMm }),
+    ...(options.silhouetteLamp ? { anchor: options.silhouetteLamp } : {}),
     ...(limit ? { maxPieceMm: limit } : {}),
   });
   const { x, y } = fit.placement.lamp;
@@ -521,6 +536,8 @@ function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB
     });
   }
   const { filtered, profile, judging } = readPicture(job, scene, rho);
+  const { width, height } = silhouetteExtent(silhouette);
+  const { mmPerPx } = fit.placement;
   const res = solveMosaic(
     scene,
     grid,
@@ -546,6 +563,7 @@ function solveAsMosaic(job: Job, { scene, silhouette, fit, rho, asked }: FittedB
         ? { silhouetteOverhang: res.report.silhouetteOverhang }
         : {}),
       mosaicCoverage: res.coverage,
+      silhouetteMm: { width: width * mmPerPx, height: height * mmPerPx },
       notes: [...job.notes, ...(res.report.notes ?? [])],
     },
     judging: { ...judging, fit, ruleDrops: res.ruleDrops, openShare: res.openShare },

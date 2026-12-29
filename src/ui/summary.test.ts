@@ -13,6 +13,7 @@ import {
 
 const AUTO: SummaryInputs = {
   autoLamp: true,
+  autoSilhouetteLamp: true,
   ownThreshold: false,
   pieces: 0.5,
   speckled: false,
@@ -365,6 +366,31 @@ describe('failureWords', () => {
       'remove-silhouette',
       'retry',
     ]);
+  });
+});
+
+describe('a silhouette whose lamp is held where it draws badly', () => {
+  const said = (bins: number, held: Partial<SummaryInputs>) =>
+    summarise({ ...assembly({}, { infeasibleBins: bins }), mode: 'mosaic' }, { ...AUTO, ...held })
+      .notes[0];
+
+  it('offers the best spot, where much of the outline is out of reach', () => {
+    const both = said(100, { autoLamp: false, autoSilhouetteLamp: false });
+    expect(both?.title).toBe('Some of the outline is out of reach.');
+    expect(both?.action).toMatchObject({ patch: { autoSilhouetteLamp: true } });
+    expect(both?.other).toMatchObject({ patch: { autoLamp: true } });
+    expect(said(5, { autoLamp: false })?.action).toBeUndefined();
+    expect(said(100, {})?.action).toBeUndefined();
+  });
+});
+
+describe('the size of a silhouette', () => {
+  it('is said beside the blocks that form it', () => {
+    const { line } = summarise(
+      assembly({}, { silhouetteMm: { width: 213.6, height: 130.2 } }),
+      AUTO,
+    );
+    expect(line).toContain('58 blocks · silhouette 214 × 130 mm · about');
   });
 });
 

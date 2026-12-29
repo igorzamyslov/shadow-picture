@@ -61,6 +61,16 @@ describe('persist', () => {
     expect(loaded.lampX).toBe(0);
   });
 
+  it('does not keep what was said of one silhouette', () => {
+    saveSettings({
+      ...DEFAULT_SETTINGS,
+      silhouetteMaxMm: 150,
+      autoSilhouetteLamp: false,
+      silhouetteLampX: 10,
+    });
+    expect(loadSettings()).toEqual(DEFAULT_SETTINGS);
+  });
+
   it('keeps a 5 m picture and the printer', () => {
     const s = changeSettings(DEFAULT_SETTINGS, {
       boardLongMm: 5000,

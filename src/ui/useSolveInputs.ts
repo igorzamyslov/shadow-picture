@@ -15,6 +15,7 @@ import { type LampProblem, lampProblems } from './lampRules';
 import { type Picture, THUMB_PX } from './picture';
 import { boardMask, fitMask } from './pictures';
 import { type Prepared, prepare } from './prepare';
+import { type SilhouetteSpot, silhouetteSpot } from './silhouettePlace';
 import { type Settings, sceneOf, silhouetteCluster, usableBed } from './settings';
 import { type SolverState } from './useSolver';
 import { INPUTS_OF, type Work } from './work';
@@ -66,6 +67,8 @@ export interface SolveInputs {
   readonly lampProblem: LampProblem | undefined;
   /** A picture without a shape: nothing is worked out from it. */
   readonly blank: 'picture' | 'silhouette' | null;
+  /** The lamp's place in the silhouette, while the person's; null while the app chooses. */
+  readonly spot: SilhouetteSpot | null;
   /** What the solver is asked, or null while there is nothing to ask. */
   readonly options: SolveOptions | null;
 }
@@ -107,6 +110,20 @@ export function useSolveInputs(
     [silhouetteMask, solverGrid],
   );
 
+  const { autoSilhouetteLamp, silhouetteLampX, silhouetteLampY, silhouetteMaxMm } = settings;
+  const spot = useMemo(
+    () =>
+      silhouetteMask?.data.includes(1) && silhouetteBoard && !autoSilhouetteLamp
+        ? silhouetteSpot(
+            { x: silhouetteLampX, y: silhouetteLampY },
+            silhouetteMask,
+            silhouetteBoard,
+            scene,
+          )
+        : null,
+    [silhouetteMask, silhouetteBoard, autoSilhouetteLamp, silhouetteLampX, silhouetteLampY, scene],
+  );
+
   const { pieces, seed, autoLamp } = settings;
   const { bedWidthMm, bedDepthMm, bedHeightMm } = settings;
   const mosaicClusterSize = silhouetteCluster(settings);
@@ -119,7 +136,14 @@ export function useSolveInputs(
     const made: SolveOptions = {
       scene,
       target,
-      ...(silhouetteBoard ? { silhouette: silhouetteBoard, mosaicClusterSize } : {}),
+      ...(silhouetteBoard
+        ? {
+            silhouette: silhouetteBoard,
+            mosaicClusterSize,
+            ...(silhouetteMaxMm > 0 ? { silhouetteMaxMm } : {}),
+            ...(spot ? { silhouetteLamp: spot.asked } : {}),
+          }
+        : {}),
       pieces,
       clusterSize: DEFAULT_CLUSTER_SIZE,
       clusterPosition: clusterPositionFor(boardLongMm),
@@ -136,6 +160,8 @@ export function useSolveInputs(
     blank,
     silhouetteBoard,
     mosaicClusterSize,
+    silhouetteMaxMm,
+    spot,
     pieces,
     boardLongMm,
     bedWidthMm,
@@ -165,6 +191,7 @@ export function useSolveInputs(
     target,
     lampProblem,
     blank,
+    spot,
     options,
   };
 }

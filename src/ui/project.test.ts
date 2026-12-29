@@ -117,9 +117,25 @@ describe('a project file', () => {
     await expect(readProjectFile(new Blob([whole]))).rejects.toThrow(/damaged/);
   });
 
+  it('carries what was said of the silhouette, in a file an older app does not misread', () => {
+    const said = {
+      silhouetteMaxMm: 150,
+      autoSilhouetteLamp: false,
+      silhouetteLampX: -12.5,
+      silhouetteLampY: 20,
+    };
+    const made = makeProject(changeSettings(settings, said), picture, picture);
+    expect(made.version).toBe(2);
+    expect(parseProject(JSON.stringify(made)).settings).toMatchObject(said);
+    // Nothing said: any version opens it rightly.
+    expect(project.version).toBe(1);
+    const odd = { ...settings, silhouetteMaxMm: -5, silhouetteLampX: 80, autoSilhouetteLamp: 'no' };
+    expect(parseProject(JSON.stringify({ ...project, settings: odd })).settings).toEqual(settings);
+  });
+
   it('refuses one from a newer version, and pictures that are addresses', () => {
     const but = (p: object): string => JSON.stringify({ ...project, ...p });
-    expect(() => parseProject(but({ version: 2 }))).toThrow(/newer version/);
+    expect(() => parseProject(but({ version: 3 }))).toThrow(/newer version/);
     expect(() => parseProject(but({ pictures: { target: 'https://a.example/x.png' } }))).toThrow(
       /damaged/,
     );

@@ -32,6 +32,8 @@ import {
   type Settings,
   changedCount,
 } from './settings';
+import { type SilhouetteSpot } from './silhouettePlace';
+import { SilhouetteSpotField } from './SilhouetteSpot';
 import { sizeWords } from './summary';
 import { type FileKind } from './useFilePickers';
 
@@ -39,6 +41,10 @@ const PLACINGS = [
   { value: 'base', label: 'On a base' },
   { value: 'stencil', label: 'Stencil' },
   { value: 'paper', label: 'Paper' },
+] as const;
+const LAMP_PLACES = [
+  { value: 'auto', label: 'Best spot' },
+  { value: 'fixed', label: 'Fixed place' },
 ] as const;
 const PLACING_HINTS: Record<Settings['placing'], string> = {
   base: 'The blocks are printed in their places on a thin base, whose colour shows near the lamp. If it is larger than your bed it comes in sections that fit together.',
@@ -57,6 +63,10 @@ export interface ControlsProps {
   readonly onPrinter: (patch: Partial<Printer>) => void;
   readonly picture: PictureView | null;
   readonly silhouette: PictureView | null;
+  /** How large the silhouette came out; null while that is not known. */
+  readonly silhouetteMm: { readonly width: number; readonly height: number } | null;
+  /** The lamp's place in the silhouette, while it is fixed. */
+  readonly spot: SilhouetteSpot | null;
   readonly onPicture: (file: File) => void;
   readonly onSilhouette: (file: File) => void;
   /** A file dropped on a field that is not a picture. */
@@ -261,6 +271,8 @@ function MoreOptions(props: ControlsProps & { readonly picture: PictureView }): 
   const lampRef = useRef<HTMLDivElement | null>(null);
   const reachX = lampReach(scene.board.width);
   const reachY = lampReach(scene.board.height);
+  const formed = silhouette && !silhouette.blank ? silhouette : null;
+  const { silhouetteMm } = props;
   const morePieces = settings.pieces !== DEFAULT_SETTINGS.pieces;
   return (
     <>
@@ -277,14 +289,31 @@ function MoreOptions(props: ControlsProps & { readonly picture: PictureView }): 
           </p>
         </Group>
       )}
-      {silhouette && !silhouette.blank && (
+      {formed && (
         <Group title="Silhouette">
           <PictureLook
             kind="silhouette"
-            picture={silhouette}
+            picture={formed}
             onLook={props.onLookSilhouette}
             onInvert={props.onInvertSilhouette}
           />
+          <NumberField
+            label="Largest silhouette size"
+            long
+            none="Automatic"
+            value={settings.silhouetteMaxMm}
+            fallback={DEFAULT_SETTINGS.silhouetteMaxMm}
+            {...RANGES.silhouetteMaxMm}
+            onCommit={(silhouetteMaxMm): void => {
+              onChange({ silhouetteMaxMm });
+            }}
+          />
+          <p className="opt-hint">
+            {silhouetteMm
+              ? `The silhouette is ${sizeWords(silhouetteMm.width, silhouetteMm.height)}. `
+              : ''}
+            Set the most its longer side may be when the blocks must fit a space.
+          </p>
         </Group>
       )}
 
@@ -360,13 +389,10 @@ function MoreOptions(props: ControlsProps & { readonly picture: PictureView }): 
           {`For a bulb over ${String(BIG_BULB_MM)} mm wide. A bulb's name has its glass: G45 is 45 mm wide, A60 is 60 mm.`}
         </p>
         <ChoiceSetting
-          label="Where the lamp goes"
+          label={formed ? 'Where the lamp goes in the picture' : 'Where the lamp goes'}
           value={settings.autoLamp ? 'auto' : 'fixed'}
           fallback="auto"
-          options={[
-            { value: 'auto', label: 'Best spot' },
-            { value: 'fixed', label: 'Fixed place' },
-          ]}
+          options={LAMP_PLACES}
           onChange={(v): void => {
             onChange({ autoLamp: v === 'auto' });
           }}
@@ -401,6 +427,32 @@ function MoreOptions(props: ControlsProps & { readonly picture: PictureView }): 
                 }}
               />
             </div>
+          </>
+        )}
+        {formed && (
+          <>
+            <ChoiceSetting
+              label="Where the lamp goes in the silhouette"
+              value={settings.autoSilhouetteLamp ? 'auto' : 'fixed'}
+              fallback="auto"
+              options={LAMP_PLACES}
+              onChange={(v): void => {
+                onChange({ autoSilhouetteLamp: v === 'auto' });
+              }}
+            />
+            {settings.autoSilhouetteLamp ? (
+              <p className="opt-hint">
+                Fix it when the lamp should be in one part of the shape the blocks form.
+              </p>
+            ) : (
+              <SilhouetteSpotField
+                maskUrl={formed.maskUrl}
+                x={settings.silhouetteLampX}
+                y={settings.silhouetteLampY}
+                spot={props.spot}
+                onChange={onChange}
+              />
+            )}
           </>
         )}
       </Group>

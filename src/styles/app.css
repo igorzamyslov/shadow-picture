@@ -238,6 +238,11 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.k-field__input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 /* What the lamp gauge's readings say. */
 .opt-says {
   margin: 0;
@@ -417,6 +422,41 @@
 
 .flat canvas[data-places-lamp='true'] {
   cursor: crosshair;
+}
+
+/* The silhouette with the lamp marked on it, to click where the lamp should be. */
+.spot-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-10);
+}
+
+.spot {
+  position: relative;
+  align-self: center;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-tile);
+  background: var(--paper-white);
+}
+
+.spot img {
+  display: block;
+  max-width: 100%;
+  max-height: var(--spot-max-h);
+  cursor: crosshair;
+}
+
+.spot__lamp {
+  position: absolute;
+  width: var(--s-16);
+  height: var(--s-16);
+  border: 2px solid var(--scene-flat-outline);
+  border-radius: var(--r-pill);
+  background: var(--scene-flat-leak);
+  box-shadow: 0 0 0 1px var(--scene-flat-shadow);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 /* What the flat view's two marks mean; the swatches are drawn the way the marks are. */

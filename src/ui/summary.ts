@@ -11,7 +11,7 @@ import { clusterRange, pictureRadius } from '../core/sizes';
 import { type SolveInputError } from '../core/solve';
 import { type Assembly, type PieceLimit, type SolveReason } from '../core/types';
 import { DIM_FROM_MM } from './limits';
-import { type Note, type NoteAction, pictureAdvice, reasonNote } from './reasonNotes';
+import { type Note, type NoteAction, lampWaysOut, pictureAdvice, reasonNote } from './reasonNotes';
 import { count, lengthWords, mm, percent, weight } from './words';
 
 /**
@@ -113,6 +113,7 @@ const NOT_THE_PICTURE: ReadonlySet<SolveReason['code']> = new Set([
   'printer-too-low',
   'silhouette-too-thin',
   'silhouette-overhang',
+  'silhouette-held-small',
   'cluster-covers-picture',
 ]);
 
@@ -132,6 +133,9 @@ function pictureFirst(a: Assembly, { speckled }: SummaryInputs): boolean {
   if (speckled) return match < SPECKLED_MATCH;
   return !none && match < LOW_MATCH && !a.reasons.some((r) => NOT_THE_PICTURE.has(r.code));
 }
+
+/** From this share of the directions out of reach on, a lamp held in place is worth letting go. */
+const FAR_SHORT = 0.05;
 
 /** A lamp fitting this wide, as a share of the picture's longer side, leaves the blocks too little room. */
 const WIDE_FITTING = 0.3;
@@ -164,6 +168,7 @@ function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
     lampHeightMm: a.scene.lamp.heightMm,
     mode: a.mode,
     autoLamp: inputs.autoLamp,
+    autoSilhouetteLamp: inputs.autoSilhouetteLamp,
     ownThreshold: inputs.ownThreshold,
     pieces: inputs.pieces,
     leastLampHeightMm: Math.ceil(
@@ -190,6 +195,9 @@ function notesOf(a: Assembly, inputs: SummaryInputs): Note[] {
     out.push({
       title: 'Some of the outline is out of reach.',
       text: `In ${degrees(report.infeasibleBins, profile.bins)} of directions round the lamp no block reaches the outline, so the shadow stops short there.`,
+      ...(a.mode === 'mosaic' && report.infeasibleBins > FAR_SHORT * profile.bins
+        ? lampWaysOut(context)
+        : {}),
     });
   }
   out.push(...separateParts(a));
@@ -273,6 +281,8 @@ function edgeWords({ scene: { board }, metrics }: Assembly): string {
 export interface SummaryInputs {
   /** False when the person placed the lamp. */
   readonly autoLamp: boolean;
+  /** False when the person placed it in the silhouette. */
+  readonly autoSilhouetteLamp: boolean;
   /** The person set how much of the picture is dark. */
   readonly ownThreshold: boolean;
   /** The blocks slider, as the result was asked for. */
@@ -294,7 +304,9 @@ export function summarise(a: Assembly, inputs: SummaryInputs): Summary {
   const cost = big ? { cost: big.cost } : {};
   const plates = inputs.plates === null ? '' : ` · ${count(inputs.plates, 'plate')}`;
   const takes = big ? '' : `${plates} · about ${weight(m.filamentGrams)} of filament`;
-  const built = `${count(m.pieces, 'block')}${takes}.${edgeWords(a)} Light between the blocks near the lamp is normal.`;
+  const form = a.report.silhouetteMm;
+  const formed = form ? ` · silhouette ${sizeWords(form.width, form.height)}` : '';
+  const built = `${count(m.pieces, 'block')}${formed}${takes}.${edgeWords(a)} Light between the blocks near the lamp is normal.`;
   if (m.pieces === 0) {
     return {
       tone: 'warn',

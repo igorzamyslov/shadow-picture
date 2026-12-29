@@ -68,6 +68,13 @@ const LINE_WIDTH = 0.08;
 const OPEN_SHARE = 0.05;
 /** Share of the picture lost to (or gained from) filtering worth reporting. */
 const FINE_DETAIL_SHARE = 0.15;
+/**
+ * A silhouette held this much under its own size is named as what may cost the match, where that is
+ * under this. Of 72 limits on nine pairs of pictures it is said of 13 that the bulb leaves room for:
+ * 11 of them cost 2 to 56 points, and two gained one.
+ */
+const HELD_SHARE = 0.9;
+const HELD_IOU = 0.95;
 const OVERHANG_SHARE = 0.002;
 
 export interface JudgeInput {
@@ -192,6 +199,16 @@ function lampAndSizeReasons(
   ];
 }
 
+/** The person's largest size for the silhouette, where it cannot be kept or the match pays for it. */
+function heldReason({ fit, metrics }: JudgeInput): SolveReason | null {
+  const limited = fit?.limited;
+  if (!limited) return null;
+  const costs = limited.maxMm < HELD_SHARE * limited.freeMm && metrics.iouBeyondCluster < HELD_IOU;
+  return limited.leastMm !== undefined || costs
+    ? { code: 'silhouette-held-small', ...limited }
+    : null;
+}
+
 export function judge(i: JudgeInput): Verdict {
   const { metrics: m, profile, scene } = i;
   const reasons: SolveReason[] = [];
@@ -210,6 +227,8 @@ export function judge(i: JudgeInput): Verdict {
   if (i.fit?.lampOffPicture === true || (failed && around < profile.bins / 2))
     reasons.push({ code: 'lamp-off-picture' });
   if (i.fit?.tooThin) reasons.push({ code: 'silhouette-too-thin', ...i.fit.tooThin });
+  const held = heldReason(i);
+  if (held) reasons.push(held);
   if (hidden) reasons.push({ code: 'cluster-covers-picture', visibleShare: m.visibleShare });
   if (i.overhang !== undefined && i.overhang > OVERHANG_SHARE)
     reasons.push({ code: 'silhouette-overhang', share: i.overhang });

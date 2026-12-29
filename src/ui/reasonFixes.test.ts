@@ -37,6 +37,7 @@ function solved(s: Settings, silhouette: Mask | null): Assembly {
 const said = (a: Assembly, s: Settings): Summary =>
   summarise(a, {
     autoLamp: s.autoLamp,
+    autoSilhouetteLamp: true,
     ownThreshold: false,
     pieces: s.pieces,
     speckled: false,

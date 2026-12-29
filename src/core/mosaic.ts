@@ -75,6 +75,8 @@ const FIT_PX = 200;
 const LAMP_LATTICE_MM = 10;
 /** Lamp positions kept for the fine pass of the fit. */
 const FIT_SHORTLIST = 12;
+/** Up to this many anchors the coarse pass takes them all. */
+const FEW_ANCHORS = 40;
 /** A bin whose point-source shadow ends further than this inside b₁ is reported short. */
 const COVER_TOLERANCE_MM = 0.5;
 
@@ -112,6 +114,17 @@ export interface SilhouetteFit {
   };
   /** The lamp stands on no dark part of the picture, so nothing could be fitted. */
   readonly lampOffPicture?: boolean;
+  /** What the person's largest size for B changed; absent when B is as it would be without one. */
+  readonly limited?: SilhouetteLimit;
+}
+
+export interface SilhouetteLimit {
+  /** The most B may be across, as asked. */
+  readonly maxMm: number;
+  /** Set when the bulb needs a larger B than that, here or where the person put it: B is this large. */
+  readonly leastMm?: number;
+  /** How large it would be without the limit, with the lamp where it is. */
+  readonly freeMm: number;
 }
 
 export interface MosaicCoverage {
@@ -264,6 +277,78 @@ function lampCandidate(
   return { x, y, b: firstRunRadii(prof), visible: first / Math.max(area, 1e-9), area };
 }
 
+/** The size of the dark part of a silhouette's image, in its pixels. */
+export function silhouetteExtent(mask: Mask): { readonly width: number; readonly height: number } {
+  let [x0, y0, x1, y1] = [mask.width, mask.height, -1, -1];
+  for (let i = 0; i < mask.data.length; i++) {
+    if (mask.data[i] !== 1) continue;
+    const x = i % mask.width;
+    const y = (i - x) / mask.width;
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  return { width: Math.max(0, x1 - x0 + 1), height: Math.max(0, y1 - y0 + 1) };
+}
+
+/** Per pixel the distance to B's edge in pixels, 0 outside. The image's border counts as outside. */
+function depthInside(mask: Mask): Float32Array {
+  const padded = createMask(mask.width + 2, mask.height + 2);
+  for (let y = 0; y < mask.height; y++) {
+    for (let x = 0; x < mask.width; x++) {
+      padded.data[(y + 1) * padded.width + x + 1] = mask.data[y * mask.width + x] ?? 0;
+    }
+  }
+  const depth = distanceTransform(padded).data;
+  const out = new Float32Array(mask.data.length);
+  for (let i = 0; i < out.length; i++) {
+    const x = i % mask.width;
+    const y = (i - x) / mask.width;
+    out[i] = depth[(y + 1) * padded.width + x + 1] ?? 0;
+  }
+  return out;
+}
+
+/** The pixel nearest to image point `at` with at least `need` of `depth`; the deepest when none has. */
+function nearestDeep(
+  { width }: Mask,
+  depth: Float32Array,
+  at: Vec2,
+  need: number,
+): { readonly x: number; readonly y: number } {
+  let best = -1;
+  let far = Number.POSITIVE_INFINITY;
+  let deepest = 0;
+  for (let i = 0; i < depth.length; i++) {
+    const d = depth[i] ?? 0;
+    if (d > (depth[deepest] ?? 0)) deepest = i;
+    if (d <= 0 || d < need) continue;
+    const x = i % width;
+    const from = (x + 0.5 - at.x) ** 2 + ((i - x) / width + 0.5 - at.y) ** 2;
+    if (from < far) {
+      far = from;
+      best = i;
+    }
+  }
+  const i = best < 0 ? deepest : best;
+  return { x: (i % width) + 0.5, y: Math.floor(i / width) + 0.5 };
+}
+
+/**
+ * Where in the silhouette's image the lamp can stand, nearest to `at`: `at` itself where the bulb
+ * is hidden there with the silhouette `acrossMm` large, else the nearest point where it is.
+ */
+export function lampInSilhouette(silhouette: Mask, at: Vec2, scene: Scene, acrossMm: number): Vec2 {
+  const { width, height } = silhouetteExtent(silhouette);
+  const need = (keepOutRadius(scene) * Math.max(width, height)) / acrossMm;
+  const depth = depthInside(silhouette);
+  const [x, y] = [Math.floor(at.x), Math.floor(at.y)];
+  const inside = x >= 0 && y >= 0 && x < silhouette.width && y < silhouette.height;
+  const here = inside ? (depth[y * silhouette.width + x] ?? 0) : 0;
+  return here > 0 && here >= need ? at : nearestDeep(silhouette, depth, at, need);
+}
+
 interface FitScore {
   readonly score: number;
   readonly s: number;
@@ -338,6 +423,8 @@ function scoreFit(
   reach: (r: number) => number,
   lz: number,
   margin: number,
+  /** The largest scale allowed. The caller leaves out the anchors that hide the bulb only above it. */
+  most: number,
 ): FitScore | null {
   const q = fitScratchQ;
   let nq = 0;
@@ -354,12 +441,12 @@ function scoreFit(
     sContain = Math.min(sContain, lim / rb);
   }
   if (nq < FIT_BINS / 2) return null;
-  const sTarget = rho * selectPercentile(q, nq, 50);
+  const sTarget = Math.min(most, rho * selectPercentile(q, nq, 50));
   const sLamp = keepOut / Math.max(anchor.depth, 1e-9);
   if (!(sTarget > 0)) return null;
   let s: number;
   let penalty = 0;
-  if (sLamp <= sContain) s = Math.min(Math.max(sTarget, sLamp), sContain);
+  if (sLamp <= sContain) s = Math.min(Math.max(sTarget, sLamp), sContain, most);
   else {
     // Cannot fit with the lamp clear: the smallest B that clears the glass.
     s = sLamp;
@@ -404,7 +491,8 @@ function scoreFit(
  * enough inside B to clear the glass. Grid search over B's anchor point and,
  * with `moveLamp`, over lamp positions in the picture (the auto lamp is
  * chosen for scatter; a mosaic also needs B to fit round it). B's scale
- * follows from the rest in closed form.
+ * follows from the rest in closed form. The person may name the anchor and
+ * the most B may be across.
  */
 export function fitSilhouette(
   scene: Scene,
@@ -416,6 +504,10 @@ export function fitSilhouette(
     readonly moveLamp: boolean;
     /** The largest tile the printer takes: how tall one may be bounds how far it reaches. */
     readonly maxPieceMm?: PieceLimit;
+    /** The most B's dark part may be across, along its longer side. */
+    readonly maxSizeMm?: number;
+    /** The point of B's image that stays on the lamp, instead of the best one. */
+    readonly anchor?: Vec2;
   },
 ): SilhouetteFit {
   const rho = options.clusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE;
@@ -436,34 +528,37 @@ export function fitSilhouette(
   const fh = Math.max(4, Math.round(silhouette.height * f));
   const small = f < 1 ? resampleMask(silhouette, fw, fh) : silhouette;
   const toOrig = silhouette.width / small.width;
-  // Depth inside B, with the image border counting as outside: a silhouette
-  // drawn to the edge of its image is not infinitely deep there.
-  const padded = createMask(small.width + 2, small.height + 2);
-  for (let y = 0; y < small.height; y++) {
-    for (let x = 0; x < small.width; x++) {
-      padded.data[(y + 1) * padded.width + x + 1] = small.data[y * small.width + x] ?? 0;
-    }
-  }
-  const dtPad = distanceTransform(padded);
-  const depthAt = (x: number, y: number): number => dtPad.data[(y + 1) * padded.width + x + 1] ?? 0;
-  let maxDepth = 0;
-  for (const v of dtPad.data) maxDepth = Math.max(maxDepth, v);
+  const depths = depthInside(small);
+  const depthAt = (x: number, y: number): number =>
+    depths[Math.floor(y) * small.width + Math.floor(x)] ?? 0;
+  const maxDepth = depths.reduce((a, b) => Math.max(a, b), 0);
   if (maxDepth <= 0) throw new Error('silhouette is empty: the mosaic needs a dark shape to tile');
+  const anchorAt = ({ x, y }: Vec2): Anchor => ({
+    x,
+    y,
+    depth: depthAt(x, y),
+    rho: outerRadii(small, x, y),
+  });
+  const extent = silhouetteExtent(silhouette);
+  /** How far B is across at a scale, mm. */
+  const across = (s: number): number => (s / toOrig) * Math.max(extent.width, extent.height);
+  const { maxSizeMm } = options;
   const anchors: Anchor[] = [];
-  // A lattice of about 24 steps along each side — per axis, so a thin strip
-  // (300 × 3 px) still gets a row of anchors instead of none.
-  const stepX = Math.max(1, Math.round(small.width / 24));
-  const stepY = Math.max(1, Math.round(small.height / 24));
-  for (let y = Math.min(stepY >> 1, small.height - 1); y < small.height; y += stepY) {
-    for (let x = Math.min(stepX >> 1, small.width - 1); x < small.width; x += stepX) {
-      const depth = depthAt(x, y);
-      if (depth < 0.2 * maxDepth) continue;
-      anchors.push({ x: x + 0.5, y: y + 0.5, depth, rho: outerRadii(small, x + 0.5, y + 0.5) });
+  if (options.anchor) {
+    const { width, height } = grid.board;
+    const at = lampInSilhouette(silhouette, options.anchor, scene, Math.max(width, height));
+    anchors.push(anchorAt({ x: at.x / toOrig, y: at.y / toOrig }));
+  } else {
+    // A lattice of about 24 steps along each side — per axis, so a thin strip
+    // (300 × 3 px) still gets a row of anchors instead of none.
+    const stepX = Math.max(1, Math.round(small.width / 24));
+    const stepY = Math.max(1, Math.round(small.height / 24));
+    for (let y = Math.min(stepY >> 1, small.height - 1); y < small.height; y += stepY) {
+      for (let x = Math.min(stepX >> 1, small.width - 1); x < small.width; x += stepX) {
+        if (depthAt(x, y) >= 0.2 * maxDepth) anchors.push(anchorAt({ x: x + 0.5, y: y + 0.5 }));
+      }
     }
   }
-  if (anchors.length === 0)
-    throw new Error('silhouette is empty: the mosaic needs a dark shape to tile');
-
   // Lamp candidates on a coarse copy of the picture.
   const coarse = gridAtResolution(grid.board, lampPitchFor(grid.board));
   const cmask = resampleMask(target, coarse.width, coarse.height);
@@ -494,46 +589,77 @@ export function fitSilhouette(
   }
 
   type Best = { lamp: LampCandidate; anchor: Anchor; fit: FitScore; score: number } | null;
-  let roomMm = 0;
-  const search = (ls: readonly LampCandidate[], as: readonly Anchor[]): Best => {
+  interface Found {
+    readonly best: Best;
+    readonly ranked: readonly LampCandidate[];
+    readonly roomMm: number;
+  }
+  const pullOf = (lamp: LampCandidate): number =>
+    pullPerMm * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y);
+  /** The best of these lamps and anchors with B at a scale of `most` at the largest. */
+  const search = (
+    ls: readonly LampCandidate[],
+    as: readonly Anchor[],
+    most = Number.POSITIVE_INFINITY,
+  ): Found => {
+    const score = (lamp: LampCandidate, anchor: Anchor): FitScore | null =>
+      scoreFit(lamp, anchor, rho, keepOut, reach, lz, margin, most);
+    // Coarse to fine: every lamp against every fourth anchor, then the most
+    // promising lamps against all of them. The score is smooth in the
+    // anchor, so the shortlist holds the winner.
+    let ranked = ls;
+    if (ls.length > FIT_SHORTLIST) {
+      const some = as.length > FEW_ANCHORS ? as.filter((_, i) => i % 4 === 0) : as;
+      ranked = ls
+        .map((lamp) => {
+          let top = Number.NEGATIVE_INFINITY;
+          for (const anchor of some) top = Math.max(top, score(lamp, anchor)?.score ?? top);
+          return { lamp, top: top - pullOf(lamp) };
+        })
+        .sort((a, b) => b.top - a.top)
+        .map((x) => x.lamp);
+    }
     let best: Best = null;
-    for (const lamp of ls) {
-      const pull = pullPerMm * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y);
+    let roomMm = 0;
+    for (const lamp of ranked.slice(0, FIT_SHORTLIST)) {
+      const pull = pullOf(lamp);
       // No anchor can make up for what this lamp does not see.
       if (best && UNDRAWN_COST * (lamp.visible - 1) - pull <= best.score) continue;
       for (const anchor of as) {
-        const fit = scoreFit(lamp, anchor, rho, keepOut, reach, lz, margin);
+        const fit = score(lamp, anchor);
         if (!fit) continue;
         roomMm = Math.max(roomMm, fit.roomMm);
-        const score = fit.score - pull;
-        if (!best || score > best.score) best = { lamp, anchor, fit, score };
+        const total = fit.score - pull;
+        if (!best || total > best.score) best = { lamp, anchor, fit, score: total };
       }
     }
-    return best;
+    return { best, ranked, roomMm };
   };
-  // Coarse to fine: every lamp against every fourth anchor, then the most
-  // promising lamps against all of them. The score is smooth in the
-  // anchor, so the shortlist holds the winner.
-  let ranked: readonly LampCandidate[] = lamps;
-  if (lamps.length > FIT_SHORTLIST) {
-    const coarse = anchors.filter((_, i) => i % 4 === 0);
-    ranked = lamps
-      .map((lamp) => {
-        let top = Number.NEGATIVE_INFINITY;
-        for (const anchor of coarse)
-          top = Math.max(
-            top,
-            scoreFit(lamp, anchor, rho, keepOut, reach, lz, margin)?.score ?? top,
-          );
-        return {
-          lamp,
-          top: top - pullPerMm * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y),
-        };
-      })
-      .sort((a, b) => b.top - a.top)
-      .map((x) => x.lamp);
+
+  let found = search(lamps, anchors);
+  let limited: SilhouetteLimit | undefined;
+  // A limit B keeps to by itself changes nothing.
+  if (maxSizeMm !== undefined && found.best && across(found.best.fit.s) > maxSizeMm) {
+    const asked = maxSizeMm / across(1);
+    // Only the anchors where a B that small still hides the bulb, or its deepest point.
+    const hidesAt = ({ depth }: Anchor): number => keepOut / Math.max(depth, 1e-9);
+    let within = anchors.filter((a) => hidesAt(a) <= asked);
+    if (within.length === 0)
+      within = options.anchor
+        ? anchors
+        : [anchorAt(nearestDeep(small, depths, { x: 0, y: 0 }, Number.POSITIVE_INFINITY))];
+    // The bulb is hidden before the limit is kept.
+    const most = Math.max(asked, Math.min(...within.map(hidesAt)));
+    found = search(lamps, within, most);
+    const free = found.best && search([found.best.lamp], anchors).best;
+    if (found.best && free)
+      limited = {
+        maxMm: maxSizeMm,
+        ...(most > asked ? { leastMm: across(most) } : {}),
+        freeMm: across(free.fit.s),
+      };
   }
-  const best = search(ranked.slice(0, FIT_SHORTLIST), anchors);
+  const { best, ranked, roomMm } = found;
   if (!best) {
     // No lamp position sees the picture all round: centre B on the scene's lamp.
     const anchor = anchors.reduce((a, b) => (b.depth > a.depth ? b : a));
@@ -560,6 +686,7 @@ export function fitSilhouette(
     overhang: best.fit.overhang,
     lampMoved: best.lamp.x !== scene.lamp.x || best.lamp.y !== scene.lamp.y,
     ranked: ranked.map(({ x, y }) => ({ x, y })),
+    ...(limited ? { limited } : {}),
     // A hair of slack: at exactly the keep-out the fit is still a good one.
     ...(roomMm < keepOut - 0.01
       ? {

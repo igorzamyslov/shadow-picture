@@ -67,6 +67,7 @@ describe('the examples', () => {
       autoLamp,
       pieces,
       limit: usableBed(DEFAULT_SETTINGS),
+      autoSilhouetteLamp: true,
       ownThreshold: false,
       speckled: false,
       plates: null,

@@ -28,6 +28,12 @@ const REASONS: { readonly [C in SolveReason['code']]: Extract<SolveReason, { cod
     neededMm: 25,
     scaleNeeded: 1.4,
   },
+  'silhouette-held-small': {
+    code: 'silhouette-held-small',
+    maxMm: 100,
+    leastMm: 140.4,
+    freeMm: 230.2,
+  },
   'silhouette-overhang': { code: 'silhouette-overhang', share: 0.27 },
   'cluster-covers-picture': { code: 'cluster-covers-picture', visibleShare: 0.004 },
   'poor-match': { code: 'poor-match', severity: 'failed', litShare: 0.5, iou: 0.4 },
@@ -37,6 +43,7 @@ const CONTEXT: ReasonContext = {
   boardLongMm: 400,
   mode: 'scatter',
   autoLamp: true,
+  autoSilhouetteLamp: true,
   ownThreshold: false,
   pieces: 0.5,
   lampHeightMm: 150,
@@ -76,6 +83,27 @@ describe('reasonNote', () => {
     expect(note('lamp-off-picture', { autoLamp: false }).action).toMatchObject({
       patch: { autoLamp: true },
     });
+  });
+
+  it('offers the best spot wherever the lamp is held, in the silhouette first', () => {
+    for (const code of ['silhouette-open', 'silhouette-too-thin', 'silhouette-overhang'] as const) {
+      const both = note(code, { autoLamp: false, autoSilhouetteLamp: false });
+      expect(both.action).toMatchObject({ patch: { autoSilhouetteLamp: true } });
+      expect(both.other).toMatchObject({ patch: { autoLamp: true } });
+      expect(both.action?.label).not.toBe(both.other?.label);
+    }
+  });
+
+  it('says why a silhouette is not as small as asked, or that being held small costs', () => {
+    const least = note('silhouette-held-small');
+    expect(least.text).toContain('141 mm across to hide behind, so it is that size and not 100 mm');
+    expect(least.action).toMatchObject({ patch: { silhouetteMaxMm: 141 } });
+    expect(least.other).toMatchObject({ patch: { silhouetteMaxMm: 0 } });
+    const placed = note('silhouette-held-small', { autoSilhouetteLamp: false });
+    expect(placed.other).toMatchObject({ patch: { autoSilhouetteLamp: true } });
+    const costs = reasonNote({ code: 'silhouette-held-small', maxMm: 150, freeMm: 230 }, CONTEXT);
+    expect(costs.text).toContain('You set it to 150 mm at most. At about 230 mm');
+    expect(costs.action).toMatchObject({ patch: { silhouetteMaxMm: 0 } });
   });
 
   it('answers too many blocks with a bigger printer, or without the silhouette', () => {

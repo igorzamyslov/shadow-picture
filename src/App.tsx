@@ -48,6 +48,7 @@ import {
   printerOf,
   usableBed,
 } from './ui/settings';
+import { heldInSilhouette, spotFromRaster } from './ui/silhouettePlace';
 import { ResetView, Stage, type StageView } from './ui/Stage';
 import { StageNotes } from './ui/StageNotes';
 import { type FailureFix, bigPrint, failureWords, summarise } from './ui/summary';
@@ -134,7 +135,7 @@ export function App(): JSX.Element {
     settings,
     solver,
   );
-  const { lampProblem, blank, options } = inputs;
+  const { lampProblem, blank, options, spot } = inputs;
 
   /** Where the lamp is in this picture; null while nothing is worked out for it. */
   const { result } = solver;
@@ -146,6 +147,18 @@ export function App(): JSX.Element {
     [result],
   );
 
+  /** And where in this silhouette, in percent of its picture. */
+  const spotIn = useCallback(
+    (shown: Picture | null) => {
+      const raster = result?.options.silhouette;
+      const anchor = result?.assembly.placement?.anchor;
+      return shown && raster && anchor && INPUTS_OF.get(result.options)?.silhouette === shown
+        ? spotFromRaster(anchor, shown.tone, raster)
+        : null;
+    },
+    [result],
+  );
+
   const patch = useCallback(
     (p: Partial<Design>, key?: string): void => {
       change((w) => {
@@ -153,15 +166,18 @@ export function App(): JSX.Element {
         // A lamp that is to stay where it is stays where the solver put it, in this picture.
         const holds = p.autoLamp === false && was.autoLamp;
         const place = lampIn(w.picture);
+        const holdsIn = p.autoSilhouetteLamp === false && was.autoSilhouetteLamp;
+        const placeIn = spotIn(w.silhouette);
         const next = changeSettings(was, {
           ...p,
           ...(holds ? (place ? heldAt(place) : { autoLamp: true }) : {}),
+          ...(holdsIn ? (placeIn ? heldInSilhouette(placeIn) : { autoSilhouetteLamp: true }) : {}),
         });
         const same = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === was[k]);
         return same ? w : { ...w, design: designOf(next) };
       }, key);
     },
-    [change, lampIn, printer],
+    [change, lampIn, spotIn, printer],
   );
   /** A field's own change: nudging one slider or number is one step back, not twenty. */
   const patchField = useCallback(
@@ -247,6 +263,7 @@ export function App(): JSX.Element {
   const summaryInputs = useMemo(
     () => ({
       autoLamp: shownOptions?.autoLamp ?? true,
+      autoSilhouetteLamp: shownOptions?.silhouetteLamp === undefined,
       ownThreshold: (shownInputs?.picture?.look.threshold ?? 'auto') !== 'auto',
       pieces: shownOptions?.pieces ?? DEFAULT_SETTINGS.pieces,
       speckled: specks,
@@ -642,6 +659,10 @@ export function App(): JSX.Element {
       }}
       picture={pictureView}
       silhouette={silhouetteView}
+      silhouetteMm={
+        shownInputs?.silhouette === silhouette ? (lastAssembly?.report.silhouetteMm ?? null) : null
+      }
+      spot={spot}
       onPicture={loadPicture}
       onSilhouette={loadSilhouette}
       onClearSilhouette={removeSilhouette}

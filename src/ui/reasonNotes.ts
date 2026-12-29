@@ -40,6 +40,8 @@ export interface ReasonContext {
   readonly mode: SolveMode;
   /** False when the person placed the lamp: then a lamp off the picture is theirs to move. */
   readonly autoLamp: boolean;
+  /** False when the person placed the lamp in the silhouette. */
+  readonly autoSilhouetteLamp: boolean;
   /** How much of the picture is dark was set by hand. */
   readonly ownThreshold: boolean;
   readonly pieces: number;
@@ -83,10 +85,37 @@ const BEST_SPOT: NoteAction = {
   label: 'Use the best spot',
   patch: { autoLamp: true },
 };
+const BEST_SILHOUETTE_SPOT: NoteAction = {
+  kind: 'settings',
+  label: 'Use the best spot in the silhouette',
+  patch: { autoSilhouetteLamp: true },
+};
+const OWN_SIZE: NoteAction = {
+  kind: 'settings',
+  label: 'Let the app choose its size',
+  patch: { silhouetteMaxMm: 0 },
+};
 const REMOVE_SILHOUETTE: NoteAction = {
   kind: 'remove-silhouette',
   label: 'Remove the silhouette',
 };
+
+/**
+ * The ways out of a silhouette that does not go with the lamp's place. The app has looked for a
+ * better one itself, but not where the lamp is held; its place in the silhouette goes first, as the
+ * one in the picture may be a hole that is cut.
+ */
+export function lampWaysOut(
+  { autoLamp, autoSilhouetteLamp }: ReasonContext,
+  last?: NoteAction,
+): Pick<Note, 'action' | 'other'> {
+  const [action, other] = [
+    ...(autoSilhouetteLamp ? [] : [BEST_SILHOUETTE_SPOT]),
+    ...(autoLamp ? [] : [BEST_SPOT]),
+    ...(last ? [last] : []),
+  ];
+  return { ...(action ? { action } : {}), ...(other ? { other } : {}) };
+}
 
 const SHOW_PRINTER: NoteAction = { kind: 'show-printer', label: 'Change the printer' };
 
@@ -186,10 +215,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
       return {
         title: 'The silhouette is open on some sides.',
         text: `In ${percent(reason.openShare)} of the directions round the lamp it ends too close to the bulb, and light gets past it there. One solid shape, without holes or separate parts, works better.`,
-        // The app has looked for a better place itself, but not where the lamp is held.
-        ...(context.autoLamp
-          ? { action: REMOVE_SILHOUETTE }
-          : { action: BEST_SPOT, other: REMOVE_SILHOUETTE }),
+        ...lampWaysOut(context, REMOVE_SILHOUETTE),
       };
     case 'printer-too-low': {
       const lower = Math.floor(reason.maxLampHeightMm);
@@ -253,8 +279,30 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
       return {
         title: 'The silhouette is too thin for the lamp.',
         text: `Where the bulb stands it reaches ${mm(reason.depthMm)} out, and the bulb needs ${mm(reason.neededMm)}. A bolder silhouette or a bigger size makes room.`,
-        ...biggerBoard(boardLongMm, reason.scaleNeeded),
+        ...lampWaysOut(context, biggerBoard(boardLongMm, reason.scaleNeeded).action),
       };
+    case 'silhouette-held-small': {
+      const { maxMm, leastMm, freeMm } = reason;
+      if (leastMm === undefined)
+        return {
+          title: 'The silhouette is held small.',
+          text: `You set it to ${lengthWords(maxMm)} at most. At about ${lengthWords(Math.round(freeMm))}, the size it would have by itself, the shadow may match better and have a sharper edge.`,
+          action: OWN_SIZE,
+        };
+      const least = Math.ceil(leastMm);
+      return {
+        title: 'The silhouette cannot be that small.',
+        text: `${
+          context.autoSilhouetteLamp ? '' : 'With the lamp where you put it, '
+        }${context.autoSilhouetteLamp ? 'The' : 'the'} bulb needs one ${lengthWords(least)} across to hide behind, so it is that size and not ${lengthWords(maxMm)}.`,
+        action: {
+          kind: 'settings',
+          label: `Set it to ${lengthWords(least)}`,
+          patch: { silhouetteMaxMm: least },
+        },
+        other: context.autoSilhouetteLamp ? OWN_SIZE : BEST_SILHOUETTE_SPOT,
+      };
+    }
     case 'silhouette-overhang': {
       const action =
         reason.share < OVERHANG_FIX
@@ -265,7 +313,7 @@ export function reasonNote(reason: SolveReason, context: ReasonContext): Note {
       return {
         title: 'The silhouette sticks out of the picture.',
         text: `${percent(reason.share)} of it lies outside the picture's outline, so the blocks there cast shadow where the picture has none. A smaller silhouette, or a bigger size, avoids it.`,
-        ...(action ? { action } : {}),
+        ...lampWaysOut(context, action),
       };
     }
     case 'cluster-covers-picture':

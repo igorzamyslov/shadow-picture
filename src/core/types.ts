@@ -121,6 +121,8 @@ export interface SolveReport {
   readonly lampGate?: { readonly scaleNeeded: number };
   /** Mosaic only: share (0–1) of the silhouette's area lying outside the target. */
   readonly silhouetteOverhang?: number;
+  /** Mosaic only: how large the silhouette came out, mm. */
+  readonly silhouetteMm?: { readonly width: number; readonly height: number };
   /**
    * Mosaic only: share of B (outside the socket disc) under a tile, and the
    * share within half a gap of one — B covered except its gaps.
@@ -269,6 +271,17 @@ export type SolveReason =
       readonly depthMm: number;
       readonly neededMm: number;
       readonly scaleNeeded: number;
+    }
+  /**
+   * Mosaic: the person's largest size for the silhouette, `maxMm`, cannot be kept, as the bulb needs
+   * one of `leastMm`, or was kept and the shadow matches less well than it might. Without the limit
+   * it would be about `freeMm`.
+   */
+  | {
+      readonly code: 'silhouette-held-small';
+      readonly maxMm: number;
+      readonly leastMm?: number;
+      readonly freeMm: number;
     }
   /** Mosaic: share of the silhouette outside the picture (or off the board). */
   | { readonly code: 'silhouette-overhang'; readonly share: number }
