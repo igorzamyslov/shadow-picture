@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fixtureMask, silhouetteMask } from './fixtures';
 import { type Mask, createMask, gridAtResolution } from './raster';
-import { grid, reason, run, withLamp } from './reasons.testutil';
+import { grid, reason, run, scene, withLamp } from './reasons.testutil';
 import { defaultScene } from './scene';
 import { type Assembly, type SolveReason } from './types';
 
@@ -57,21 +57,31 @@ describe('verdicts: a weak result', () => {
       }
       return m;
     };
-    // The first is open right beside the lamp, the second only further out.
-    for (const parts of [
-      discs([
-        [150, 190, 75],
-        [60, 60, 55],
-        [240, 60, 55],
-      ]),
-      discs([
-        [150, 150, 60],
-        [45, 150, 42],
-        [255, 150, 42],
-        [150, 45, 42],
-      ]),
-    ]) {
-      blamed(run(head, { silhouette: parts }), 'silhouette-open', (r) => {
+    // The first is open right beside the lamp, the second only further out, and only with the lamp
+    // held off its middle: by itself the lamp takes a place where the parts close the gaps.
+    const held = { autoLamp: false };
+    for (const [parts, over, lit] of [
+      [
+        discs([
+          [150, 190, 75],
+          [60, 60, 55],
+          [240, 60, 55],
+        ]),
+        {},
+        scene,
+      ],
+      [
+        discs([
+          [150, 150, 60],
+          [45, 150, 42],
+          [255, 150, 42],
+          [150, 45, 42],
+        ]),
+        held,
+        withLamp({ x: 25, y: 45 }),
+      ],
+    ] as const) {
+      blamed(run(head, { silhouette: parts, ...over }, lit), 'silhouette-open', (r) => {
         expect(r.openShare).toBeGreaterThan(0.02);
         return run(head, { silhouette: silhouetteMask('heart', 180, 165) });
       });

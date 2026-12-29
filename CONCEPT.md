@@ -75,7 +75,8 @@ for `Lz − 2 mm` below 12 mm. Constant magnification keeps this close to a
 uniform scaling. A lateral offset `δ` shifts the picture by about `(m − 1)·δ`.
 Hence the gauge and the tolerances of the guide (§6).
 
-**Lamp position** (`chooseLamp`): among target points deep enough to clear
+**Lamp position.** The geometry only proposes places; the solved match picks
+one (§5, "The lamp's place"). The likeliest (`chooseLamp`): among target points deep enough to clear
 the glass, the most star-shaped view with fewest later runs. The search runs on a coarse
 raster (2 mm at 400 mm, 50 mm at 10 m); where that shows no room, or a spot
 given by hand seems not to fit, the solver's own raster decides. If rim chips
@@ -123,7 +124,10 @@ Active when a silhouette B is given. The cluster _is_ B, tiled.
    and B's anchor; scale follows in closed form so that `median(ρ_B)` is near
    0.65, B stays 5 mm inside the picture, `b_1/ρ_B ≤ 3`, and the lamp is deep
    enough inside B. B is never rotated. Overhang beyond the picture is
-   reported.
+   reported. What weighs most is the share of the picture the shadow can draw:
+   a tile that ends at `r` and stands `h` high reaches `r·Lz/(Lz − h)`, with `h`
+   bounded by the lamp's headroom, the glass and the printer. So a notch in B
+   close to the lamp must not face a far part of the picture.
 2. **Tile B** on the raster by recursive straight cuts. Each tile sits ≥ g/2 inside its cell, so the gap is
    guaranteed. A cut meeting B's outline within 22° of a ray from the lamp is
    rejected, because a gap along a ray lets a light spoke through the picture.
@@ -207,7 +211,23 @@ stays the same, but for a 10 m mosaic, which can lose a point or two; hairlines 
 The widest gap offered is 5 mm at 400 mm and 9 mm at 10 m; at 400 mm a mosaic
 loses 3 points of overlap by 8 mm. The same number is the mosaic's crack.
 
-**Trying again** (`automatic.ts`, `solveWell`). Two things a person could only put right by
+**The lamp's place** (`automatic.ts`, `lampSpots`). What the picture's geometry says of a place is
+only a guess at the match, so the likeliest places are solved and the best match is kept: a result
+that works before one that does not, then the overlap. The first is `chooseLamp`'s, or for a mosaic
+the one its fit prefers and then `chooseLamp`'s; the others stand a twelfth of the longer side
+apart. A first place that matches 97 % is taken at once, three are tried from 90 %, five below it,
+and another must be 0.3 points better than the first, as much as a change of seed alone does. The
+trials use the usual number of blocks and one seed, so neither moves the lamp, and the worker
+remembers the last place, so changing them takes one solve. Before, a mosaic's fit
+knew nothing of how far a tile reaches and nothing was solved to compare. On 16 pairs of picture and
+silhouette (the examples and others) at 300 mm, 400 mm, 1 m and 3 m, the best of a 5 × 5 grid of
+fixed places beat the app's by up to 9.3 points; now by 1.05 at most, and no pair lost anything. At
+three sizes the rules were not made on, 220 mm, 600 mm and 1.8 m, that was 18.1 points and is 1.2. Five of the
+six examples take as long as before at 400 mm and all six at 1 m; a pair with a poor match takes two to
+three times as long. Coarser trial solves were tried and dropped: they saved under half the time
+and picked the wrong place too often.
+
+**Trying again** (`automatic.ts`, `solveWell`). Two more things a person could only put right by
 trying are tried for them, in a fixed order, so the same options still give the same blocks.
 Where parts of the picture got no blocks and the usual number was asked for, the solve is run with
 more. Where a block came out that cannot be made, up to three other seeds are tried: of 96 usual
@@ -245,7 +265,7 @@ The same with a heart as the silhouette:
 | long side | `ρ`  | blocks | largest | IoU   | filament | time   |
 | --------- | ---- | ------ | ------- | ----- | -------- | ------ |
 | 400 mm    | 0.65 | 61     | 34 mm   | 0.971 | 0.13 kg  | 0.65 s |
-| 1.2 m     | 0.40 | 41     | 108 mm  | 0.979 | 1.0 kg   | 0.80 s |
+| 1.2 m     | 0.40 | 36     | 122 mm  | 0.977 | 0.85 kg  | 0.78 s |
 | 3 m       | 0.35 | 55     | 188 mm  | 0.983 | 6.4 kg   | 1.1 s  |
 | 6 m       | 0.35 | 194    | 204 mm  | 0.984 | 29 kg    | 1.6 s  |
 | 10 m      | 0.35 | 545    | 198 mm  | 0.982 | 94 kg    | 2.1 s  |

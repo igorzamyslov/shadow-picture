@@ -10,7 +10,7 @@
  * numbers describe.
  */
 
-import { solveWell } from '../core/automatic';
+import { type LampMemory, solveWell } from '../core/automatic';
 import { type RasterImage, createField, gridAtResolution } from '../core/raster';
 import { metricsPitchFor } from '../core/scale';
 import { SolveInputError, type SolveOptions } from '../core/solve';
@@ -42,9 +42,11 @@ export interface SolveError {
 
 export type WorkerMessage = SolveResponse | SolveError;
 
+const lampMemory: LampMemory = {};
+
 function handle(request: SolveRequest): SolveResponse {
   const started = performance.now();
-  const assembly = solveWell(request.options);
+  const assembly = solveWell(request.options, lampMemory);
   let field = assembly.shadow?.field;
   if (!field) {
     // Nothing to simulate: an evenly lit board, as coarse as a scored one, so a ceiling is no 10 000 px raster.

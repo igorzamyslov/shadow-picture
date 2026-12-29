@@ -39,7 +39,13 @@ import { type Rng, uniform } from './random';
 import { analyticPointShadow } from './simulate';
 import { MAX_HEIGHT_TO_WIDTH, buildRuleViolations, footprintWidth } from './rules';
 import { REFERENCE_BOARD_MM, coarseScale, lampPitchFor } from './scale';
-import { DEFAULT_LAMP_HEIGHT_MM, MIN_PIECE_HEIGHT_MM, keepOutRadius, socketRadius } from './scene';
+import {
+  DEFAULT_LAMP_HEIGHT_MM,
+  MIN_PIECE_HEIGHT_MM,
+  glassClearHeight,
+  keepOutRadius,
+  socketRadius,
+} from './scene';
 import { DEFAULT_MOSAIC_CLUSTER_SIZE, maxPieceHeight } from './sizes';
 import { tileSilhouette } from './tiling';
 import {
@@ -92,6 +98,8 @@ export interface SilhouetteFit {
   readonly overhang: number;
   /** The lamp was moved from the one passed in. */
   readonly lampMoved: boolean;
+  /** The lamp's places tried, the likeliest first. */
+  readonly ranked: readonly Vec2[];
   /**
    * Set when no placement both stays inside the picture and leaves the lamp
    * clear of the silhouette's edge: the most room round the lamp any offers,
@@ -227,6 +235,8 @@ interface LampCandidate {
   readonly b: Float64Array;
   /** Share of the picture seen in the first run from here. */
   readonly visible: number;
+  /** The whole picture's size as the rays from here measure it: the sum of b² − a² over their runs. */
+  readonly area: number;
 }
 
 function lampCandidate(
@@ -243,16 +253,15 @@ function lampCandidate(
     { x, y },
     { bins: FIT_BINS, filterRadiusMm: 0, rStepMm: unit, mergeGapMm: 10 * unit, clear },
   );
-  const dth = (2 * Math.PI) / FIT_BINS;
-  let total = 0;
+  let area = 0;
   let first = 0;
   for (const runs of prof.runs) {
     const r0 = runs[0];
     if (!r0 || r0.a > 0) return null;
-    first += ((r0.b * r0.b) / 2) * dth;
-    for (const r of runs) total += ((r.b * r.b - r.a * r.a) / 2) * dth;
+    first += r0.b * r0.b;
+    for (const r of runs) area += r.b * r.b - r.a * r.a;
   }
-  return { x, y, b: firstRunRadii(prof), visible: first / Math.max(total, 1e-9) };
+  return { x, y, b: firstRunRadii(prof), visible: first / Math.max(area, 1e-9), area };
 }
 
 interface FitScore {
@@ -309,8 +318,13 @@ function select(a: Float64Array, n: number, k: number): number {
   return a[k] ?? 0;
 }
 
-/** What a lamp loses in `scoreFit` for the picture it cannot see directly. */
-const UNSEEN_COST = 1.5;
+/**
+ * What a fit loses in `scoreFit` for the share of the picture its shadow cannot draw: parts hidden
+ * behind a light gap, and parts out of reach where B ends close to the lamp. At 1.5, and without
+ * the reach, B's other wishes (its size, its distance from the outline) went before a tenth of the
+ * picture.
+ */
+const UNDRAWN_COST = 10;
 
 const fitScratchQ = new Float64Array(FIT_BINS);
 const fitScratchR = new Float64Array(FIT_BINS);
@@ -320,6 +334,8 @@ function scoreFit(
   anchor: Anchor,
   rho: number,
   keepOut: number,
+  /** How far from the lamp a tile that ends at this radius can throw its shadow. */
+  reach: (r: number) => number,
   lz: number,
   margin: number,
 ): FitScore | null {
@@ -352,6 +368,7 @@ function scoreFit(
   let over = 0;
   let tot = 0;
   let far = 0;
+  let drawn = 0;
   const ratios = fitScratchR;
   let nr = 0;
   for (let k = 0; k < FIT_BINS; k++) {
@@ -362,6 +379,7 @@ function scoreFit(
     tot += rb * rb;
     over += Math.max(0, rb * rb - Math.max(0, bb) ** 2);
     if (bb / rb > MAX_FIT_RATIO) far++;
+    drawn += Math.min(bb, reach(rb)) ** 2;
     ratios[nr++] = rb / Math.max(bb, 1e-9);
   }
   const overhang = over / Math.max(tot, 1e-9);
@@ -370,7 +388,7 @@ function scoreFit(
     4 * overhang -
     penalty -
     (2 * far) / FIT_BINS -
-    UNSEEN_COST * (1 - lamp.visible);
+    UNDRAWN_COST * (1 - drawn / Math.max(lamp.area, 1e-9));
   return {
     score,
     s,
@@ -393,11 +411,19 @@ export function fitSilhouette(
   grid: GridSpec,
   target: Mask,
   silhouette: Mask,
-  options: { readonly clusterSize?: number; readonly moveLamp: boolean },
+  options: {
+    readonly clusterSize?: number;
+    readonly moveLamp: boolean;
+    /** The largest tile the printer takes: how tall one may be bounds how far it reaches. */
+    readonly maxPieceMm?: PieceLimit;
+  },
 ): SilhouetteFit {
   const rho = options.clusterSize ?? DEFAULT_MOSAIC_CLUSTER_SIZE;
   const keepOut = keepOutRadius(scene);
   const lz = scene.lamp.heightMm;
+  const tallest = maxPieceHeight(scene, options.maxPieceMm);
+  const reach = (r: number): number =>
+    (r * lz) / Math.max(lz - Math.min(tallest, glassClearHeight(scene, r)), 1e-9);
   const unit = coarseScale(grid.board);
   const margin = FIT_MARGIN_MM * unit;
   /** What a lamp loses per mm from the one the caller chose, so ties stay put. */
@@ -474,9 +500,9 @@ export function fitSilhouette(
     for (const lamp of ls) {
       const pull = pullPerMm * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y);
       // No anchor can make up for what this lamp does not see.
-      if (best && UNSEEN_COST * (lamp.visible - 1) - pull <= best.score) continue;
+      if (best && UNDRAWN_COST * (lamp.visible - 1) - pull <= best.score) continue;
       for (const anchor of as) {
-        const fit = scoreFit(lamp, anchor, rho, keepOut, lz, margin);
+        const fit = scoreFit(lamp, anchor, rho, keepOut, reach, lz, margin);
         if (!fit) continue;
         roomMm = Math.max(roomMm, fit.roomMm);
         const score = fit.score - pull;
@@ -485,27 +511,29 @@ export function fitSilhouette(
     }
     return best;
   };
-  let best: Best;
+  // Coarse to fine: every lamp against every fourth anchor, then the most
+  // promising lamps against all of them. The score is smooth in the
+  // anchor, so the shortlist holds the winner.
+  let ranked: readonly LampCandidate[] = lamps;
   if (lamps.length > FIT_SHORTLIST) {
-    // Coarse to fine: every lamp against every fourth anchor, then the most
-    // promising lamps against all of them. The score is smooth in the
-    // anchor, so the shortlist holds the winner.
     const coarse = anchors.filter((_, i) => i % 4 === 0);
-    const ranked = lamps
+    ranked = lamps
       .map((lamp) => {
         let top = Number.NEGATIVE_INFINITY;
         for (const anchor of coarse)
-          top = Math.max(top, scoreFit(lamp, anchor, rho, keepOut, lz, margin)?.score ?? top);
+          top = Math.max(
+            top,
+            scoreFit(lamp, anchor, rho, keepOut, reach, lz, margin)?.score ?? top,
+          );
         return {
           lamp,
           top: top - pullPerMm * Math.hypot(lamp.x - scene.lamp.x, lamp.y - scene.lamp.y),
         };
       })
       .sort((a, b) => b.top - a.top)
-      .slice(0, FIT_SHORTLIST)
       .map((x) => x.lamp);
-    best = search(ranked, anchors);
-  } else best = search(lamps, anchors);
+  }
+  const best = search(ranked.slice(0, FIT_SHORTLIST), anchors);
   if (!best) {
     // No lamp position sees the picture all round: centre B on the scene's lamp.
     const anchor = anchors.reduce((a, b) => (b.depth > a.depth ? b : a));
@@ -518,6 +546,7 @@ export function fitSilhouette(
       clusterSize: rho,
       overhang: 1,
       lampMoved: false,
+      ranked: [],
       lampOffPicture: true,
     };
   }
@@ -530,6 +559,7 @@ export function fitSilhouette(
     clusterSize: best.fit.rho,
     overhang: best.fit.overhang,
     lampMoved: best.lamp.x !== scene.lamp.x || best.lamp.y !== scene.lamp.y,
+    ranked: ranked.map(({ x, y }) => ({ x, y })),
     // A hair of slack: at exactly the keep-out the fit is still a good one.
     ...(roomMm < keepOut - 0.01
       ? {
@@ -739,12 +769,14 @@ export function solveMosaic(
   rng: Rng,
 ): MosaicResult {
   const notes: string[] = [];
+  const limit = options.maxPieceMm;
   const lamp = { x: profile.center.x, y: profile.center.y };
   const placement = {
     ...(options.placement ??
       fitSilhouette(scene, grid, target, silhouette, {
         ...(options.clusterSize !== undefined ? { clusterSize: options.clusterSize } : {}),
         moveLamp: false,
+        ...(limit ? { maxPieceMm: limit } : {}),
       }).placement),
     lamp,
   };
@@ -754,7 +786,6 @@ export function solveMosaic(
     notes.push(`silhouette overhangs the picture: ${(100 * overhang).toFixed(1)} % of it`);
 
   const scale = Math.max(scene.board.width, scene.board.height) / REFERENCE_BOARD_MM;
-  const limit = options.maxPieceMm;
   const cut = tileScale(scale, limit, options.pieces);
   const tiling = tileSilhouette({
     grid,

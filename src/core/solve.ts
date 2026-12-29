@@ -9,7 +9,7 @@
 import { type SilhouetteFit, fitSilhouette, solveMosaic, tilesNeeded } from './mosaic';
 import { computeMetrics } from './metrics';
 import { rasterizeAssembly } from './heightfield';
-import { buildProfile, chooseLamp, lampGate, prefilterTarget } from './profile';
+import { buildProfile, chooseLamp, lampGate, prefilterTarget, spreadOut } from './profile';
 import {
   type GridSpec,
   type Mask,
@@ -50,6 +50,7 @@ import {
   type SolveMode,
   type SolveReason,
   type SolveReport,
+  type Vec2,
 } from './types';
 
 export interface SolveOptions {
@@ -262,6 +263,31 @@ export function solve(options: SolveOptions): Assembly {
   return fitted ? solveAsMosaic(job, fitted) : solveAsScatter(job, lit);
 }
 
+/** Places nearer to each other than this share of the longer side come out alike. */
+const SPOTS_APART = 1 / 12;
+
+/**
+ * Up to `count` places worth trying for the lamp, the likeliest first: the one `solve` takes by
+ * itself, then others well away from it and from each other. Judged by geometry alone, which is
+ * quick but only a guess at the match. Empty when no place hides the glass.
+ */
+export function lampSpots(options: SolveOptions, count: number): Vec2[] {
+  const job = readOptions(options);
+  const { scene, silhouette } = options;
+  const choice = chooseLamp(job.grid, job.raw, scene);
+  if (!choice) return [];
+  const apart = (places: readonly Vec2[]): Vec2[] => {
+    const mm = SPOTS_APART * longSide(scene.board);
+    const wide = spreadOut(places, count, mm);
+    // Where the glass hides in a small part of the picture only, they stand closer.
+    return wide.length < count ? spreadOut([...wide, ...places], count, mm / 2) : wide;
+  };
+  if (!silhouette) return apart([choice, ...choice.ranked]);
+  const lit = { ...scene, lamp: { ...scene.lamp, x: choice.x, y: choice.y } };
+  const { fit } = fitB({ ...job, options: { ...options, autoLamp: true } }, lit, silhouette);
+  return apart([fit.placement.lamp, choice, ...fit.ranked]);
+}
+
 /** Refuse what cannot be solved at all, and clamp the dials. */
 function readOptions(options: SolveOptions): Job {
   const { scene, silhouette, maxPieceMm: limit } = options;
@@ -468,6 +494,7 @@ function fitB(job: Job, lit: Scene, silhouette: Mask): FittedB {
   const fit = fitSilhouette(lit, grid, raw, silhouette, {
     clusterSize: rho,
     moveLamp: options.autoLamp,
+    ...(limit ? { maxPieceMm: limit } : {}),
   });
   const { x, y } = fit.placement.lamp;
   if (fit.lampMoved)

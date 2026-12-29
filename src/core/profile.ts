@@ -324,6 +324,18 @@ export interface LampChoice {
   readonly b1Spread: number;
   readonly candidates: number;
   readonly rejected: number;
+  /** Every place scored, best first. */
+  readonly ranked: readonly Vec2[];
+}
+
+/** Up to `count` of `places` in their order, none nearer than `apartMm` to one before it. */
+export function spreadOut(places: readonly Vec2[], count: number, apartMm: number): Vec2[] {
+  const out: Vec2[] = [];
+  for (const { x, y } of places) {
+    if (out.length >= count) break;
+    if (out.every((q) => Math.hypot(q.x - x, q.y - y) >= apartMm)) out.push({ x, y });
+  }
+  return out;
 }
 
 interface LampScore {
@@ -392,6 +404,7 @@ class LampSearch {
   candidates = 0;
   rejected = 0;
   best: { readonly ix: number; readonly iy: number; readonly s: LampScore } | null = null;
+  private readonly scored: (Vec2 & { readonly score: number })[] = [];
   private readonly depth: Float32Array;
   private readonly clear: Float32Array;
   /** The dark pixels' bounding box: rays need only reach its far side, not the board's. */
@@ -454,8 +467,12 @@ class LampSearch {
       2 * coarseScale(grid.board);
     const at = this.world(ix, iy);
     const s = scoreLamp(grid, this.mask, at.x, at.y, this.stepMm, reach, this.clear);
-    if (!s) this.rejected++;
-    else if (!this.best || s.score > this.best.s.score) this.best = { ix, iy, s };
+    if (!s) {
+      this.rejected++;
+      return;
+    }
+    this.scored.push({ ...at, score: s.score });
+    if (!this.best || s.score > this.best.s.score) this.best = { ix, iy, s };
   }
 
   /** Try the checkerboard of pixels within `reach` of the best spot so far. */
@@ -482,7 +499,13 @@ class LampSearch {
   result(): LampChoice | null {
     if (!this.best) return null;
     const { ix, iy, s } = this.best;
-    return { ...this.world(ix, iy), ...s, candidates: this.candidates, rejected: this.rejected };
+    return {
+      ...this.world(ix, iy),
+      ...s,
+      candidates: this.candidates,
+      rejected: this.rejected,
+      ranked: this.scored.sort((a, b) => b.score - a.score),
+    };
   }
 }
 

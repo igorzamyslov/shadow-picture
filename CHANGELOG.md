@@ -44,6 +44,10 @@ New entries go under "Unreleased" until a version is cut.
   the fitting counts on a board too, where the hole was always 30 mm.
 - **The lamp stays where it is** once you have measured or typed the height of the light, so a hole you
   have cut stays right. "Best spot" under "More options" lets it move again.
+- **"Best spot" is the best spot.** The app now tries several places for the lamp and keeps the one
+  whose shadow matches best. Before, with a silhouette, it could pick one that left a part of the
+  picture lit, though another place would have shadowed it. A picture that is hard to match takes a
+  moment longer.
 - **How close the blocks stand** follows from the size. Big pictures take less filament for it.
 - **Another try by itself** when a block comes out that cannot be printed, or when a part of the
   picture gets none, in place of "Shuffle the blocks".
